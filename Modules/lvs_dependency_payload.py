@@ -202,5 +202,5 @@ def gpu_opencl_coverage(workload_runner: Any) -> list[Dict[str, Any]]:
 
 
 def thermal_runtime_default():
-    from .lvs_storage_thermal_installation import runtime_status
-    return runtime_status()
+    from .lvs_storage_thermal_transient import platform_status
+    return platform_status()

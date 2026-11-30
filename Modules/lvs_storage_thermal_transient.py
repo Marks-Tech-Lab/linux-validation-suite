@@ -1,6 +1,6 @@
 """On-demand data runtime. No permanent unit, account, install record or updater.
 
-The operator approves exact source/tool/bootstrap bytes, not merely sudo reuse.
+Session consent binds the source and bootstrap. Preparation binds the OS tools.
 ROOT_STAGER is the narrow reviewed OS-Python bootstrap: it does not import or
 execute repository Python. Only its protected, hash-verified copy may execute.
 """
@@ -12,10 +12,12 @@ import os
 import pwd
 import re
 import signal
+import shutil
 import socket
 import stat
 import subprocess
 import sys
+from tempfile import mkdtemp
 import time
 from uuid import uuid4
 
@@ -23,6 +25,7 @@ from .lvs_storage_thermal_runtime import TRANSIENT_BASE as BASE, TRANSIENT_MODE 
 
 ROOT=Path(__file__).resolve().parents[1]
 ENV=dict(PATH='/usr/bin:/bin',HOME='/root',LC_ALL='C',PYTHONDONTWRITEBYTECODE='1')
+LEGACY_BLOCK = 'Legacy Thermal Assist service requires separately approved retirement'
 # Fixed code, no interpolation, shell, eval, repository import or arbitrary entry.
 # The reviewed manifest is an operator approval input, not a self-attestation.
 ROOT_STAGER=r'''
@@ -75,7 +78,8 @@ for name,h in m['files'].items():
  if type(name)is not str or type(h)is not str or len(h)!=64:raise SystemExit('invalid approved entry')
  data=read(source,name,33554432);total+=len(data)
  if total>268435456 or hashlib.sha256(data).hexdigest()!=h:raise SystemExit('approved bytes changed')
- p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data);p.chmod(0o644)
+ p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
+ p.chmod(0o711 if name=='runtime/build/fio' else 0o644)
 (root/'manifest.json').write_bytes(raw)
 # Verify the v1 execution-source protocol BEFORE importing any snapshot code.
 def in_scope(name):
@@ -102,7 +106,7 @@ def digest(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 def tool(name):
     from .lvs_storage_thermal_system import owned_path
-    return str(owned_path(Path('/usr/bin/'+name).resolve()))
+    return str(owned_path(Path('/usr/bin', name).resolve(strict=True)))
 
 
 def candidate():
@@ -112,68 +116,133 @@ def candidate():
 
 
 def session_inputs():
-    """Identify what this operator session can approve without starting a helper."""
+    """Bind the explicit startup grant without discovering or building tools."""
     if os.getuid() == 0:
         raise ValueError('Use LVS as the normal operator')
     from .lvs_source_provenance import collect_source_provenance
-    from .lvs_native_helpers import find_c_compiler
     provenance = collect_source_provenance(ROOT)
     source, git = provenance['source'], provenance['git']
     if (source['status'] != 'complete' or git.get('scoped_commit_match') is not True
             or git.get('tracked_worktree_state') != 'clean'):
         raise ValueError('A clean, committed LVS source is required')
-    cache = ROOT / 'build/thermal-runtime'
-    record = cache / 'fio-approval.json'
-    if record.is_symlink() or not record.is_file():
-        raise ValueError('Approved fio cache record is unavailable')
-    approval = json.loads(record.read_text())
-    pinned = approval.get('sha256') if isinstance(approval, dict) else None
-    fio = cache / 'fio'
-    if not isinstance(pinned, str) or not re.fullmatch('[0-9a-f]{64}', pinned):
-        raise ValueError('Approved fio cache record is invalid')
-    if fio.is_symlink() or not fio.is_file() or digest(fio) != pinned:
-        raise ValueError('Approved fio cache changed')
-    compiler = find_c_compiler()
-    if not compiler:
-        raise ValueError('A native C compiler is required')
-    compiler = Path(compiler).resolve()
-    return dict(source=source, commit=git['commit'], fio_sha256=pinned,
-                stager_sha256=hashlib.sha256(ROOT_STAGER.encode()).hexdigest(),
-                compiler=dict(path=str(compiler), sha256=digest(compiler)))
+    return dict(source=source, commit=git['commit'],
+                stager_sha256=hashlib.sha256(ROOT_STAGER.encode()).hexdigest())
+
+
+class PreparationUnavailable(ValueError):
+    """A preparation failure with a message suitable for the operator."""
+
+    def __init__(self, operator_reason, detail):
+        super().__init__(detail)
+        self.operator_reason = operator_reason
+
+
+def system_tools():
+    """Identify the trusted platform inputs for on-demand preparation."""
+    from .lvs_native_helpers import find_c_compiler
+    from .lvs_storage_thermal_backend import executable_identity
+
+    def identify(name):
+        observed = executable_identity(tool(name))
+        return dict(path=observed['path'], sha256=observed['sha256'])
+
+    try:
+        fio = identify('fio')
+    except (OSError, ValueError) as exc:
+        raise PreparationUnavailable('Trusted system fio is unavailable; see Dependency Check', str(exc)) from exc
+
+    def compiler_path(name):
+        try:
+            return tool(name)
+        except FileNotFoundError:
+            return None
+
+    try:
+        path = find_c_compiler(compiler_path)
+        if path is None:
+            raise ValueError('Existing executable native C compiler required')
+        observed = executable_identity(path)
+        compiler = dict(path=observed['path'], sha256=observed['sha256'])
+    except (OSError, ValueError) as exc:
+        raise PreparationUnavailable('A trusted native C compiler is unavailable; see Dependency Check', str(exc)) from exc
+    return dict(fio=fio, compiler=compiler)
+
+
+def require_fio_version(path):
+    try:
+        version = subprocess.run([path, '--version'], check=True, env=ENV, capture_output=True,
+                                 text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise PreparationUnavailable('System fio could not be checked', str(exc)) from exc
+    if version != 'fio-3.42':
+        raise PreparationUnavailable('Thermal Assist requires qualified system fio 3.42',
+                                     'Unqualified system fio version: ' + version)
+
+
+def platform_status():
+    """Optional dependency diagnostic without preparation, device I/O or sudo."""
+    from .lvs_storage_thermal_runtime import on_demand_candidate
+    try:
+        if not on_demand_candidate():
+            raise ValueError('Native systemd with unified cgroups and trusted OS tools is required')
+        require_fio_version(system_tools()['fio']['path'])
+    except PreparationUnavailable as exc:
+        return dict(status='UNAVAILABLE', ready=False, reason=exc.operator_reason, detail=str(exc),
+                    action='Check the Thermal Assist platform requirements in the LVS setup guide.')
+    except (OSError, ValueError, RuntimeError) as exc:
+        return dict(status='UNAVAILABLE', ready=False, reason='Supported native systemd and trusted OS tools are required.',
+                    detail=str(exc), action='Normal-user LVS features remain available where supported.')
+    return dict(status='PREREQUISITES_DETECTED', ready=False,
+                reason='Native systemd and trusted system tools were detected.',
+                action='Enable Thermal Assist in your test. Review and run checks effective readiness.')
 
 
 def prepare_candidate(*, previous=None):
     """Build an unprivileged candidate using existing qualification helpers."""
     from scripts.storage_thermal_prepare import prepare
     inputs = session_inputs()
-    source, commit = inputs['source'], inputs['commit']
-    fio_sha256, stager_sha256 = inputs['fio_sha256'], inputs['stager_sha256']
-    fio = ROOT / 'build/thermal-runtime/fio'
-    if previous is not None and _candidate_unchanged(previous, source, commit, fio_sha256, stager_sha256):
-        return previous
-    parent=ROOT/'build/thermal-on-demand';parent.mkdir(exist_ok=True)
-    destination=parent/(source['digest'][:20]+'-'+uuid4().hex[:12])
-    result=prepare(destination,fio)
-    m=json.loads((destination/'manifest.json').read_text())
-    if m['source']!=source or m['files']['runtime/build/fio']!=fio_sha256:raise ValueError('Prepared authority mismatch')
-    if session_inputs() != inputs:
-        raise ValueError('LVS source or tools changed during preparation')
-    return dict(bundle=str(destination),manifest_sha256=result['manifest_sha256'],source=source,commit=commit,
-                tools={k:v for k,v in m['files'].items()if k.startswith('runtime/build/')},
-                build=json.loads((destination/'preparation.json').read_text()),
-                fio_sha256=fio_sha256,stager_sha256=stager_sha256)
-
-
-def _candidate_unchanged(previous, source, commit, fio_sha256, stager_sha256):
-    """Recheck a previously approved snapshot. Root still pins every byte again."""
-    from .lvs_native_helpers import find_c_compiler
+    source = inputs['source']
+    tools = system_tools()
+    if previous is not None:
+        if previous.get('system_tools') != tools:
+            raise PreparationUnavailable('System tools changed; restart LVS to authorize again',
+                                         'Platform tool identity changed after preparation')
+        if _candidate_unchanged(previous, inputs, tools):
+            return previous
+    require_fio_version(tools['fio']['path'])
+    parent=ROOT/'build/thermal-on-demand';parent.mkdir(parents=True, exist_ok=True)
+    workspace = Path(mkdtemp(prefix=source['digest'][:20] + '-', dir=parent))
+    destination = workspace / 'bundle'
     try:
-        if (previous['source'], previous['commit'], previous['fio_sha256'], previous['stager_sha256']) != (
-                source, commit, fio_sha256, stager_sha256):
-            return False
-        compiler = Path(find_c_compiler()).resolve()
-        recorded = previous['build']['compiler']
-        if str(compiler) != recorded['path'] or digest(compiler) != recorded['sha256']:
+        result = prepare(destination, Path(tools['fio']['path']), root=ROOT,
+                         compiler=tools['compiler']['path'], build_env=ENV)
+        raw = (destination / 'manifest.json').read_bytes()
+        m = json.loads(raw)
+        build = json.loads((destination / 'preparation.json').read_text())
+        expected_compiler = tools['compiler']
+        if (hashlib.sha256(raw).hexdigest() != result['manifest_sha256'] or m['source'] != source
+                or m['files']['runtime/build/fio'] != tools['fio']['sha256']
+                or build['fio_path'] != tools['fio']['path']
+                or any(build['compiler'][key] != value for key, value in expected_compiler.items())):
+            raise ValueError('Prepared authority mismatch')
+        if session_inputs() != inputs or system_tools() != tools:
+            raise ValueError('LVS source or tools changed during preparation')
+    except BaseException as exc:
+        shutil.rmtree(workspace, ignore_errors=True)
+        if not isinstance(exc, (subprocess.SubprocessError, OSError, ValueError, KeyError)):
+            raise
+        raise PreparationUnavailable(
+            'Thermal Assist tools could not be prepared; check platform requirements',
+            repr(exc) + ' ' + str(getattr(exc, 'stderr', '') or '')[-2000:]) from exc
+    return dict(inputs, bundle=str(destination), manifest_sha256=result['manifest_sha256'],
+                system_tools=tools, tools={k:v for k,v in m['files'].items() if k.startswith('runtime/build/')},
+                build=build)
+
+
+def _candidate_unchanged(previous, inputs, tools):
+    """Recheck a previously approved snapshot. Root still pins every byte again."""
+    try:
+        if previous['system_tools'] != tools or any(previous.get(k) != v for k, v in inputs.items()):
             return False
         root = Path(previous['bundle'])
         raw = (root / 'manifest.json').read_bytes()
@@ -213,7 +282,11 @@ def start(value):
         result=subprocess.run(command,check=False,capture_output=True,text=True,timeout=90)
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-    if result.returncode:raise OSError('Temporary runtime bootstrap refused: '+result.stderr[-1800:])
+    if result.returncode:
+        detail = 'Temporary runtime bootstrap refused: ' + result.stderr[-1800:]
+        if LEGACY_BLOCK in result.stderr:
+            raise PreparationUnavailable('A legacy Thermal Assist installation requires administrator review', detail)
+        raise OSError(detail)
     return json.loads(result.stdout)
 
 
@@ -221,6 +294,21 @@ def systemctl(*args,check=True):
     result=subprocess.run([tool('systemctl'),*args],env=ENV,capture_output=True,text=True,timeout=30)
     if check and result.returncode:raise ValueError('systemd operation failed: '+result.stderr[-1000:])
     return result.stdout.strip()
+
+
+def verify_legacy_units():
+    """Refuse competing legacy units across operators without changing them."""
+    for command, state_column, allowed in (
+        ('list-unit-files', 1, {'masked'}),
+        ('list-units', 2, {'inactive', 'failed'}),
+    ):
+        # Recent systemd returns 1 for an empty patterned list. Inspect the
+        # inventory so an absent legacy installation and a failed query differ.
+        for line in systemctl(command, '--all', '--plain', '--no-legend').splitlines():
+            fields = line.split()
+            if fields and re.fullmatch(r'lvs-thermal-[0-9]+\.service', fields[0]):
+                if len(fields) <= state_column or fields[state_column] not in allowed:
+                    raise ValueError(LEGACY_BLOCK + ': ' + fields[0])
 
 
 def identity(root,manifest, *, reserved):
@@ -306,7 +394,14 @@ def bootstrap(root,approved):
     # Same global order as legacy retirement/installer: install -> startup ->
     # canonical anchor. Never let a migration race the ownership conflict check.
     from .lvs_storage_thermal_runtime import STATE
-    if not STATE.exists():owned_path(STATE.parent,directory=True);STATE.mkdir(mode=0o755);STATE.chmod(0o755)
+    if not STATE.exists():
+        owned_path(STATE.parent, directory=True)
+        try:
+            STATE.mkdir(mode=0o755)
+        except FileExistsError:
+            pass  # A concurrent first use may have created the canonical directory.
+        else:
+            STATE.chmod(0o755)
     owned_path(STATE,directory=True)
     install=os.open(STATE/'install.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
     lock=None
@@ -314,18 +409,20 @@ def bootstrap(root,approved):
         owned_path(STATE/'install.lock');fcntl.flock(install,fcntl.LOCK_EX|fcntl.LOCK_NB)
         lock=os.open(BASE/'startup.lock',os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
         owned_path(BASE/'startup.lock');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        uid=m['uid'];old=f'lvs-thermal-{uid}.service'
+        uid=m['uid']
         # Existing installed or transient deployments are never stopped/overwritten.
         from .lvs_storage_thermal_runtime import endpoint,STATE,SOCKET_ROOT
         record=STATE/f'installation-{uid}.json'
         if record.exists()or record.is_symlink():
             from .lvs_storage_thermal_migration import retired_record
-            retired_record(uid)  # incomplete, unknown and legacy active records block
-        if endpoint(uid).exists()or systemctl('is-active',old,check=False)=='active' or systemctl('is-active',f'lvs-thermal-demand-{uid}.service',check=False)not in ('inactive','failed','unknown',''):
+            try:
+                retired_record(uid)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                raise ValueError(LEGACY_BLOCK + ': ' + str(exc)) from exc
+        verify_legacy_units()
+        target = endpoint(uid)
+        if target.exists() or target.is_symlink() or systemctl('is-active',f'lvs-thermal-demand-{uid}.service',check=False)not in ('inactive','failed','unknown',''):
             raise ValueError('Existing installed/runtime ownership conflicts; migration requires separate review')
-        for p in (STATE,):
-            if not p.exists():owned_path(p.parent,directory=True);p.mkdir(mode=0o755);p.chmod(0o755)
-            owned_path(p,directory=True)
         if not SOCKET_ROOT.exists():
             SOCKET_ROOT.mkdir(mode=0o755);SOCKET_ROOT.chmod(0o755)
         owned_path(SOCKET_ROOT,directory=True)
@@ -441,7 +538,10 @@ def _qualify_runtime(root, m):
     from .lvs_storage_thermal_backend import capability
     proof=capability(str(root/'runtime/build/fio'),str(root/'runtime/build/storage_thermal_guard'),
                      uid=m['worker_uid'],gid=m['worker_gid'])
-    if proof.get('status')!='available'or (proof.get('postexec_confidentiality')or{}).get('status')!='verified':raise ValueError('Temporary worker protection not verified')
+    confidentiality = proof.get('postexec_confidentiality') or {}
+    if proof.get('status') != 'available' or confidentiality.get('status') != 'verified':
+        detail = confidentiality.get('reason') or '; '.join(proof.get('reasons', ()))
+        raise ValueError('Temporary worker protection not verified: ' + detail)
     verify_identity(m)
     # Manifest authority reflects the actual dynamic worker, never its creator.
     m['backend']=proof;(root/'manifest.json').write_text(json.dumps(m))

@@ -38,13 +38,13 @@ def runtime_status():
     try:
         value=rpc('health')
         if value['source']!=_source_snapshot(ROOT)[0]:
-            return dict(status='INCOMPATIBLE',ready=False,reason='Installed runtime/source mismatch',action='Prepare and approve an update using ./setup.sh → 9; restart LVS afterward')
+            return dict(status='INCOMPATIBLE',ready=False,reason='Installed runtime/source mismatch',action='Review the historical installation and retirement documentation')
         bootstrap=owned_path(Path(value['root'])/'runtime/build/storage_thermal_launch.so')
         if hashlib.sha256(bootstrap.read_bytes()).hexdigest()!=value['bootstrap_sha256']:raise ValueError('Installed bootstrap changed')
         blocked=value.get('recovery_blocker')or value.get('installation_blocker')
         return dict(status=('RECOVERY_BLOCKED'if value.get('recovery_blocker')else'MAINTENANCE')if blocked else'AVAILABLE',ready=not bool(blocked),reason=blocked or('Trusted service available; system-worker confidentiality unavailable: '+value.get('system_worker_reason','unknown')if value.get('system_worker_ready')is False else'Trusted service available; target/workload authorization remains separate'),components=value,action='Inspect canonical recovery; never clear ARMED'if blocked else'Use normal run-local Thermal Assist configuration')
     except (OSError,ValueError,KeyError,TypeError)as exc:
-        return dict(status='PERMISSION_DENIED'if isinstance(exc,PermissionError)else'UNAVAILABLE',ready=False,reason=str(exc),action='Use ./setup.sh → 9 to check/prepare the trusted runtime; administrator promotion/start is explicit')
+        return dict(status='PERMISSION_DENIED'if isinstance(exc,PermissionError)else'UNAVAILABLE',ready=False,reason=str(exc),action='Use setup option 9 for on-demand platform requirements')
 
 
 def prepare_runtime(fio=None,approved_fio=None,approved_source=None,root=ROOT):

@@ -15,20 +15,23 @@ subprocess, temperature probe or bootstrap loading during this inspection.
 
 The existing startup authorization names enhanced telemetry and read-only Thermal
 Assist. The existing privilege manager records this consent separately from
-telemetry-only permission and captures the clean committed source, qualified
-fio, compiler and stager identities. Review and run rechecks those inputs after
-effective overrides and automatically prepares the runtime using noninteractive
-sudo. The operator confirms the effective coverage in the same review screen.
+telemetry-only permission and captures the clean committed source and stager
+identities. Review and run rechecks them after effective overrides, binds the
+trusted system fio and native compiler identities, and automatically prepares
+the runtime using noninteractive sudo. The operator confirms the effective
+coverage in the same review screen.
 Fingerprints and build commands are retained in diagnostics. No dependency is
 downloaded or installed. CLI/TUI and primary execution stay unprivileged.
 
-**Trust boundary:** the operator must approve independently reviewed source and
-qualified tool artifacts. A clean Git tree, locally generated checksums, version
-strings or native policy probes alone are not independent approval. This is an
-operator-approved bootstrap, not signed-release attestation or protection from a
-compromised operator/sudo session. Do not approve an arbitrary checkout. Systems
-requiring an externally provisioned trust anchor/signature policy must decline
-startup until that approval requirement has been satisfied.
+**Trust boundary.** Startup consent covers the trusted LVS checkout and platform
+toolchain. The on-demand path finds fio and GCC or compatible cc under
+`/usr/bin`, checks root ownership and safe modes on resolved paths and ancestors,
+and records their hashes. Tool paths on the operator's PATH and the old
+installer's local approval cache supply no authority. Native builds use a clean
+environment. The version gate and regular-file kernel and final-exec proofs
+still apply. A clean Git tree, version string, qualification probe or local hash
+alone cannot establish distribution trust. Organizations with a separate
+signature or package trust policy must apply it to the checkout and OS tools.
 
 The fixed reviewed stager runs through isolated root-owned OS Python, with no
 shell interpolation or arbitrary command option. It does not load or execute a
@@ -45,8 +48,9 @@ they are not installations or cleanup certificates and disappear on reboot.
 The root service measures the actual protected tool files during authenticated
 readiness inspection and checks them against the staged manifest. The frontend
 compares the reported hashes and source to the approved candidate and binds
-readiness to the held runtime generation. Installed fio stays root-owned and
-execute-only for the operator. The client also verifies the launcher it loads.
+readiness to the held runtime generation. The protected fio copy is root-owned
+and execute-only for the operator before the stager publishes snapshot traversal.
+The client also verifies the launcher it loads.
 
 The legacy `installed_runtime` wire/evidence field name is retained for contract
 compatibility; `runtime_mode` identifies this transient provider. It does not mean
@@ -118,6 +122,17 @@ Unclassified stale sockets are refused. A stale socket owned by the just-stopped
 transient service is removed only after quiescence, CLEAN and kernel refusal of a
 connection, with inode revalidation.
 
+## Host artifact inventory
+
+| Classification | Artifacts and ownership |
+| --- | --- |
+| Required persistent safety state | Root-owned `/var/lib/lvs-thermal`, the canonical `storage_thermal_recovery_required.json` journal and `.json.scope` anchor once established, and `install.lock` for startup and legacy maintenance serialization. Root-owned `integrated/<operator>/<session>` evidence survives teardown. A lock file's presence conveys no ownership or CLEAN certificate. |
+| Automatically managed preparation or cache | Ordinary LVS checkout and managed `.venv`, and operator-owned `build/thermal-on-demand/<snapshot>/bundle`. A session can reuse its verified manifest and tool bytes. Stored snapshots and historical records survive session exit. |
+| Temporary runtime resource | Root-owned `/run/lvs-thermal-on-demand` snapshot and `startup.lock`, `/run/lvs-thermal/<uid>.sock`, `lvs-thermal-demand-<uid>.service` and its cgroup and handlers, plus the `lvs-ta-<token>.service` reservation and its dynamic UID/GID. Unresolved obligations can retain resources for investigation. |
+| Obsolete legacy installation | `lvs-thermal-<uid>.service` unit fragments or enablement links, deployments under `/opt/lvs-thermal` or its trusted OS alias, the installer-provisioned private `lvs-thermal-worker` account/group when present, and the old operator-owned `build/thermal-runtime` fio approval cache and bundles. The older transient variant used a manager-generated unit and could have no dedicated account or installation record. |
+| Retained legacy safety and audit state | After explicit retirement, the persistent service mask, `installation-<uid>.json` tombstone and `retirements/` archive document that handoff. Keep them with the canonical journal and anchor. |
+| Unnecessary permanent integration | Current LVS provisions no boot-enabled unit, permanent worker account or executable deployment, sudoers rule, periodic job or separate package updater. Trusted OS systemd/NSS, Python, sudo, build tools and fio remain platform prerequisites. |
+
 Concurrent startups serialize. Existing matching helpers can serve bounded
 concurrent clients; canonical admission still excludes competing owned workloads.
 A busy, stale, incompatible or missing component is auxiliary unavailability,
@@ -125,11 +140,14 @@ not a primary CPU/GPU/RAM failure. All rate ceilings remain provisional and unch
 
 ## Legacy conflict and qualification scope
 
-An existing installer record, installed helper or unknown endpoint is a conflict.
-Startup never disables/stops that service, replaces its record or removes its
-executables. The workstation's legacy deployment remains untouched. A separately
-approved retirement/handoff is the next migration step, after authoritative idle,
-cgroup and canonical recovery inspection; deleting ARMED is never a migration.
+A fresh host needs no installer record, legacy executable tree, unit, account or
+group. When the current operator has an installer record, startup requires the
+verified retired record. Loaded numeric legacy units must be inactive or failed
+and installed unit entries under those names must be persistently masked.
+Units owned by other operators also matter because recovery is global. Unknown
+endpoints and pending or inconsistent records block startup. Startup leaves all
+such artifacts alone. The separate [retirement contract](storage_thermal_legacy_retirement.md)
+requires authoritative idle, cgroup and recovery inspection before any handoff.
 
 Disposable writable-VM qualification uses a separate system/control volume and
 mounted LUKS2/Btrfs data volumes backed by one emulated NVMe. Guarded data reads,
@@ -151,7 +169,28 @@ Systemd's [dynamic identity contract](https://www.freedesktop.org/software/syste
 and [service lifetime/ordering](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html#RemainAfterExit=)
 are dependencies, not substitutes for the recorded VM checks.
 
-## Recorded software validation
+## Diskless first-use lifecycle fixture
+
+On the Fedora x86-64 qualification environment, the managed LVS interpreter
+can build the isolated candidate and launch native systemd in QEMU with no
+disks, host mounts, shared directories or network:
+
+```sh
+.venv/bin/python -B -m smoke_tests.storage_thermal_systemd_vm --kernel /path/to/vmlinuz
+```
+
+The host harness runs as the ordinary operator and uses trusted OS tools and
+disposable regular files. It supplies Git metadata for the review source copy
+while still hashing its actual bytes. The guest runs the production stager with
+fixture operator credentials; CLI/TUI tests separately check consent, expiry
+and cancellation. Guest tests cover native systemd startup and new generations,
+NSS reservations, authenticated root measurement of execute-only fio, competing
+ownership, synchronous failure rollback, idle and orderly cleanup, legacy
+conflict and persistent mask handling, and simulated ARMED refusal. This fixture
+does not establish real distro sudo policy, persistence across a guest power
+loss, or storage-device acceptance.
+
+## Historical software validation
 
 The qualified execution source contains 400 files with fingerprint
 `d5ddddc341e21bbe4bc821bf8af00d82814d5fa5442580f923ba4a5c567fd723`.

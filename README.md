@@ -164,6 +164,9 @@ environment. They are capability dependent rather than universal requirements:
 - An OpenCL ICD loader and applicable GPU runtime enable OpenCL workloads.
 - EGL/GLES libraries and a hardware renderer enable EGL/GLES workloads.
 - `fio` with the `libaio` engine enables Storage Benchmark.
+- On-demand Thermal Assist requires trusted system fio 3.42 with the qualified
+  block and psync capabilities, a native C toolchain, and native systemd with
+  cgroup v2 and dynamic-user NSS support. It uses the same managed LVS environment.
 - `nvme-cli` and `smartmontools` provide applicable storage-health coverage.
 - Vendor utilities such as `nvidia-smi` and `intel_gpu_top` add telemetry where
   the matching hardware and driver expose it.
@@ -245,15 +248,21 @@ Benchmark utility at **Run Tests > Run Storage Benchmark**. The TUI supports
 profile selection, editing, readiness review, run execution, and result review;
 Storage Benchmark is available there as a completion-based profile module.
 
-The separate development entrypoint `python3 lvs_storage_thermal_assist.py`
-provides numbered-menu, guarded read-only activity on eligible inactive HDDs.
-It needs no Textual dependency. The development stage integration also exposes
-Thermal Assist through shared CLI/TUI profile settings and run-local Stage Overrides,
-including an OFF comparison. It is auxiliary and non-gating: unavailable storage
-continues as NOT_RUN, and independent storage outcomes do not determine CPU/GPU/RAM
-PASS/FAIL. Active/system/array and SSD/NVMe execution remain
-blocked. See [standalone instructions](docs/storage_thermal_assist.md) and
-[stage integration, coverage consent and evidence](docs/storage_thermal_stage_integration.md).
+On-demand Thermal Assist is available in the normal CLI and TUI stage settings
+and in run-local Stage Overrides. Launch LVS from a trusted, clean checkout with
+its managed `.venv`, grant the existing startup authorization, enable Thermal
+Assist and select the drives and an intensity. **Review and run** prepares the
+protected helper automatically and shows effective coverage before execution.
+Advanced per-drive settings are optional. Ordinary LVS setup is sufficient on a
+host with the platform prerequisites above. Setup option 9 checks those
+prerequisites without preparing or starting the helper.
+
+Thermal Assist is auxiliary and non-gating for CPU/GPU/RAM verdicts. The
+transient runtime supports only qualified internal data-drive paths, including
+the scoped Samsung shared-data workflow. System drives and unsupported storage
+stacks remain blocked. Use the standalone development entrypoint only for the
+separately scoped research workflows. See [the on-demand workflow](docs/storage_thermal_on_demand.md)
+and [standalone research instructions](docs/storage_thermal_assist.md).
 
 ### Profile editing and one-off run configuration
 

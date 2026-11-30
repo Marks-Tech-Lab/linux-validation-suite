@@ -142,7 +142,9 @@ def inspect(config):
 
 def on_demand_candidate():
     """Metadata only; no service activation or privilege operation."""
-    if Path('/proc/1/comm').read_text().strip()!='systemd':return False
+    if (Path('/proc/1/comm').read_text().strip() != 'systemd'
+            or not Path('/sys/fs/cgroup/cgroup.controllers').is_file()):
+        return False
     for name in ('systemd-run','systemctl','python3','sudo'):
         owned_path(Path('/usr/bin'/Path(name)).resolve())
     return True

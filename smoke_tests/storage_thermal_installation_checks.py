@@ -159,6 +159,10 @@ def run_thermal_install_maintenance_checks():
             args=checked.call_args.args[0]
             assert args[0]==manager.python and args[1:3]==['-I','-B']
             assert manager._lock_fd is None
+            checked.return_value.stdout = json.dumps({'status': 'PREREQUISITES_DETECTED'})
+            assert manager.thermal_operation()['status'] == 'PREREQUISITES_DETECTED'
+            code = checked.call_args.args[0][4]
+            assert 'platform_status' in code and 'prepare_runtime' not in code
     controller=install.Systemd()
     with patch.object(controller,'run',return_value=SimpleNamespace(returncode=0,stdout='/system.slice/fixture.service')),patch.object(controller,'active',return_value=False),patch.object(Path,'is_file',return_value=False):
         assert not controller.quiescent('fixture.service'),'unknown cgroup hierarchy certified cleanup'

@@ -5,14 +5,14 @@ on-demand data-drive execution uses [the transient runtime](storage_thermal_tran
 not permanent installation or boot enablement. Existing deployments, records and
 recovery obligations must be preserved until a separately approved handoff.
 
-Use the original checkout and its Wave 1 managed `.venv`. `./setup.sh` option
-**9 — Trusted Thermal Assist installation/update** provides metadata-only
-readiness and unprivileged preparation. Option 7 and normal LVS dependency
-reports also show service compatibility, permission and recovery diagnostics.
-No operation automatically invokes sudo, downloads packages, starts a workload
-or changes profiles. The separate LLM environment is not an LVS dependency.
+Use the original checkout and its Wave 1 managed `.venv` for historical
+reproduction. Setup option 9 and normal LVS dependency reports now describe
+on-demand platform requirements. The legacy inspection and preparation remain
+available through `scripts/storage_thermal_install.py` and the explicit
+`./setup.sh --thermal-prepare` compatibility path. Historical preparation uses
+no sudo, downloads, workloads or profile changes.
 
-## Normal workflow
+## Historical administrator workflow
 
 1. Use `./setup.sh` to verify/repair this repository's environment and check
    dependencies. Stop LVS runs before maintenance. Preparation shares Wave 1's
@@ -24,8 +24,8 @@ or changes profiles. The separate LLM environment is not an LVS dependency.
    repository-local `build/thermal-runtime/fio` cache is reused on later updates;
    temporary research tools and a separate execution workspace are not required.
    A mismatching cached tool is rejected, never silently replaced or downgraded.
-3. Choose setup option 9, then preparation. Supply the approved execution-source
-   fingerprint; for the first import also supply fio's path and approved hash.
+3. Invoke `./setup.sh --thermal-prepare --approved-source SHA256`. For the
+   first import also supply `--fio PATH --approved-fio-sha256 SHA256`.
    Preparation produces the complete versioned source/tools snapshot, native
    build evidence, checksum list and administrator handoff. No manual bundle
    assembly is needed. Source changes require a new approval. Git state is
@@ -51,7 +51,7 @@ or changes profiles. The separate LLM environment is not an LVS dependency.
 Noninteractive unprivileged equivalents:
 
 ```sh
-./setup.sh --thermal-check
+.venv/bin/python -B -m Modules.lvs_storage_thermal_installation --check
 ./setup.sh --thermal-prepare --approved-source APPROVED_EXECUTION_SHA256 \
   --fio /absolute/path/to/approved/fio --approved-fio-sha256 APPROVED_FIO_SHA256
 # Subsequent preparations reuse the qualified local tool:

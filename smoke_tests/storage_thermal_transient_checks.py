@@ -1,14 +1,126 @@
 """On-demand boundary controls. Root/service tests execute only in sealed VMs."""
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock,patch
 import os
+import json
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 from Modules.lvs_storage_thermal_transient import ROOT_STAGER,MODE,Hold
 from Modules.lvs_storage_thermal_execution import prepare,execution_scope
 from smoke_tests.storage_thermal_execution_checks import fixture
+
+
+def run_thermal_fresh_preparation_checks():
+    from Modules import lvs_storage_thermal_transient as t
+
+    provenance = dict(source={'status': 'complete', 'digest': 'a' * 64},
+                      git={'tracked_worktree_state': 'clean', 'scoped_commit_match': True, 'commit': 'b' * 40})
+    tools = {'fio': {'path': '/usr/bin/fio', 'sha256': sha256(b'fixture tool').hexdigest()},
+             'compiler': {'path': '/usr/bin/gcc', 'sha256': 'c' * 64}}
+
+    def build(destination, fio, *, root, compiler, build_env):
+        assert root == checkout and fio == Path(tools['fio']['path']) and compiler == tools['compiler']['path']
+        assert build_env['PATH'] == '/usr/bin:/bin'
+        destination.mkdir()
+        binary = destination / 'runtime/build/fio'
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b'fixture tool')
+        preparation = destination / 'preparation.json'
+        preparation.write_text(json.dumps({'compiler': tools['compiler'], 'fio_path': tools['fio']['path']}))
+        manifest = destination / 'manifest.json'
+        manifest.write_text(json.dumps(dict(source=provenance['source'], files={
+            'runtime/build/fio': t.digest(binary), 'preparation.json': t.digest(preparation),
+        })))
+        assert t.digest(binary) == tools['fio']['sha256']
+        return {'manifest_sha256': t.digest(manifest)}
+
+    def build_failure(destination, *args, **kwargs):
+        destination.mkdir()
+        (destination / 'partial').touch()
+        raise subprocess.CalledProcessError(1, ['cc'], stderr=b'fixture compiler failure')
+
+    with TemporaryDirectory() as directory:
+        checkout = Path(directory)
+        with patch.object(t, 'ROOT', checkout), patch('os.getuid', return_value=1000), \
+             patch('Modules.lvs_source_provenance.collect_source_provenance', return_value=provenance), \
+             patch.object(t, 'system_tools', return_value=tools) as platform, \
+             patch('scripts.storage_thermal_prepare.prepare', side_effect=build) as compiler, \
+             patch('subprocess.run', return_value=SimpleNamespace(stdout='fio-3.42\n')) as version:
+            authorized = t.session_inputs()
+            platform.assert_not_called()
+            assert not (checkout / 'build').exists()
+            version.return_value.stdout = 'fio-3.41\n'
+            try:
+                t.prepare_candidate()
+            except t.PreparationUnavailable as exc:
+                assert 'qualified system fio 3.42' in exc.operator_reason
+            else:
+                raise AssertionError('unsupported fio accepted')
+            compiler.assert_not_called()
+            assert not (checkout / 'build').exists()
+            version.return_value.stdout = 'fio-3.42\n'
+            compiler.side_effect = build_failure
+            try:
+                t.prepare_candidate()
+            except t.PreparationUnavailable as exc:
+                assert 'fixture compiler failure' in str(exc)
+            else:
+                raise AssertionError('interrupted build accepted')
+            assert not list((checkout / 'build/thermal-on-demand').iterdir())
+            compiler.side_effect = build
+            candidate = t.prepare_candidate()
+            assert all(candidate[key] == value for key, value in authorized.items())
+            compiler.reset_mock()
+            assert t.prepare_candidate(previous=candidate) is candidate
+            compiler.assert_not_called()
+            (Path(candidate['bundle']) / 'runtime/build/fio').write_bytes(b'changed candidate')
+            rebuilt = t.prepare_candidate(previous=candidate)
+            assert rebuilt['bundle'] != candidate['bundle']
+            compiler.assert_called_once()
+            platform.return_value = dict(tools, fio=dict(tools['fio'], sha256='changed'))
+            try:
+                t.prepare_candidate(previous=rebuilt)
+            except t.PreparationUnavailable as exc:
+                assert 'restart LVS' in exc.operator_reason
+            else:
+                raise AssertionError('changed platform tool accepted within an existing session')
+
+    with patch.object(t, 'tool', side_effect=FileNotFoundError('missing platform fio')):
+        try:
+            t.system_tools()
+        except t.PreparationUnavailable as exc:
+            assert 'Trusted system fio is unavailable' in exc.operator_reason
+        else:
+            raise AssertionError('missing fio accepted')
+
+
+def run_thermal_legacy_startup_checks():
+    from Modules import lvs_storage_thermal_transient as t
+
+    def verify(files, loaded):
+        with patch.object(t, 'systemctl', side_effect=[files, loaded]):
+            t.verify_legacy_units()
+
+    verify('', '')
+    verify('lvs-thermal-1000.service masked enabled', 'lvs-thermal-1000.service masked inactive dead')
+    verify('lvs-thermal-demand-1000.service transient -', 'lvs-thermal-demand-1000.service loaded active running')
+    for files, loaded in (
+        ('lvs-thermal-2000.service enabled enabled', ''),
+        ('lvs-thermal-2000.service disabled disabled', ''),
+        ('lvs-thermal-2000.service masked enabled', 'lvs-thermal-2000.service masked deactivating stop'),
+        ('', 'lvs-thermal-2000.service loaded activating start'),
+        ('', 'lvs-thermal-2000.service'),
+    ):
+        try:
+            verify(files, loaded)
+        except ValueError as exc:
+            assert 'requires separately approved retirement' in str(exc)
+        else:
+            raise AssertionError('unresolved legacy owner accepted')
 
 
 def run_thermal_transient_candidate_checks():
@@ -57,18 +169,15 @@ def run_thermal_transient_approval_checks():
         compiler.write_bytes(b'approved compiler')
         manifest = root / 'manifest.json'
         manifest.write_text(json.dumps({'files': {tool.name: digest(tool)}}))
-        candidate = dict(approved, bundle=directory, manifest_sha256=digest(manifest),
-                         fio_sha256='fixture-fio', build={'compiler': {
-                             'path': str(compiler.resolve()), 'sha256': digest(compiler)}})
-        identities = (candidate['source'], candidate['commit'], candidate['fio_sha256'], candidate['stager_sha256'])
-        with patch('Modules.lvs_native_helpers.find_c_compiler', return_value=str(compiler)):
-            assert _candidate_unchanged(candidate, *identities)
-            assert not _candidate_unchanged(candidate, {'digest': 'changed'}, *identities[1:])
-            tool.write_bytes(b'changed tool')
-            assert not _candidate_unchanged(candidate, *identities)
-            tool.write_bytes(b'approved tool')
-            compiler.write_bytes(b'changed compiler')
-            assert not _candidate_unchanged(candidate, *identities)
+        provenance = {name: approved[name] for name in ('source', 'commit', 'stager_sha256')}
+        tools = {'compiler': {'path': str(compiler), 'sha256': digest(compiler)}}
+        candidate = dict(provenance, bundle=directory, manifest_sha256=digest(manifest), system_tools=tools)
+        assert _candidate_unchanged(candidate, provenance, tools)
+        assert not _candidate_unchanged(candidate, dict(provenance, source={'digest': 'changed'}), tools)
+        tool.write_bytes(b'changed tool')
+        assert not _candidate_unchanged(candidate, provenance, tools)
+        tool.write_bytes(b'approved tool')
+        assert not _candidate_unchanged(candidate, provenance, {'compiler': {'sha256': 'changed'}})
     from Modules.lvs_storage_thermal_system import SystemAuthority
     try:SystemAuthority('/unused',dict(runtime_mode=MODE)).worker()
     except ValueError as e:assert 'data drives only'in str(e)

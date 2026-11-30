@@ -106,12 +106,13 @@ contain only opaque IDs, sizes, state, counts and outcomes. Fio read/write/error
 counters and required witnesses remain separate from claims of physical thermal,
 scalability, power-loss or definitive interference acceptance.
 
-## Routine preparation and workstation promotion
+## Historical preparation and workstation promotion
 
-Use the original repository `.venv` via `./setup.sh` option 9. The qualified fio
-3.42 cache is reused; fio is not patched or rebuilt. Native guard/bootstrap/hook
-are built and hash-bound by the existing preparation workflow. Nothing elevates,
-installs packages or changes a worker account during preparation.
+The historical installed provider prepared the qualified fio 3.42 cache and
+the native guard/bootstrap/hook through the repository's managed `.venv`.
+Normal LVS now prepares these tools during **Review and run**, using the
+[on-demand runtime](storage_thermal_transient_runtime.md) and trusted system fio.
+The remaining promotion notes describe the legacy provider and its scope.
 
 On immutable hosts the fixed `/opt` and `/usr/local` locations can be root-owned
 OS aliases. The installer verifies every alias, ancestor and endpoint before

@@ -53,7 +53,7 @@ must adapt safely and report the evidence it actually has.
 ## Entrypoints
 
 - `linux_validation_suite.py`: CLI compatibility entrypoint. It re-exports legacy symbols and starts `Launcher().start()` when run directly.
-- `linux_validation_suite_tui.py`: optional TUI entrypoint. It checks optional TUI dependencies, prompts for enhanced telemetry when needed, and launches `LinuxValidationSuiteTui`.
+- `linux_validation_suite_tui.py`: optional TUI entrypoint. It checks optional TUI dependencies, offers the shared privileged session authorization, and launches `LinuxValidationSuiteTui`.
 - `linux_validation_suite_qa.py`: non-interactive QA JSON wrapper. It calls the shared service layer and emits versioned QA review payloads for external tooling.
 - `Modules/linux_validation_suite_service.py`: shared service facade for non-CLI callers. This is the preferred integration surface for TUI, GUI, and QA automation.
 
@@ -85,6 +85,16 @@ Run flow starts with profile selection and setup, then moves through preflight, 
 - Completion and verdicts: `lvs_run_completion.py`, `lvs_run_finalization.py`, `lvs_run_verdict.py`, `lvs_run_artifacts.py`, `lvs_post_run.py`
 
 The current run setup split is a stable boundary. Future work here should focus on fixture coverage and contract tests, not further small-file extraction.
+
+Thermal Assist uses the shared launch boundary. Startup authorization binds the
+trusted checkout and stager independently of telemetry-only consent. Enabled
+stages trigger system-tool qualification, protected preparation and authoritative
+readiness during **Review and run**. The executor still enforces readiness
+before heatsoak. The root peer independently verifies the staged toolchain and
+handles storage admission, monitoring and recovery. Systemd supervises the helper
+and an NSS-resolved temporary identity; the durable recovery scope survives both.
+See the [on-demand workflow](docs/storage_thermal_on_demand.md) and
+[host artifact inventory](docs/storage_thermal_transient_runtime.md#host-artifact-inventory).
 
 ## Report, Export, and Result Flow
 

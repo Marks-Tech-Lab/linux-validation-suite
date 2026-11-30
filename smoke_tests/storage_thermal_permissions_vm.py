@@ -199,7 +199,7 @@ def guest_init():
         libc.reboot(0x4321FEDC)
 
 
-def make_image(root, image, baseline):
+def make_image(root, image, baseline, *, configure=None):
     python = Path(sys.executable).resolve()
     stdlib = Path(sysconfig.get_path('stdlib'))
     guest_python = Path('/usr/bin/python3')
@@ -233,7 +233,12 @@ def make_image(root, image, baseline):
     (root / SEAL_FILE.name).write_text(SEAL)
     for name in ('proc', 'run', 'dev'):
         (root / name).mkdir()
+    if configure is not None:
+        configure(root)
+    write_image(root, image)
 
+
+def write_image(root, image):
     with gzip.open(image, 'wb', compresslevel=1) as archive:
         def entry(name, mode, data=b'', major=0, minor=0):
             name = name.encode() + b'\0'

@@ -204,7 +204,7 @@ def run_thermal_review_frontend_checks():
             yield start, preview
 
     for authorization, inputs, sudo_ready in (
-            (None, approved, True), (approved, dict(approved, fio_sha256='changed'), True),
+            (None, approved, True), (approved, dict(approved, stager_sha256='changed'), True),
             (approved, approved, False)):
         profile, stage = fixture()
         manager = Mock(thermal_session_inputs=authorization)
@@ -214,6 +214,26 @@ def run_thermal_review_frontend_checks():
         assert all(p['status']=='BLOCKED' for p in plans.values())
         start.assert_not_called()
         preview.assert_not_called()
+
+    profile, stage = fixture()
+    manager = Mock(thermal_session_inputs=approved)
+    manager.sudo_noninteractive_ready.side_effect = [True, False]
+    with runtime(stage, Mock(), startup=True) as (start, preview):
+        plans = prepare(profile, manager, Mock(side_effect=AssertionError('unexpected prompt')), session_only=True)
+    assert 'credentials expired' in next(iter(plans.values()))['operator_reason']
+    start.assert_not_called()
+    preview.assert_not_called()
+
+    from Modules.lvs_storage_thermal_transient import PreparationUnavailable
+    manager.sudo_noninteractive_ready.side_effect = None
+    manager.sudo_noninteractive_ready.return_value = True
+    with runtime(stage, Mock(), startup=True) as (start, preview):
+        start.side_effect = PreparationUnavailable('Legacy installation requires review', 'protected unit detail')
+        plans = prepare(profile, manager, Mock(side_effect=AssertionError('unexpected prompt')), session_only=True)
+    failed = next(iter(plans.values()))
+    assert failed['operator_reason'] == 'Legacy installation requires review'
+    assert 'protected unit detail' in failed['reasons']
+    preview.assert_not_called()
 
     class Cli(RunSetupReviewLoopMixin):pass
 

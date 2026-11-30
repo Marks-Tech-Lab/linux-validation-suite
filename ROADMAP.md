@@ -53,7 +53,7 @@ has been adopted here. This roadmap edit authorizes no implementation or campaig
    tests and 81/81 profiles valid. **Broader real-host deployment acceptance
    remains pending**, separate from these completed software gates. See the
    [Environment Manager contract and deployment procedure](docs/environment_manager.md).
-2. [ ] **Storage Thermal Assist — system-access software qualified; trusted installation/update integration.**
+2. [ ] **Storage Thermal Assist — integrated on-demand data runtime and scoped qualification.**
    Wave 2A and Stage 2B-1 are committed, including guarded descriptor proofs.
    Stage 2B-2 standalone inactive-HDD execution is committed. Stage 2B-3 shared
    CLI/TUI configuration, concurrent timed-stage adapter and seven-profile/41-stage
@@ -64,7 +64,7 @@ has been adopted here. This roadmap edit authorizes no implementation or campaig
    CPU/GPU/RAM PASS/FAIL. Unavailable storage continues automatically; unsafe or
    unapproved unmonitored execution stays blocked. Current priority order:
    1. Explicit active internal system access/co-location is implemented and VM-qualified; physical system-drive acceptance remains pending.
-   2. Routine trusted installation/update integration using the established environment and build lifecycle.
+   2. On-demand preparation through the established environment and build lifecycle. A separate installed-runtime procedure is retained only for historical deployments.
    3. Broader hardware qualification and calibration; retain 25% system intensity intent.
    4. Complex RAID/ZFS/LVM/integrity/cache/multipath storage with authoritative mapping.
       Conventional directly backed LUKS data mappings have experimental software qualification and scoped Samsung physical acceptance; broader hardware remains pending.
@@ -1305,12 +1305,12 @@ percentage calibration, higher-rate research, HDD/SATA SSD qualification, multi-
 scalability, complex stacks and external-drive support remain open. No new physical
 system-drive workload, release or eligibility promotion is authorized by this change.
 
-### Routine trusted Thermal Assist installation/update integration
+### Historical trusted Thermal Assist installation/update integration
 
-[Installation and rollback](docs/storage_thermal_installation.md) reuse Wave 1
-setup option 9, the original `.venv`, native builds and dependency diagnostics.
-Administrator-reviewed root-owned promotion and the same canonical recovery are
-mandatory; installation never grants system-drive workload authorization.
+[Historical installation and rollback](docs/storage_thermal_installation.md) used
+the original `.venv`, native builds and dependency diagnostics. Its explicit
+administrator preparation commands remain for historical reproduction. Ordinary
+setup option 9 now checks integrated on-demand platform prerequisites.
 Physical system-drive and simultaneous-drive qualification remain separate.
 Genuine primary throughput instrumentation is the next independent development
 workstream, with broader media, calibration and scale still open.
@@ -1362,3 +1362,15 @@ The exact earlier `integrated-ea60eaa9` transient-session generation now has an
 separate from routine-installer deployments. Its absent record/private account
 are not inferred or fabricated; host handoff still requires fresh administrator
 inspection and approval. No physical acceptance or system-access scope is added.
+
+### On-demand preparation and acceptance ledger
+
+| Requirement | Scope and evidence |
+| --- | --- |
+| Wave 2A / 2B-1, 2B-2, 2B-3 | Previously accepted descriptor/native guard, standalone inactive-HDD, and timed shared CLI/TUI integration keep their original scopes. |
+| Stage 2B-4 | Historical scoped Samsung mounted LUKS/Btrfs acceptance, low-rate heating, matched screening and temperature STOP remain valid within their recorded configurations. |
+| November 24 integrated runs | Two original physical runs and all three terminal payloads are preserved. Subsequent software reconciliation accepts the terminal evidence with warnings. Historical published outcomes remain in the original artifacts. |
+| Unified authorization and first-use preparation | Software validation covers source consent, system-tool qualification, current-session reuse, declined and expired permission, missing or changed tools, blocked heatsoak, and CLI/TUI review and cancellation. Ordinary setup now checks prerequisites and omits legacy installation steps. |
+| Fresh native systemd lifecycle | The diskless fixture exercises real systemd, dynamic NSS identity, protected-tool permissions and peer verification, competing startup, rollback, orderly cleanup, a retained legacy mask and simulated ARMED. It uses an isolated source copy and fixture provenance for the uncommitted review tree. It does not test an interactive sudo prompt or a real block workload. Reproduction is documented in the [runtime contract](docs/storage_thermal_transient_runtime.md). |
+| Canonical workstation recovery | Unknown pending separately authorized read-only verification. Guest state and retained historical cleanup evidence cannot establish the current journal state. |
+| Physical acceptance remaining | Controlled non-target matched work, definitive verified-work interference, broader calibration, sustained broader-media and multi-drive scaling, and system-drive eligibility for the temporary identity remain separate. External and complex storage eligibility remains unchanged. |

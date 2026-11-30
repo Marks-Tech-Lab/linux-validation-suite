@@ -200,9 +200,9 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
         else:
             try:
                 if session_inputs() != approved:
-                    operator_reason = 'LVS source or tools changed; restart LVS to authorize again'
+                    operator_reason = 'LVS source changed; restart LVS to authorize again'
             except (OSError, ValueError, KeyError, RuntimeError) as exc:
-                operator_reason = 'LVS source or tools could not be verified'
+                operator_reason = 'A verified LVS checkout is required for privileged Thermal Assist'
                 diagnostic = str(exc)
         if operator_reason:
             plans = {
@@ -216,21 +216,23 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
         check_cancel()
         try:
             status('Verifying Thermal Assist source and tools…')
-            from .lvs_storage_thermal_transient import prepare_candidate,approval_text
+            from .lvs_storage_thermal_transient import prepare_candidate, approval_text, PreparationUnavailable
             previous = getattr(manager, 'thermal_approved_candidate', None)
             approval = prepare_candidate(previous=previous) if isinstance(previous, dict) else prepare_candidate()
             if manager is None:raise ValueError('Privilege manager unavailable')
             if session_only:
-                compiler = approval['build']['compiler']
-                if (any(approval[name] != approved[name] for name in ('source', 'commit', 'fio_sha256', 'stager_sha256'))
-                        or any(compiler[name] != approved['compiler'][name] for name in ('path', 'sha256'))):
-                    raise ValueError('Prepared source or tool evidence does not match the authorized session')
+                if any(approval.get(name) != approved[name] for name in ('source', 'commit', 'stager_sha256')):
+                    raise ValueError('Prepared source does not match the authorized session')
             else:
                 manager.thermal_source_approval = approval_text(approval)
-        except (OSError,ValueError,RuntimeError)as exc:
-            plans={k:blocked(p,str(exc))for k,p in plans.items()};ready=False
+        except (OSError, ValueError, RuntimeError) as exc:
+            plans = {k: dict(blocked(p, str(exc)), operator_reason=exc.operator_reason)
+                     if isinstance(exc, PreparationUnavailable) else blocked(p, str(exc))
+                     for k, p in plans.items()}
+            ready = False
     authorized = False
     reason = 'Thermal Assist execution authorization unavailable or declined'
+    unavailable = None
     if ready:
         try:
             from .lvs_storage_thermal_transient import approval_identity
@@ -244,6 +246,8 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
                     authorized = True
                 elif not session_only and authorize is not None:
                     authorized = bool(authorize())
+                elif session_only and not sudo_ready:
+                    unavailable = 'Session credentials expired; restart LVS to authorize again'
                 if authorized and approval is not None:
                     manager.thermal_approved_identity = approval_identity(approval)
                     manager.thermal_approved_candidate = approval
@@ -270,6 +274,7 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
             profile._thermal_execution_preparation = dict(lease=lease)
         except (OSError,ValueError,RuntimeError)as exc:
             authorized=False;reason=str(exc)
+            unavailable = getattr(exc, 'operator_reason', None)
         finally:
             if previous_handler is not None:
                 signal.signal(signal.SIGINT, previous_handler)
@@ -286,6 +291,8 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
             continue
         if not authorized:
             plans[identity] = blocked(plans[identity], reason)
+            if unavailable:
+                plans[identity]['operator_reason'] = unavailable
             continue
         try:
             options = {'expected_runtime': approval, 'generation': lease.generation if lease else None} if session_only else {}

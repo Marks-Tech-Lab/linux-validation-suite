@@ -1,10 +1,9 @@
 # Thermal Assist on-demand execution boundary
 
-The architectural direction is project-integrated preparation with an authorized,
-short-lived trusted helper, preferably transient systemd supervision. A permanent
-boot-enabled service, installed executable tree and permanent worker account are
-not the intended final deployment model. Previously qualified deployments and
-recovery evidence remain historical records; this change does not remove them.
+LVS prepares and starts a short-lived, protected systemd helper only when a
+configured stage needs Thermal Assist. The ordinary managed `.venv` setup,
+startup authorization and **Review and run** are the operator workflow.
+Previously qualified deployments and recovery evidence remain historical records.
 
 ## Inspection versus execution
 
@@ -21,17 +20,30 @@ stages remain rejected.
 
 The startup privilege prompt explicitly covers enhanced telemetry and the
 trusted on-demand Thermal Assist helper. A telemetry-only grant or an existing
-sudo timestamp is insufficient. Startup captures the clean committed source,
-previously qualified fio, compiler and bootstrap identities in the LVS process. No helper
-starts until Review and run. Both frontends then recheck those identities and
-reuse session credentials noninteractively. Changed inputs or expired sudo leave
-Thermal Assist unavailable for that run. Restarting LVS allows a fresh decision.
+sudo timestamp is insufficient. Startup captures the clean committed source and
+bootstrap identity without discovering or building Thermal Assist tools. With an
+enabled stage, both frontends use **Review and run** to verify the source again,
+identify trusted system fio and the native compiler, qualify the exact prepared
+bytes and reuse session credentials noninteractively. Changed source, changed
+tools after preparation or expired sudo leave Thermal Assist unavailable for that
+run. Restarting LVS allows a fresh decision.
 
 The privileged bootstrap independently verifies the exact prepared manifest and
 its files. Full source, compiler, tool and file evidence is retained in
-`build/thermal-on-demand/<snapshot>/preparation.json`, `manifest.json` and the
-associated checksum list. Run evidence retains the resulting readiness and
+`build/thermal-on-demand/<snapshot>/bundle/` in `preparation.json`,
+`manifest.json` and the associated checksum list. Run evidence retains the resulting readiness and
 provenance. The TUI displays progress without suspending Textual.
+
+LVS uses the trusted OS-installed `/usr/bin/fio` and its existing native C build
+mechanism. It still qualifies only the fio 3.42 behavior family and requires the
+block/psync, kernel policy and post-exec confidentiality proofs. A cache left by
+the old installer supplies no authority for integrated preparation. The current
+session can reuse its verified bundle after rechecking all manifest entries and
+system tool identities. A corrupt candidate can be rebuilt from those same
+inputs. A new session qualifies its own candidate. A missing or unsupported
+platform prerequisite blocks auxiliary readiness. **Dependency Check** and setup
+option 9 report platform prerequisites without downloading packages, compiling
+tools or starting a helper.
 
 Only this confirmed phase performs the existing authoritative runtime readiness
 and verified native-bootstrap loading. Preparation is bound to the effective
