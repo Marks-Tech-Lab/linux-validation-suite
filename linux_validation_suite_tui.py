@@ -8,7 +8,12 @@ launcher.
 
 from __future__ import annotations
 
+import sys
+
 from Modules.linux_validation_suite_service import SuiteAppService
+from Modules.lvs_cli_compat import BackRequested
+from Modules.lvs_cli_input import TerminalInputAdapter
+from Modules.lvs_privileged import SESSION_PRIVILEGE_CHOICES, SESSION_PRIVILEGE_PROMPT
 
 
 def _print_missing_textual_message() -> None:
@@ -20,20 +25,19 @@ def _print_missing_textual_message() -> None:
 
 
 def prompt_enhanced_telemetry(service: SuiteAppService) -> None:
-    print("\nEnhanced telemetry setup")
-    print("========================")
-    print("Some hardware fields need sudo, such as RAPL CPU package power and dmidecode DIMM identity.")
-    print("No password is stored by the suite; sudo handles the prompt and the suite keeps the sudo timestamp warm.")
+    if not sys.stdin.isatty():
+        return
+    print("\n" + SESSION_PRIVILEGE_PROMPT)
     try:
-        raw = input("Press Enter to skip, or type Y to enable enhanced telemetry for this TUI session: ")
-    except (EOFError, KeyboardInterrupt):
+        raw = TerminalInputAdapter().choose("Authorize [y/N]: ", SESSION_PRIVILEGE_CHOICES)
+    except (BackRequested, EOFError, KeyboardInterrupt):
         print("\nEnhanced telemetry skipped.")
         return
     if raw.strip().lower() not in {"y", "yes"}:
         print("Enhanced telemetry skipped. CPU package power and DIMM identity may be limited.")
         return
-    if service.enable_enhanced_telemetry():
-        print("Enhanced telemetry enabled for this session.")
+    if service.privileged_telemetry.authorize_supported_features():
+        print("Privileged LVS session enabled.")
     else:
         print("Enhanced telemetry unavailable; continuing with normal-user telemetry.")
 

@@ -25,6 +25,8 @@ from uuid import uuid4
 ROOT=Path(__file__).resolve().parents[1]
 STATE=Path('/var/lib/lvs-thermal')
 SOCKET_ROOT=Path('/run/lvs-thermal')
+TRANSIENT_BASE=Path('/run/lvs-thermal-on-demand')
+TRANSIENT_MODE='lvs.thermal.transient.data.v1'
 MAX_PACKET=8*1024**2
 MAX_CLIENTS=4
 
@@ -106,8 +108,8 @@ def rpc(op,**payload):
         raise OSError('Installed runtime unavailable or invalid response: '+str(exc)) from exc
 
 
-def preview(config):
-    try:return _preview(config)
+def preview(config, *, expected_runtime=None):
+    try:return _preview(config, expected_runtime=expected_runtime)
     except (EOFError,KeyError,TypeError) as exc:
         raise OSError('Installed runtime readiness is incomplete: '+str(exc)) from exc
 
@@ -131,7 +133,7 @@ def inspect(config):
         execution_ready=False, configuration=config.to_dict(), devices=[], targets=[],
         selected_devices=[], runnable_devices=[], blocked_devices=[], commands=[],
         backend=dict(status='unverified'), on_demand_startup=startup,
-        reasons=['Execution readiness pending final run confirmation and authorization'])
+        reasons=['Execution readiness pending Review and run'])
 
 
 def on_demand_candidate():
@@ -145,16 +147,25 @@ def on_demand_candidate():
 def _inspect(config):
     result=rpc('inspect',configuration=config.to_dict())
     from .lvs_source_provenance import _source_snapshot
-    require(result['installed_runtime']['source']==_source_snapshot(ROOT)[0],'installed runtime/source mismatch; use ./setup.sh → 9 to prepare an approved update; restart LVS after promotion')
+    require(result['installed_runtime']['source']==_source_snapshot(ROOT)[0],'Runtime source differs from this LVS checkout')
     info=result['installed_runtime']
     binary=owned_path(Path(info['root'])/'runtime/build/storage_thermal_launch.so')
     require(hashlib.sha256(binary.read_bytes()).hexdigest()==info['bootstrap_sha256'],'installed bootstrap mismatch')
     return result
 
 
-def _preview(config):
+def _preview(config, *, expected_runtime=None):
     result = _inspect(config)
-    binary=owned_path(Path(result['installed_runtime']['root'])/'runtime/build/storage_thermal_launch.so')
+    info = result['installed_runtime']
+    root = Path(info['root'])
+    if expected_runtime is not None:
+        require(info['runtime_mode'] == TRANSIENT_MODE and root.parent == TRANSIENT_BASE and
+                info['source'] == expected_runtime['source'], 'Unexpected Thermal Assist runtime')
+        for name, expected_hash in expected_runtime['tools'].items():
+            path = owned_path(root / name)
+            require(hashlib.sha256(path.read_bytes()).hexdigest() == expected_hash,
+                    'Runtime tool differs from the approved candidate: ' + name)
+    binary=owned_path(root/'runtime/build/storage_thermal_launch.so')
     from .lvs_storage_thermal_launch import prepare,ready,provenance
     if ready():
         observed=provenance()['binary'];identity=binary.stat()

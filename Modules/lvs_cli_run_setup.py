@@ -36,7 +36,9 @@ class RunSetupCliAdapter(
         profile_path: Path,
         profile: ValidationProfile,
         labels: List[str],
+        *,
+        readiness=None,
     ) -> Optional[RunMetadata]:
         setup = self._create_run_setup_state(profile_path, profile, labels)
         review_controller = self._build_run_setup_review_controller(setup)
-        return self._run_setup_review_loop(review_controller, setup, profile, labels)
+        return self._run_setup_review_loop(review_controller, setup, profile, labels, readiness=readiness)

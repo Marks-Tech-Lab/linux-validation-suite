@@ -9081,7 +9081,7 @@ def test_cli_run_heatsoak_reaches_prepared_launch() -> None:
             cancel_check=None,
             operator_stop_source="cli",
         ):
-            assert self.preparation_request is request, "CLI preparation precedes captured launch"
+            assert self.preparation_request is None, "Disabled Thermal Assist does not prepare"
             self.request = request
             self.capture_called = True
             return RunResult(
@@ -9091,7 +9091,7 @@ def test_cli_run_heatsoak_reaches_prepared_launch() -> None:
             )
 
         def run_prepared_direct(self, request, *, heatsoak_debug_callback=None):
-            assert self.preparation_request is request, "CLI preparation precedes direct launch"
+            assert self.preparation_request is None, "Disabled Thermal Assist does not prepare"
             self.request = request
             if heatsoak_debug_callback is not None:
                 self.callback_path = Path("/tmp/heatsoak-debug")
@@ -9119,8 +9119,9 @@ def test_cli_run_heatsoak_reaches_prepared_launch() -> None:
         def _profile_choice_text(self, path):
             return path.name
 
-        def _run_setup_review(self, selected_profile_path, selected_profile, selected_labels):
-            return self.run_setup_cli._run_setup_review(selected_profile_path, selected_profile, selected_labels)
+        def _run_setup_review(self, selected_profile_path, selected_profile, selected_labels, *, readiness=None):
+            return self.run_setup_cli._run_setup_review(selected_profile_path, selected_profile, selected_labels,
+                                                       readiness=readiness)
 
         def _feature_enabled(self, name):
             return False

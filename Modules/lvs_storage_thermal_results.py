@@ -156,7 +156,10 @@ def _rate_errors(row,configuration,planned,plan):
     required=any(c.get('device_id')==row['device_id'] for c in plan.get('commands',[]))
     if command is None:return ['Recorded fio guard configuration missing'] if required else []
     try:
-        if not isinstance(command,list) or len(command)!=11 or command[1]!='--fio-fd':raise ValueError()
+        confidential = post_policy.get('status') == 'verified' or bool(
+            (planned.get('system_authorization') or {}).get('postexec_required'))
+        expected_flag = '--confidential-fio-fd' if confidential else '--fio-fd'
+        if not isinstance(command,list) or len(command)!=11 or command[1]!=expected_flag:raise ValueError()
         if any(type(v) is not str for v in command):raise ValueError()
         values=[int(v) for v in command[2:]]
         if values[0]<3:raise ValueError()

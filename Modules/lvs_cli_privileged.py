@@ -5,7 +5,8 @@ import shutil
 import sys
 from typing import Any
 
-from Modules.lvs_privileged import PrivilegedTelemetryManager
+from Modules.lvs_cli_compat import BackRequested
+from Modules.lvs_privileged import PrivilegedTelemetryManager, SESSION_PRIVILEGE_CHOICES, SESSION_PRIVILEGE_PROMPT
 
 
 class PrivilegedCliAdapter:
@@ -38,19 +39,18 @@ class PrivilegedCliAdapter:
             print("Privileged hardware telemetry skipped in non-interactive mode.")
             print("CPU package power and DIMM identity may be limited.")
             return
-        print("\nEnhanced Hardware Telemetry")
-        print("Some read-only hardware fields need sudo, such as RAPL CPU package power and dmidecode DIMM identity.")
-        print("No password is stored by the suite; sudo handles the prompt and the suite keeps the sudo timestamp warm.")
+        print("\n" + SESSION_PRIVILEGE_PROMPT)
         try:
-            raw = self._input("Press Enter to skip, or type Y to enable enhanced telemetry for this session: ", allow_back=False)
-        except (EOFError, KeyboardInterrupt):
+            choose = getattr(self, "_choose_cli_menu", None)
+            raw = choose("Authorize [y/N]: ", SESSION_PRIVILEGE_CHOICES) if choose else self._input("Authorize [y/N]: ")
+        except (BackRequested, EOFError, KeyboardInterrupt):
             print("\nEnhanced telemetry skipped.")
             return
         if raw.strip().lower() not in {"y", "yes"}:
             print("Enhanced telemetry skipped. CPU package power and DIMM identity may be limited.")
             return
-        if self.manager.enable_enhanced_telemetry():
-            print("Enhanced telemetry enabled for this session.")
+        if self.manager.authorize_supported_features():
+            print("Privileged LVS session enabled.")
         else:
             print("Enhanced telemetry unavailable; continuing with normal-user telemetry.")
 

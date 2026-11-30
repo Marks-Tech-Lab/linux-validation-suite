@@ -18,9 +18,9 @@ import sys
 import time
 from uuid import uuid4
 
+from .lvs_storage_thermal_runtime import TRANSIENT_BASE as BASE, TRANSIENT_MODE as MODE
+
 ROOT=Path(__file__).resolve().parents[1]
-BASE=Path('/run/lvs-thermal-on-demand')
-MODE='lvs.thermal.transient.data.v1'
 ENV=dict(PATH='/usr/bin:/bin',HOME='/root',LC_ALL='C',PYTHONDONTWRITEBYTECODE='1')
 # Fixed code, no interpolation, shell, eval, repository import or arbitrary entry.
 # The reviewed manifest is an operator approval input, not a self-attestation.
@@ -110,30 +110,57 @@ def candidate():
     return on_demand_candidate()
 
 
+def session_inputs():
+    """Identify what this operator session can approve without starting a helper."""
+    if os.getuid() == 0:
+        raise ValueError('Use LVS as the normal operator')
+    from .lvs_source_provenance import collect_source_provenance
+    from .lvs_native_helpers import find_c_compiler
+    provenance = collect_source_provenance(ROOT)
+    source, git = provenance['source'], provenance['git']
+    if (source['status'] != 'complete' or git.get('scoped_commit_match') is not True
+            or git.get('tracked_worktree_state') != 'clean'):
+        raise ValueError('A clean, committed LVS source is required')
+    cache = ROOT / 'build/thermal-runtime'
+    record = cache / 'fio-approval.json'
+    if record.is_symlink() or not record.is_file():
+        raise ValueError('Approved fio cache record is unavailable')
+    approval = json.loads(record.read_text())
+    pinned = approval.get('sha256') if isinstance(approval, dict) else None
+    fio = cache / 'fio'
+    if not isinstance(pinned, str) or not re.fullmatch('[0-9a-f]{64}', pinned):
+        raise ValueError('Approved fio cache record is invalid')
+    if fio.is_symlink() or not fio.is_file() or digest(fio) != pinned:
+        raise ValueError('Approved fio cache changed')
+    compiler = find_c_compiler()
+    if not compiler:
+        raise ValueError('A native C compiler is required')
+    compiler = Path(compiler).resolve()
+    return dict(source=source, commit=git['commit'], fio_sha256=pinned,
+                stager_sha256=hashlib.sha256(ROOT_STAGER.encode()).hexdigest(),
+                compiler=dict(path=str(compiler), sha256=digest(compiler)))
+
+
 def prepare_candidate(*, previous=None):
-    """Unprivileged build using existing source/native/fio preparation helpers."""
-    if os.getuid()==0:raise ValueError('Prepare as the normal LVS operator')
-    from .lvs_source_provenance import _source_snapshot,collect_source_provenance
+    """Build an unprivileged candidate using existing qualification helpers."""
     from scripts.storage_thermal_prepare import prepare
-    source=_source_snapshot(ROOT)[0];git=collect_source_provenance(ROOT)['git']
-    if source['status']!='complete' or git.get('scoped_commit_match')is not True or git.get('tracked_worktree_state')!='clean':
-        raise ValueError('On-demand elevation requires a clean, committed approved execution source')
-    # fio approval is the existing Wave 1 cache, not PATH or an override.
-    cache=ROOT/'build/thermal-runtime';approval=json.loads((cache/'fio-approval.json').read_text());fio=cache/'fio'
-    if fio.is_symlink() or digest(fio)!=approval['sha256']:raise ValueError('Approved fio cache changed')
-    stager_sha256 = hashlib.sha256(ROOT_STAGER.encode()).hexdigest()
-    if previous is not None and _candidate_unchanged(previous, source, git['commit'],
-                                                       approval['sha256'], stager_sha256):
+    inputs = session_inputs()
+    source, commit = inputs['source'], inputs['commit']
+    fio_sha256, stager_sha256 = inputs['fio_sha256'], inputs['stager_sha256']
+    fio = ROOT / 'build/thermal-runtime/fio'
+    if previous is not None and _candidate_unchanged(previous, source, commit, fio_sha256, stager_sha256):
         return previous
     parent=ROOT/'build/thermal-on-demand';parent.mkdir(exist_ok=True)
     destination=parent/(source['digest'][:20]+'-'+uuid4().hex[:12])
     result=prepare(destination,fio)
     m=json.loads((destination/'manifest.json').read_text())
-    if m['source']!=source or m['files']['runtime/build/fio']!=approval['sha256']:raise ValueError('Prepared authority mismatch')
-    return dict(bundle=str(destination),manifest_sha256=result['manifest_sha256'],source=source,commit=git['commit'],
+    if m['source']!=source or m['files']['runtime/build/fio']!=fio_sha256:raise ValueError('Prepared authority mismatch')
+    if session_inputs() != inputs:
+        raise ValueError('LVS source or tools changed during preparation')
+    return dict(bundle=str(destination),manifest_sha256=result['manifest_sha256'],source=source,commit=commit,
                 tools={k:v for k,v in m['files'].items()if k.startswith('runtime/build/')},
                 build=json.loads((destination/'preparation.json').read_text()),
-                fio_sha256=approval['sha256'],stager_sha256=stager_sha256)
+                fio_sha256=fio_sha256,stager_sha256=stager_sha256)
 
 
 def _candidate_unchanged(previous, source, commit, fio_sha256, stager_sha256):

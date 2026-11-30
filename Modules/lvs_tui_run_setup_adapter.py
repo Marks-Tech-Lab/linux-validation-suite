@@ -41,6 +41,8 @@ from Modules.lvs_tui_run_setup_presentation import (
 
 class TuiRunSetupAdapterMixin:
     def _show_run_setup(self, action_index: Optional[int] = None) -> None:
+        if getattr(self, '_thermal_review', None):
+            return  # Keep the reviewed coverage visible while navigating to Run.
         if self.run_setup is None:
             self._set_detail("Select a profile first.")
             return
@@ -66,6 +68,8 @@ class TuiRunSetupAdapterMixin:
         )
 
     def _handle_sync_run_setup_action(self, action: FrontendActionSpec):
+        if action.action != 'run_selected' and getattr(self, '_thermal_review', None):
+            self.confirm_run = False
         if self.run_setup is None:
             return None
         return self._run_setup_action_controller().handle_action(self.run_setup, action)
@@ -245,6 +249,8 @@ class TuiRunSetupAdapterMixin:
         blank_default: str = "",
         initial_value: str = "",
     ) -> None:
+        if getattr(self, '_thermal_review', None):
+            self.confirm_run = False
         spec = self.service.setup_input_spec(
             field,
             label=label,

@@ -1,6 +1,7 @@
 """Foreground preparation and passive inspection; no sudo or device access."""
 from contextlib import contextmanager
 from copy import deepcopy
+import io
 import stat
 import threading
 from types import SimpleNamespace
@@ -67,15 +68,35 @@ def run_thermal_execution_preparation_checks():
 
 
 def run_thermal_frontend_authorization_checks():
-    from Modules.lvs_cli_run import RunCliAdapter
+    from Modules.lvs_cli_privileged import PrivilegedCliAdapter
     from Modules.lvs_privileged import PrivilegedTelemetryManager
-    manager=Mock();manager.prepare_session.return_value=True
-    cli=RunCliAdapter(SimpleNamespace(privileged_telemetry=manager,_input=lambda *a:'y'))
-    with patch('sys.stdin.isatty',return_value=True):assert cli._authorize_thermal_execution()
-    manager.prepare_session.assert_not_called()
-    manager.sudo_noninteractive_ready.return_value=False
-    with patch('sys.stdin.isatty',return_value=True):assert cli._authorize_thermal_execution()
-    manager.prepare_session.assert_called_once()
+    from linux_validation_suite_tui import prompt_enhanced_telemetry
+    manager = Mock()
+    settings = SimpleNamespace(privileged_helper_enabled=False)
+    owner = SimpleNamespace(privileged_telemetry=manager, settings_manager=SimpleNamespace(settings=settings))
+    for answer in ('n', 'y'):
+        manager.reset_mock()
+        owner._input = Mock(return_value=answer)
+        with patch('os.geteuid',return_value=1000), patch('shutil.which',return_value='/usr/bin/sudo'), patch('sys.stdin.isatty',return_value=True), patch('sys.stdout', new_callable=io.StringIO) as out:
+            PrivilegedCliAdapter(owner).prompt_at_launch()
+        prompt = out.getvalue()
+        assert 'telemetry' in prompt and 'Thermal Assist' in prompt
+        assert manager.authorize_supported_features.call_count == (answer == 'y')
+        manager.reset_mock()
+        with patch('sys.stdin.isatty',return_value=True), patch('Modules.lvs_cli_input.TerminalInputAdapter.choose',return_value=answer), patch('sys.stdout', new_callable=io.StringIO) as out:
+            prompt_enhanced_telemetry(owner)
+        assert 'Thermal Assist' in out.getvalue()
+        assert manager.authorize_supported_features.call_count == (answer == 'y')
+    telemetry = PrivilegedTelemetryManager(settings)
+    with patch.object(telemetry, '_sudo_noninteractive_ready', return_value=True), \
+         patch.object(telemetry, '_prepare_session', side_effect=AssertionError('sudo reprompt')), \
+         patch.object(telemetry, '_start_keepalive'), \
+         patch('shutil.which', return_value='/usr/bin/sudo'), \
+         patch('Modules.lvs_storage_thermal_transient.session_inputs', return_value={'source':'pinned'}):
+        assert telemetry.enable_enhanced_telemetry()
+        assert telemetry.thermal_session_inputs is None
+        assert telemetry.authorize_supported_features()
+        assert telemetry.thermal_session_inputs == {'source':'pinned'}
     settings=SimpleNamespace(privileged_helper_enabled=True)
     telemetry=PrivilegedTelemetryManager(settings)
     with patch('os.geteuid',return_value=1000),patch('shutil.which',return_value='/usr/bin/sudo'),patch.object(telemetry,'_sudo_noninteractive_ready',return_value=False),patch.object(telemetry,'_prepare_session',side_effect=AssertionError('background prompt')):

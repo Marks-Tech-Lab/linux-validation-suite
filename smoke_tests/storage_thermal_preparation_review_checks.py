@@ -3,7 +3,6 @@ import asyncio
 from contextlib import contextmanager, redirect_stdout
 from copy import deepcopy
 import io
-from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
@@ -106,127 +105,202 @@ def run_thermal_preparation_review_checks():
     review.assert_not_called();lease.close.assert_not_called();release_preparation(profile)
 
 
+def _check_confidential_terminal_command():
+    from Modules.lvs_storage_thermal_results import _rate_errors
+    identity = {'major':259, 'minor':0, 'size_bytes':1048576}
+    rate = {'block_size':65536, 'effective_iops':8}
+    config = {'block_size':65536, 'duration_seconds':87, 'access_mode':'shared_readonly_opt_in'}
+    policy = {'status':'verified', 'worker_uid':64130, 'worker_gid':64130}
+    plan = {'backend':{'guard':{'path':'/trusted/guard'}, 'postexec_confidentiality':policy}}
+    planned = {'identity':identity, 'rate':rate}
+    witness = dict(contract_id='lvs.storage_thermal.postexec', version=1,
+        pid=42, parent=41, uid=64130, gid=64130, dumpable=0,
+        state_locked=True, thread_sync=True, target_deferred=True, major=259, minor=0, size=1048576)
+    command = ['/trusted/guard','--confidential-fio-fd','15','64130','64130','259','0','1048576','65536','8','87']
+    row = dict(device_id='fixture', pid=42, access_mode=config['access_mode'], effective_rate=rate,
+               guard_evidence=dict(uid=64130, gid=64130, postexec_confidentiality=witness), command=command)
+    assert not _rate_errors(row,config,planned,plan)
+    assert _rate_errors(row,config,planned,{'backend':{} })
+    for index, invalid in ((0,'/other/guard'),(1,'--fio-fd'),(9,'128'),(10,'90')):
+        altered = list(command)
+        altered[index] = invalid
+        assert _rate_errors(dict(row,command=altered),config,planned,plan)
+    assert _rate_errors(dict(row,guard_evidence=dict(uid=64130,gid=64130)),config,planned,plan)
+
+
 def run_thermal_review_frontend_checks():
-    from Modules.lvs_cli_run import RunCliAdapter
-    from Modules.lvs_tui_run_execution_adapter import TuiRunExecutionAdapterMixin
+    _check_confidential_terminal_command()
+    from Modules.lvs_cli_run_setup_review import RunSetupReviewLoopMixin
     from Modules.lvs_run_metadata import RunMetadata
     from Modules.lvs_service_models import FrontendActionSpec
+    from Modules.lvs_storage_thermal_execution import prepare
+
+    approved = dict(commit='fixture-commit', source={'digest':'fixture-source'},
+                    fio_sha256='fixture-fio', stager_sha256='fixture-stager',
+                    compiler={'path':'/compiler', 'sha256':'fixture-compiler'})
+    candidate = dict(approved, manifest_sha256='fixture-manifest', bundle='/tmp/fixture-evidence',
+                     build={'compiler':approved['compiler']})
+
+    import hashlib
+    from Modules import lvs_storage_thermal_runtime as transport
+    with TemporaryDirectory() as directory:
+        base = Path(directory)
+        root = base / 'runtime-instance'
+        binaries = root / 'runtime/build'
+        binaries.mkdir(parents=True)
+        names = ('fio', 'storage_thermal_guard', 'storage_thermal_launch.so', 'storage_thermal_confidential.so')
+        for name in names:
+            (binaries / name).write_text(name)
+        tools = {'runtime/build/' + name: hashlib.sha256(name.encode()).hexdigest() for name in names}
+        plan = {'installed_runtime': {'runtime_mode': transport.TRANSIENT_MODE, 'root': str(root),
+                                      'source': approved['source']}}
+        _, stage = fixture()
+        config = stage_config(stage)
+        with patch.object(transport, 'TRANSIENT_BASE', base), patch.object(transport, '_inspect', return_value=plan), \
+             patch.object(transport, 'owned_path', side_effect=Path), \
+             patch('Modules.lvs_storage_thermal_launch.ready', return_value=False), \
+             patch('Modules.lvs_storage_thermal_launch.prepare') as load:
+            expected = dict(candidate, tools=tools)
+            assert transport.preview(config, expected_runtime=expected)['execution_ready']
+            load.assert_called_once_with(binaries, allow_build=False)
+            load.reset_mock()
+            (binaries / 'storage_thermal_guard').write_text('substituted guard')
+            try:
+                transport.preview(config, expected_runtime=expected)
+            except ValueError as exc:
+                assert 'Runtime tool differs' in str(exc)
+            else:
+                raise AssertionError('Unapproved guard accepted')
+            load.assert_not_called()
 
     @contextmanager
-    def runtime(profile, stage, lease, coverage='ready', startup=False):
+    def runtime(stage, lease, coverage='ready', startup=False, inputs=approved):
         plan = dict(plan_for(stage), installed_runtime=dict(runtime_mode='lvs.thermal.transient.data.v1'))
-        if coverage == 'partial':plan.update(blocked_devices=['disk-b'],partial_coverage=True)
-        if coverage == 'zero':plan.update(status='BLOCKED',runnable_devices=[])
-        if coverage == 'recovery':plan.update(status='BLOCKED',runnable_devices=[],eligibility_status='ELIGIBLE',reasons=['unresolved recovery obligation'])
-        approved = dict(commit='fixture-commit', source=dict(digest='fixture-source'),
-                        manifest_sha256='fixture-manifest', stager_sha256='fixture-stager',
-                        bundle='/tmp/fixture-evidence', build=dict(fio_version='fio-3.42'))
+        plan['backend']['fio'] = {'sha256':approved['fio_sha256']}
+        if coverage == 'partial':
+            plan.update(blocked_devices=['disk-b'],partial_coverage=True)
+        elif coverage == 'zero':
+            plan.update(status='BLOCKED',runnable_devices=[])
+        elif coverage == 'recovery':
+            plan.update(status='BLOCKED',runnable_devices=[],eligibility_status='ELIGIBLE',reasons=['unresolved recovery obligation'])
         with patch('Modules.lvs_storage_thermal_runtime.inspect', return_value=dict(status='DEFERRED', on_demand_startup=startup)), \
-             patch('Modules.lvs_storage_thermal_transient.prepare_candidate', return_value=approved), \
-             patch('Modules.lvs_storage_thermal_transient.start_and_hold', return_value=lease), \
+             patch('Modules.lvs_storage_thermal_transient.session_inputs', return_value=inputs), \
+             patch('Modules.lvs_storage_thermal_transient.prepare_candidate', return_value=candidate), \
+             patch('Modules.lvs_storage_thermal_transient.start_and_hold', return_value=lease) as start, \
              patch('Modules.lvs_storage_thermal_runtime.preview', return_value=plan,
-                   side_effect=OSError('authorization unavailable') if coverage=='failure' else None), \
-             patch('Modules.lvs_storage_thermal_transient.Hold', return_value=lease):yield
+                   side_effect=OSError('fixture inspection failure') if coverage=='failure' else None) as preview, \
+             patch('Modules.lvs_storage_thermal_transient.Hold', return_value=lease):
+            yield start, preview
 
-    outcomes = dict(ready='ELIGIBLE TARGETS',partial='PARTIAL COVERAGE',zero='ZERO ELIGIBLE DRIVES',failure='PREPARATION FAILED / UNAVAILABLE',recovery='PREPARATION FAILED / UNAVAILABLE')
-    for answer, coverage in product(('1', '2', ''), outcomes):
-        profile, stage = fixture();lease = Mock();events = [];manager = Mock();manager.sudo_noninteractive_ready.return_value = True
-        def execute(path, **kwargs):
-            assert events == ['review'];events.append('primary')
-            with execution_scope(kwargs['setup'].profile):pass
-        coordinator = RunLaunchCoordinator(SimpleNamespace(run_profile_direct=execute))
-        path = Path('fixture');readiness = SimpleNamespace(profile=profile, labels=['CPU'])
-        def prepared(unused, setup, **kwargs):
-            return SimpleNamespace(launch_request=RunLaunchRequest.from_setup(setup), preflight_decision=SimpleNamespace(report={}), preflight_action=SimpleNamespace(blocked=False, skip_notice=''))
-        def get_input(prompt):
-            if prompt.startswith('Choose [2]'):events.append('review');return answer
-            return '1'
-        owner = SimpleNamespace(_pending_heatsoak_minutes=0, profile_loader=SimpleNamespace(list_profiles=lambda:[path]),
-            _input=get_input, _profile_choice_text=lambda p:'fixture', run_launcher=coordinator, privileged_telemetry=manager,
-            run_flow=SimpleNamespace(inspect_profile=lambda p:SimpleNamespace(readiness=readiness, errors=[], warnings=[], blocked=False), prepare_setup_run=prepared))
-        app = RunCliAdapter(owner);app._run_setup_review=lambda *args:RunMetadata()
-        with runtime(profile, stage, lease, coverage), patch('Modules.lvs_cli_run.clear_cli_screen'), \
-             patch('Modules.lvs_cli_run.compact_cli_preflight_summary', return_value=''), \
-             patch('Modules.lvs_cli_run.cli_live_run_supported', return_value=False), redirect_stdout(io.StringIO()) as out:
-            app.new_run()
-        assert events == (['review', 'primary'] if answer == '1' else ['review'])
-        assert outcomes[coverage] in out.getvalue()
-        if coverage in ('ready','partial'):lease.close.assert_called_once()
-        else:lease.close.assert_not_called()
-        assert not hasattr(profile, '_thermal_execution_preparation')
+    for authorization, inputs, sudo_ready in (
+            (None, approved, True), (approved, dict(approved, fio_sha256='changed'), True),
+            (approved, approved, False)):
+        profile, stage = fixture()
+        manager = Mock(thermal_session_inputs=authorization)
+        manager.sudo_noninteractive_ready.return_value = sudo_ready
+        with runtime(stage, Mock(), startup=True, inputs=inputs) as (start, preview):
+            plans = prepare(profile, manager, Mock(side_effect=AssertionError('unexpected prompt')), session_only=True)
+        assert all(p['status']=='BLOCKED' for p in plans.values())
+        start.assert_not_called()
+        preview.assert_not_called()
+
+    class Cli(RunSetupReviewLoopMixin):pass
+
+    for answer in ('u', 'b'):
+        profile, stage = fixture()
+        lease = Mock()
+        setup = SimpleNamespace(profile_path=Path('fixture'), profile=profile, labels=['CPU'],
+                                metadata=RunMetadata(), heatsoak_minutes=0)
+        app = Cli()
+        app.privileged_telemetry = Mock(thermal_session_inputs=approved)
+        app.privileged_telemetry.sudo_noninteractive_ready.return_value = True
+        app.run_launcher = RunLaunchCoordinator(Mock())
+        action = FrontendActionSpec('u','run_selected')
+        controller = Mock()
+        controller.overview_text.return_value = 'Run setup'
+        controller.action_specs.return_value = [action]
+        controller.action_for_choice.return_value = action
+        controller.is_cancel_choice.side_effect = lambda choice: choice == 'b'
+        controller.handle_action.return_value = setup.metadata
+        keys = iter(('u', answer))
+        app._input = lambda prompt: next(keys)
+        with runtime(stage, lease, startup=True) as (start, preview), redirect_stdout(io.StringIO()) as out:
+            result = app._run_setup_review_loop(controller, setup, profile, ['CPU'])
+        assert (result is not None) == (answer == 'u')
+        assert 'Thermal Assist, stage 1 — ready:' in out.getvalue()
+        assert 'fixture-manifest' not in out.getvalue()
+        start.assert_called_once()
+        preview.assert_called_once()
+        with execution_scope(profile):pass
+        lease.close.assert_called_once()
 
     try:
         from textual.app import App as TextualApp
-        from Modules.lvs_tui_app import ThermalReviewScreen
+        from textual.widgets import Label, ListItem, ListView
+        from Modules.lvs_tui_app import LinuxValidationSuiteTui
+        from Modules.lvs_tui_event_adapter import TuiEventAdapterMixin
+        from Modules.lvs_tui_run_execution_adapter import TuiRunExecutionAdapterMixin
+        from Modules.lvs_tui_run_setup_adapter import TuiRunSetupAdapterMixin
     except ModuleNotFoundError as exc:
         if exc.name != 'textual':
             raise
         return
 
     class App(TuiRunExecutionAdapterMixin, TextualApp):
-        _thermal_review_screen = ThermalReviewScreen
+        BINDINGS = [('u','run_selected','Run'), ('escape','cancel_setup_input','Cancel')]
+        confirm_run = LinuxValidationSuiteTui.confirm_run
+        action_cancel_setup_input = TuiEventAdapterMixin.action_cancel_setup_input
+        on_list_view_selected = TuiEventAdapterMixin.on_list_view_selected
+        _select_run_setup_action = TuiRunSetupAdapterMixin._select_run_setup_action
+        setup_actions = [FrontendActionSpec('x', 'unused'), FrontendActionSpec('u', 'run_selected')]
+        def compose(self):
+            yield ListView(ListItem(Label('Other setting')), ListItem(Label('Review and run')))
         def _handle_sync_run_setup_action(self, action):pass
         def _prepare_run_confirmation_flow(self, **kwargs):return self.flow
+        def _prepared_run_readiness_text(self, flow):return 'Primary fixture ready'
         def _set_detail(self, value):self.detail=value
-        def _start_confirmed_run(self):
-            self.run_in_progress=True
-        def suspend(self):
-            raise AssertionError('cached sudo must keep Textual active')
-
-    async def until(pilot, predicate):
-        for _ in range(100):
-            if predicate():
-                return
-            await pilot.pause(0.02)
-        raise AssertionError('Timed out waiting for the Textual preparation screen')
+        def _set_status(self, value):self.operator_status=value
+        def _start_confirmed_run(self):self.run_in_progress=True
+        def suspend(self):raise AssertionError('Unexpected terminal handoff')
 
     async def tui():
-        for answer, coverage in (('accept','ready'), ('decline','partial'), ('escape','zero'),
-                                 ('decline','failure'), ('decline','recovery')):
+        for answer, coverage in (('enter','ready'), ('escape','partial'), ('escape','zero'),
+                                 ('escape','failure'), ('escape','recovery')):
             profile, stage = fixture()
             lease=Mock()
-            manager=Mock()
+            manager=Mock(thermal_session_inputs=approved)
             manager.sudo_noninteractive_ready.return_value=True
-            coordinator=RunLaunchCoordinator(Mock())
             path=Path('fixture')
             setup=SimpleNamespace(profile_path=path, profile=profile, heatsoak_minutes=0)
             app=App()
             app.run_setup=setup
             app.view_mode='setup'
             app.selected_profile=SimpleNamespace(path=path,name='fixture')
-            app.confirm_run=True
+            app.confirm_run=False
             app.run_in_progress=False
-            app.service=SimpleNamespace(run_launcher=coordinator, privileged_telemetry=manager,
-                setup_action_specs=lambda s:[FrontendActionSpec('u','run_selected')])
-            app.flow=SimpleNamespace(launch_request=RunLaunchRequest(path,setup=setup),preflight_action=SimpleNamespace(blocked=False))
-            startup = coverage == 'ready'
-            with runtime(profile,stage,lease,coverage,startup=startup),patch('builtins.input',side_effect=AssertionError('terminal prompt')):
+            app.service=SimpleNamespace(run_launcher=RunLaunchCoordinator(Mock()), privileged_telemetry=manager,
+                setup_action_specs=lambda s:[FrontendActionSpec('u','run_selected')],
+                run_setup_summary_text=lambda setup:'Run setup')
+            app.flow=SimpleNamespace(launch_request=RunLaunchRequest(path,setup=setup),
+                preflight_action=SimpleNamespace(blocked=False), preflight_decision=SimpleNamespace(report={}))
+            with runtime(stage,lease,coverage,startup=coverage=='ready'), patch('builtins.input',side_effect=AssertionError('terminal prompt')):
                 async with app.run_test(size=(100,36)) as pilot:
-                    app.action_run_selected()
-                    if startup:
-                        await until(pilot,lambda: isinstance(app.screen,ThermalReviewScreen) and app.screen.accept == 'Authorize')
-                        assert 'fixture-manifest' in app.screen.message and '/tmp/fixture-evidence' in app.screen.message
-                        assert '"files"' not in app.screen.message
-                        await pilot.pause()
-                        app.screen.query_one('#thermal-accept').focus()
-                        await pilot.press('enter')
-                    await until(pilot,lambda: isinstance(app.screen,ThermalReviewScreen) and app.screen.accept == 'Start run')
-                    assert not app.run_in_progress and outcomes[coverage] in app.screen.message
-                    await pilot.pause()
-                    if answer == 'escape':
-                        await pilot.press('escape')
+                    if answer == 'enter':
+                        app.query_one(ListView).focus()
+                        await pilot.press('down', 'up', 'down', 'enter')
                     else:
-                        app.screen.query_one('#thermal-'+answer).focus()
-                        await pilot.press('enter')
-                    await until(pilot,lambda: app._thermal_preparation_task.done())
-                    assert app.run_in_progress is (answer=='accept'), getattr(app, 'detail', '')
-                    if answer=='accept':
+                        await pilot.press('u')
+                    await asyncio.wait_for(asyncio.shield(app._thermal_preparation_task),5)
+                    assert not app.run_in_progress and app.confirm_run, app.detail
+                    assert len(app.screen_stack)==1 and 'Thermal Assist, stage 1' in app.detail
+                    assert 'fixture-manifest' not in app.detail
+                    await pilot.press(answer)
+                    assert app.run_in_progress == (answer=='enter')
+                    assert not app.confirm_run
+                    if answer=='enter':
                         lease.close.assert_not_called()
                         with execution_scope(profile):pass
-                    else:
-                        assert 'Run not started' in app.detail
                     if coverage in ('ready','partial'):lease.close.assert_called_once()
                     else:lease.close.assert_not_called()
                     assert not hasattr(profile, '_thermal_execution_preparation')
-                    await pilot.pause()
-    asyncio.run(tui())
+    asyncio.run(asyncio.wait_for(tui(), timeout=15))

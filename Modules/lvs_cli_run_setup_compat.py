@@ -29,5 +29,7 @@ class RunSetupCompatibilityMixin:
         profile_path: Path,
         profile: ValidationProfile,
         labels: List[str],
+        *,
+        readiness=None,
     ) -> RunMetadata | None:
-        return self._run_setup_cli_adapter()._run_setup_review(profile_path, profile, labels)
+        return self._run_setup_cli_adapter()._run_setup_review(profile_path, profile, labels, readiness=readiness)

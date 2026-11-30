@@ -19,20 +19,44 @@ class RunSetupReviewLoopMixin:
         setup: RunSetupState,
         profile: ValidationProfile,
         labels: List[str],
+        *,
+        readiness=None,
     ) -> Optional[RunMetadata]:
+        from .lvs_storage_thermal_execution import release_preparation
+        try:
+            return self._review_run_settings(review_controller, setup, profile, labels, readiness)
+        finally:
+            if not getattr(setup, '_thermal_review_accepted', False):
+                release_preparation(profile)
+
+    def _review_run_settings(self, review_controller, setup, profile, labels, readiness):
+        from .lvs_cli_preflight_summary import compact_cli_preflight_summary
+        from .lvs_run_launch import RunLaunchRequest
+        from .lvs_storage_thermal_execution import confirmation_summary, release_preparation, schedule
+
+        reviewed = None
         while True:
             clear_cli_screen()
             print("\nReview Run Settings")
             print(review_controller.overview_text())
+            if reviewed is not None:
+                print(confirmation_summary(profile, reviewed))
+                print('Select Review and run again to start.')
             actions = review_controller.action_specs()
             print("\nActions")
             print("-------")
+            choices = {}
             for action in actions:
                 detail = f": {action.detail}" if str(action.detail or "").strip() else ""
-                print(f"{str(action.key).upper()}. {action.label or action.target or action.action}{detail}")
-            print("B. Back / Cancel")
+                key = str(action.key).lower()
+                choices[key] = f"{key.upper()}. {action.label or action.target or action.action}{detail}"
+            choices["b"] = "B. Back / Cancel"
+            for label in choices.values():
+                print(label)
             try:
-                choice = self._input("Select action: ").strip().lower()
+                choose = getattr(self, "_choose_cli_menu", None)
+                raw = choose("Select action: ", choices) if choose else self._input("Select action: ")
+                choice = raw.strip().lower()
             except BackRequested:
                 return None
             if review_controller.is_cancel_choice(choice):
@@ -42,9 +66,29 @@ class RunSetupReviewLoopMixin:
                 print("Invalid selection.")
                 continue
             try:
+                if action.action != 'run_selected' and reviewed is not None:
+                    release_preparation(profile)
+                    reviewed = None
                 finalized = review_controller.handle_action(action)
                 if finalized is not None:
                     labels[:] = list(setup.labels)
+                    thermal = any(stage.enabled and stage.modules.storage_thermal.enabled for stage in profile.stages)
+                    if thermal:
+                        receipt = profile.__dict__.get('_thermal_execution_preparation', {})
+                        if reviewed is None or receipt.get('stages') != schedule(profile) or receipt.get('plans') != reviewed:
+                            if readiness is not None:
+                                prepared = self.run_flow.prepare_setup_run(readiness, setup)
+                                if prepared.preflight_action.blocked:
+                                    print(compact_cli_preflight_summary(
+                                        prepared.preflight_decision.report,
+                                        report_dir=prepared.preflight_action.report_dir), end="")
+                                    return None
+                            print('Preparing Thermal Assist for Review and run…')
+                            reviewed = self.run_launcher.prepare_execution(
+                                RunLaunchRequest.from_setup(setup), privilege_manager=self.privileged_telemetry,
+                                session_only=True, status=print)
+                            continue
+                        setup._thermal_review_accepted = True
                     return finalized
             except BackRequested:
                 continue

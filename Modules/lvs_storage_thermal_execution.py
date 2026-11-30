@@ -99,18 +99,51 @@ def preparation_text(profile, plans):
     return '\n'.join(lines)
 
 
-def prepare(profile, manager, authorize, *, frontend_dispatch=None, status=None):
-    if frontend_dispatch is None and threading.current_thread() is not threading.main_thread():
+def confirmation_summary(profile, plans):
+    """Operator coverage for the existing Review and run confirmation."""
+    from .lvs_storage_thermal_configuration import drive_label
+    groups = {}
+    for index, stage in enumerate(profile.stages, 1):
+        if stage.enabled and stage.modules.storage_thermal.enabled:
+            groups.setdefault(key(stage), []).append(str(index))
+    lines = []
+    for identity, stages in groups.items():
+        plan = plans.get(identity, {})
+        ready = plan.get('runnable_devices', []) if plan.get('status') == 'READY' and plan.get('execution_ready') else []
+        targets = {row['device_id']: row for row in plan.get('targets', [])}
+        labels = [drive_label(targets[drive]) if drive in targets else 'Selected drive' for drive in ready]
+        label = 'Thermal Assist, stage ' + ', '.join(stages)
+        if ready:
+            excluded = len(plan.get('blocked_devices', []))
+            detail = ', '.join(labels)
+            if excluded:
+                detail += f' ({excluded} requested drive(s) unavailable)'
+            lines.append(f'{label} — ready: {detail}')
+        else:
+            reason = plan.get('operator_reason')
+            if not reason:
+                if any('recovery' in text.lower() for text in plan.get('reasons', [])):
+                    reason = 'Recovery protection blocks storage activity'
+                elif plan.get('execution_ready') and plan.get('backend', {}).get('status') == 'available':
+                    reason = 'No requested drives ready'
+                else:
+                    reason = 'Preparation unavailable'
+            lines.append(f'{label} — {reason}.')
+    return '\n'.join(lines)
+
+
+def prepare(profile, manager, authorize, *, status=None, session_only=False):
+    if not session_only and threading.current_thread() is not threading.main_thread():
         raise RuntimeError('Thermal Assist preparation requires the frontend thread')
     try:
-        return _prepare(profile, manager, authorize, frontend_dispatch, status or (lambda message: None))
+        return _prepare(profile, manager, authorize, status or (lambda message: None), session_only)
     except BaseException:
         release_preparation(profile)
         raise
 
 
-def _prepare(profile, manager, authorize, frontend_dispatch, status):
-    """After final confirmation/overrides, before handing work to any run thread.
+def _prepare(profile, manager, authorize, status, session_only):
+    """Prepare the effective configuration for Review and run.
 
     Authoritative inspection uses the authenticated runtime. On-demand startup
     requires foreground exact-source approval and the existing privilege manager;
@@ -119,8 +152,6 @@ def _prepare(profile, manager, authorize, frontend_dispatch, status):
     from .lvs_storage_thermal import stage_config
     from .lvs_storage_thermal_runtime import inspect
     from .lvs_storage_thermal_runtime import preview as execution_readiness
-    if frontend_dispatch is None and threading.current_thread() is not threading.main_thread():
-        raise RuntimeError('Thermal Assist preparation requires the frontend thread')
     release_preparation(profile)
     if manager is not None:manager.thermal_source_approval=''
     plans = {}
@@ -129,6 +160,11 @@ def _prepare(profile, manager, authorize, frontend_dispatch, status):
     for stage in profile.stages:
         if stage.enabled and getattr(stage.modules.storage_thermal, 'enabled', False):
             config = stage_config(stage)
+            if session_only and config.monitoring != 'required':
+                reason = 'This helper requires temperature monitoring'
+                plans[key(stage)] = dict(blocked(dict(configuration=config.to_dict()), reason),
+                                         operator_reason=reason)
+                continue
             try:
                 plans[key(stage)] = inspect(config)
                 plans[key(stage)]['requires_consent'] = False
@@ -138,14 +174,45 @@ def _prepare(profile, manager, authorize, frontend_dispatch, status):
                     backend=dict(status='unavailable'), requires_consent=False), str(exc))
     ready = any(p.get('status') in {'READY', 'DEFERRED'} for p in plans.values())
     startup=any(p.get('on_demand_startup')for p in plans.values());approval=None;lease=None
-    if startup and ready:
+    if ready and session_only:
+        from .lvs_storage_thermal_transient import session_inputs
+        approved = getattr(manager, 'thermal_session_inputs', None)
+        operator_reason = None
+        diagnostic = ''
+        if not isinstance(approved, dict):
+            operator_reason = 'Privileged Thermal Assist unavailable in this session'
+            diagnostic = getattr(manager, 'thermal_session_unavailable', '')
+        elif not manager.sudo_noninteractive_ready():
+            operator_reason = 'Session credentials expired; restart LVS to authorize again'
+        else:
+            try:
+                if session_inputs() != approved:
+                    operator_reason = 'LVS source or tools changed; restart LVS to authorize again'
+            except (OSError, ValueError, KeyError, RuntimeError) as exc:
+                operator_reason = 'LVS source or tools could not be verified'
+                diagnostic = str(exc)
+        if operator_reason:
+            plans = {
+                identity: dict(blocked(plan, diagnostic if isinstance(diagnostic, str) and diagnostic else operator_reason),
+                               operator_reason=operator_reason)
+                if plan.get('status') in {'READY', 'DEFERRED'} else plan
+                for identity, plan in plans.items()
+            }
+            ready = False
+    if ready and (startup or session_only):
         try:
-            status('Preparing exact source and qualifying native tools…')
+            status('Verifying Thermal Assist source and tools…')
             from .lvs_storage_thermal_transient import prepare_candidate,approval_text
             previous = getattr(manager, 'thermal_approved_candidate', None)
             approval = prepare_candidate(previous=previous) if isinstance(previous, dict) else prepare_candidate()
             if manager is None:raise ValueError('Privilege manager unavailable')
-            manager.thermal_source_approval=approval_text(approval)
+            if session_only:
+                compiler = approval['build']['compiler']
+                if (any(approval[name] != approved[name] for name in ('source', 'commit', 'fio_sha256', 'stager_sha256'))
+                        or any(compiler[name] != approved['compiler'][name] for name in ('path', 'sha256'))):
+                    raise ValueError('Prepared source or tool evidence does not match the authorized session')
+            else:
+                manager.thermal_source_approval = approval_text(approval)
         except (OSError,ValueError,RuntimeError)as exc:
             plans={k:blocked(p,str(exc))for k,p in plans.items()};ready=False
     authorized = False
@@ -154,16 +221,16 @@ def _prepare(profile, manager, authorize, frontend_dispatch, status):
         try:
             from .lvs_storage_thermal_transient import approval_identity
             cached = manager is not None and getattr(manager, 'thermal_approved_identity', None)
-            needs_source = startup and (not isinstance(cached, tuple) or cached != approval_identity(approval))
+            needs_source = not session_only and startup and (not isinstance(cached, tuple) or cached != approval_identity(approval))
             if not needs_source and startup:
                 manager.thermal_source_approval = ''
             if manager is not None:
                 sudo_ready = manager.sudo_noninteractive_ready()
                 if not needs_source and sudo_ready:
                     authorized = True
-                elif authorize is not None:
-                    authorized = bool(frontend_dispatch(authorize) if frontend_dispatch else authorize())
-                if authorized and startup:
+                elif not session_only and authorize is not None:
+                    authorized = bool(authorize())
+                if authorized and approval is not None:
                     manager.thermal_approved_identity = approval_identity(approval)
                     manager.thermal_approved_candidate = approval
             if authorized:
@@ -190,15 +257,17 @@ def _prepare(profile, manager, authorize, frontend_dispatch, status):
             plans[identity] = blocked(plans[identity], reason)
             continue
         try:
-            plan = execution_readiness(stage_config(stage))
+            options = {'expected_runtime': approval} if session_only else {}
+            plan = execution_readiness(stage_config(stage), **options)
             if getattr(stage.modules.storage_thermal, 'budget_mode', 'manual') == 'automatic':
                 from .lvs_storage_thermal_configuration import automatic_limits
                 limits = automatic_limits(stage_config(stage), plan)
                 if limits is not None:
                     stage.modules.storage_thermal._resolved_aggregate_limits = limits
-                    plan = execution_readiness(stage_config(stage))
+                    plan = execution_readiness(stage_config(stage), **options)
                 else:
                     plan = blocked(plan, 'Automatic budgets unresolved: no qualified monitored nonzero-rate data targets')
+                    plan['operator_reason'] = 'Automatic safety limits could not be established'
                 identity = key(stage)
             plans[identity] = plan
             plans[identity]['execution_ready'] = True

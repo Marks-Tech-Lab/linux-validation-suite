@@ -259,10 +259,11 @@ class RunCliAdapter:
                 return
         original_profile = deepcopy(profile)
         original_labels = list(labels)
-        metadata = self._run_setup_review(profile_path, profile, labels)
+        metadata = self._run_setup_review(profile_path, profile, labels, readiness=readiness)
         if metadata is None:
             print("Run cancelled.")
             return
+        from .lvs_storage_thermal_execution import release_preparation
         setup = RunSetupState(
             profile_path=profile_path,
             metadata=metadata,
@@ -272,41 +273,32 @@ class RunCliAdapter:
             original_profile=original_profile,
             original_labels=original_labels,
         )
-        prepared_run = self.run_flow.prepare_setup_run(readiness, setup, save_blocked_report=True)
-        from .lvs_storage_thermal_stage import consent_requests, consent_text, record_unmonitored_decision
-        requests = consent_requests(prepared_run.preflight_decision.report, profile)
-        if requests:
-            print(consent_text(requests))
-            print("1. Approve the listed bounded unmonitored activity\n2. Run primary validation without unmonitored Thermal Assist\n3. Cancel run")
-            choice=self._input("Choose [2]: ").strip() or "2"
-            if choice not in {"1", "2"}:
-                print("Run cancelled; profile unchanged.")
-                return
-            record_unmonitored_decision(profile, requests, choice=="1")
-            prepared_run = self.run_flow.prepare_setup_run(readiness, setup, save_blocked_report=True)
-        preflight = prepared_run.preflight_decision.report
-        preflight_action = prepared_run.preflight_action
-        print("")
-        print(compact_cli_preflight_summary(preflight, report_dir=getattr(preflight_action, "report_dir", None)), end="")
-        if preflight_action.blocked:
-            report_dir = preflight_action.report_dir
-            print("Run cancelled due to blocking preflight issues.")
-            if report_dir is not None:
-                print(f"Preflight report: {report_dir}")
-                print(f"Preflight summary: {report_dir / 'preflight_summary.txt'}")
-            return
-        if preflight_action.skip_notice:
-            print(preflight_action.skip_notice)
         try:
-            plans = self.run_launcher.prepare_execution(
-                prepared_run.launch_request,
-                privilege_manager=getattr(self.launcher, 'privileged_telemetry', None),
-                authorize=self._authorize_thermal_execution,
-            )
-            if not self.run_launcher.review_execution(prepared_run.launch_request, plans,
-                                                      review=self._review_thermal_preparation):
-                print('Run not started; readiness-only review complete. Runtime hold released.')
+            prepared_run = self.run_flow.prepare_setup_run(readiness, setup, save_blocked_report=True)
+            from .lvs_storage_thermal_stage import consent_requests, consent_text, record_unmonitored_decision
+            requests = consent_requests(prepared_run.preflight_decision.report, profile)
+            if requests:
+                print(consent_text(requests))
+                print("1. Approve the listed bounded unmonitored activity\n2. Run primary validation without unmonitored Thermal Assist\n3. Cancel run")
+                choice=self._input("Choose [2]: ").strip() or "2"
+                if choice not in {"1", "2"}:
+                    print("Run cancelled; profile unchanged.")
+                    return
+                record_unmonitored_decision(profile, requests, choice=="1")
+                prepared_run = self.run_flow.prepare_setup_run(readiness, setup, save_blocked_report=True)
+            preflight = prepared_run.preflight_decision.report
+            preflight_action = prepared_run.preflight_action
+            print("")
+            print(compact_cli_preflight_summary(preflight, report_dir=getattr(preflight_action, "report_dir", None)), end="")
+            if preflight_action.blocked:
+                report_dir = preflight_action.report_dir
+                print("Run cancelled due to blocking preflight issues.")
+                if report_dir is not None:
+                    print(f"Preflight report: {report_dir}")
+                    print(f"Preflight summary: {report_dir / 'preflight_summary.txt'}")
                 return
+            if preflight_action.skip_notice:
+                print(preflight_action.skip_notice)
             if cli_live_run_supported(sys.stdout):
                 live = CliLiveRunPresenter(stream=sys.stdout, enabled=True)
                 try:
@@ -332,32 +324,14 @@ class RunCliAdapter:
         except Exception as exc:
             print(f"Run failed: {exc}")
             return
+        finally:
+            release_preparation(profile)
         if run_dir is None:
             print("Run cancelled during heatsoak.")
             return
         self.post_run_wall_wattage_prompt(run_dir, metadata)
         self._save_run_setup_history(profile_path, profile, metadata, heatsoak_minutes=setup.heatsoak_minutes)
         self.upload_cli.post_run_google_drive_prompt(run_dir)
-
-    def _authorize_thermal_execution(self) -> bool:
-        if not sys.stdin.isatty():
-            return False
-        try:
-            summary=getattr(self.launcher.privileged_telemetry,'thermal_source_approval','')
-            if summary:print(summary)
-            choice = self._input('Authorize privileged Thermal Assist readiness preparation? Workloads require the following review. [y/N]: ').strip().lower()
-            return choice in {'y', 'yes'} and (
-                self.launcher.privileged_telemetry.sudo_noninteractive_ready()
-                or self.launcher.privileged_telemetry.prepare_session())
-        except (EOFError, KeyboardInterrupt):
-            return False
-
-    def _review_thermal_preparation(self, text: str) -> bool:
-        print(text)
-        try:
-            return self._input('Choose [2]: ').strip() == '1'
-        except (EOFError, KeyboardInterrupt, BackRequested):
-            return False
 
     def post_run_wall_wattage_prompt(self, run_dir: Path, metadata: RunMetadata) -> None:
         if not self.settings_manager.settings.prompt_for_wall_wattage:

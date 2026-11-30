@@ -3,7 +3,7 @@ from __future__ import annotations
 """Textual TUI run execution and post-run adapter methods."""
 
 import asyncio
-from concurrent.futures import TimeoutError as DispatchTimeout
+from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
 from pathlib import Path
@@ -104,6 +104,7 @@ class TuiRunExecutionAdapterMixin:
         )
         self._handle_sync_run_setup_action(run_action)
         if not self.confirm_run:
+            request = None
             try:
                 prepared_flow = self._prepare_run_confirmation_flow(save_blocked_report=False)
                 from .lvs_storage_thermal_stage import consent_requests, consent_text
@@ -115,9 +116,17 @@ class TuiRunExecutionAdapterMixin:
                     return
                 readiness_text = self._prepared_run_readiness_text(prepared_flow)
                 can_run = not bool(getattr(getattr(prepared_flow, "preflight_action", None), "blocked", False))
+                request = getattr(prepared_flow, "launch_request", None)
             except Exception:
                 readiness_text = self._run_confirmation_readiness_text()
                 can_run = False
+            if can_run and request is not None and any(
+                    stage.enabled and stage.modules.storage_thermal.enabled for stage in request.setup.profile.stages):
+                self._thermal_preparing = True
+                self._thermal_review_cancelled = False
+                self._thermal_preparation_task = asyncio.create_task(
+                    self._prepare_thermal_review(request, readiness_text))
+                return
             self.confirm_run = can_run
             presentation = run_confirmation_presentation(
                 profile_name=self.selected_profile.name,
@@ -144,102 +153,81 @@ class TuiRunExecutionAdapterMixin:
             self.confirm_run = False
             self._set_detail(f"Run readiness check failed:\n{exc}")
             return
+        review = self.__dict__.pop('_thermal_review', None)
         self.confirm_run = False
-        if any(s.enabled and s.modules.storage_thermal.enabled
-               for s in prepared_flow.launch_request.setup.profile.stages):
-            if not getattr(self, '_thermal_preparing', False):
-                self._thermal_preparing = True
-                self._thermal_preparation_task = asyncio.create_task(
-                    self._prepare_thermal_run(prepared_flow.launch_request))
-            return
-        self._start_confirmed_run()
+        if review:
+            from Modules.lvs_storage_thermal_execution import release_preparation, schedule
+            request, plans = review
+            profile = request.setup.profile
+            receipt = profile.__dict__.get('_thermal_execution_preparation', {})
+            if (request.setup is not prepared_flow.launch_request.setup
+                    or receipt.get('stages') != schedule(profile) or receipt.get('plans') != plans):
+                release_preparation(profile)
+                self._set_detail('Run settings changed. Use Review and run again.')
+                return
+        try:
+            self._start_confirmed_run()
+        except BaseException:
+            if review:
+                release_preparation(profile)
+            raise
 
-    async def _prepare_thermal_run(self, request):
-        from Modules.lvs_storage_thermal_execution import release_preparation
+    def _discard_thermal_review(self):
+        review = self.__dict__.pop('_thermal_review', None)
+        if review:
+            from Modules.lvs_storage_thermal_execution import release_preparation
+            release_preparation(review[0].setup.profile)
 
-        launcher = self.service.run_launcher
-        manager = getattr(self.service, 'privileged_telemetry', None)
+    async def _prepare_thermal_review(self, request, readiness_text):
+        from Modules.lvs_storage_thermal_execution import confirmation_summary, release_preparation
+
         loop = asyncio.get_running_loop()
-        progress = self._thermal_review_screen('Preparing Thermal Assist', 'Checking session readiness…')
-        launched = False
-        pending = None
         abandoned = threading.Event()
-
-        async def ask(title, detail, accept, decline):
-            decision = loop.create_future()
-            await self.push_screen(self._thermal_review_screen(title, detail, accept, decline),
-                                   lambda result: decision.set_result(result) if not decision.done() else None)
-            return await decision is True
-
-        async def authorize():
-            summary = getattr(manager, 'thermal_source_approval', '')
-            if not await ask('Thermal Assist authorization',
-                             summary or 'Authenticate to prepare the trusted Thermal Assist helper?',
-                             'Authorize', 'Skip Thermal Assist'):
-                return False
-            if await asyncio.to_thread(manager.sudo_noninteractive_ready):
-                return True
-            try:
-                with self.suspend():  # Only sudo's own authentication prompt.
-                    return manager.prepare_session()
-            except (EOFError, KeyboardInterrupt, RuntimeError):
-                return False
-
-        def dispatch(callback):
-            if abandoned.is_set():
-                return False
-            decision = asyncio.run_coroutine_threadsafe(callback(), loop)
-            while not abandoned.is_set():
-                try:
-                    return decision.result(timeout=0.2)
-                except DispatchTimeout:
-                    continue
-            decision.cancel()
-            return False
+        handed_off = False
+        pending = None
+        executor = ThreadPoolExecutor(max_workers=1)
+        self._set_detail('Preparing Thermal Assist for Review and run…')
 
         def prepare():
             try:
-                return launcher.prepare_execution(request, privilege_manager=manager,
-                    authorize=authorize, frontend_dispatch=dispatch,
-                    status=lambda message: loop.call_soon_threadsafe(progress.update_message, message))
+                return self.service.run_launcher.prepare_execution(
+                    request, privilege_manager=getattr(self.service, 'privileged_telemetry', None),
+                    session_only=True, status=lambda message: loop.call_soon_threadsafe(self._set_status, message))
             finally:
                 if abandoned.is_set():
                     release_preparation(request.setup.profile)
 
         try:
-            await self.push_screen(progress)
-            pending = asyncio.create_task(asyncio.to_thread(prepare))
+            pending = loop.run_in_executor(executor, prepare)
             plans = await asyncio.shield(pending)
-            review_text = []
-            def capture_review(detail):
-                review_text.append(detail)
-                return True
-            if not launcher.review_execution(request, plans, review=capture_review):
+            if (self._thermal_review_cancelled or self.run_setup is not request.setup
+                    or self.view_mode not in {'setup', 'profiles'}):
                 return
-            if review_text and not await ask('Review Thermal Assist readiness', review_text[0].split('\n1. Continue run', 1)[0],
-                                             'Start run', 'Return to setup'):
-                self._set_detail('Run not started. Reopen Review and run for fresh readiness.')
-                return
-            if self.run_setup is not request.setup:
-                return
-            # Recheck the bound receipt after the asynchronous operator decision.
-            if not launcher.review_execution(request, plans, review=lambda _: True):
-                return
-            progress.dismiss()
-            self._start_confirmed_run()
-            launched = True
+            detail = confirmation_summary(request.setup.profile, plans)
+            presentation = run_confirmation_presentation(
+                profile_name=self.selected_profile.name,
+                setup_summary=self.service.run_setup_summary_text(self.run_setup),
+                readiness_text=readiness_text + '\n\n' + detail,
+                can_run=True,
+            )
+            self._set_detail(presentation.detail)
+            self._set_status('Review and run')
+            self._thermal_review = (request, plans)
+            self.confirm_run = True
+            handed_off = True
         except Exception as exc:
-            self._set_detail(f'Run preparation failed: {exc}')
+            self._set_detail(f'Run review unavailable: {exc}')
         finally:
             self._thermal_preparing = False
-            if not launched:
+            if not handed_off:
                 abandoned.set()
                 if pending is not None and not pending.done():
                     pending.add_done_callback(lambda _: release_preparation(request.setup.profile))
                 else:
                     release_preparation(request.setup.profile)
-                if self.screen_stack and self.screen is progress:
-                    progress.dismiss()
+            executor.shutdown(wait=False)
+            if self._thermal_review_cancelled:
+                self._set_detail('Run review cancelled.')
 
     def _start_confirmed_run(self):
         self.confirm_run = False
@@ -362,14 +350,15 @@ class TuiRunExecutionAdapterMixin:
         return True
 
     def _run_profile_thread(self, profile) -> None:
+        setup = self.run_setup
         try:
-            metadata = self.run_setup.metadata if self.run_setup is not None else None
-            heatsoak_minutes = float(self.run_setup.heatsoak_minutes or 0.0) if self.run_setup is not None else 0.0
+            metadata = setup.metadata if setup is not None else None
+            heatsoak_minutes = float(setup.heatsoak_minutes or 0.0) if setup is not None else 0.0
             result = self.service.run_profile_capture_output(
                 profile.path,
                 metadata=metadata,
                 heatsoak_minutes=heatsoak_minutes,
-                setup=self.run_setup,
+                setup=setup,
                 output_callback=lambda line: self.call_from_thread(self._append_run_output_line, line),
                 progress_callback=lambda event: self.call_from_thread(self._append_run_progress_event, event),
                 live_telemetry_callback=lambda snapshot: self.call_from_thread(
@@ -388,6 +377,10 @@ class TuiRunExecutionAdapterMixin:
         except Exception as exc:
             text = f"Run failed:\n{exc}"
             result = None
+        finally:
+            if setup is not None:
+                from Modules.lvs_storage_thermal_execution import release_preparation
+                release_preparation(setup.profile)
         self.call_from_thread(self._finish_run_from_thread, text, result)
 
     def _append_run_output_line(self, line: str) -> None:

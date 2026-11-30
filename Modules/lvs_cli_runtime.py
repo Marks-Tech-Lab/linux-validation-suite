@@ -40,7 +40,7 @@ class LauncherRuntimeMixin:
             settings=self.settings_manager.settings,
             settings_path=self.settings_manager.settings_path,
             orchestrator_factory=ValidationOrchestrator,
-            ensure_ready=lambda: self._ensure_privileged_helper_ready("this run"),
+            ensure_ready=lambda: self.privileged_telemetry.ensure_ready(allow_prompt=False),
             run_heatsoak_if_requested=self._run_heatsoak_if_requested,
             environment_mode_label=self._environment_mode_label,
             profile_loader_type=ProfileLoader,

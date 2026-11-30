@@ -32,6 +32,8 @@ class TuiEventAdapterMixin:
 
     async def on_button_pressed(self, event: Any) -> None:
         action = button_action(event.button.id)
+        if getattr(self, '_thermal_preparing', False) and action != "cancel_setup_input":
+            return
         if action == "cancel_setup_input":
             if getattr(self, "upload_in_progress", False):
                 self._show_locked_interaction_message()
@@ -87,6 +89,8 @@ class TuiEventAdapterMixin:
                 exit_app()
 
     async def on_list_view_selected(self, event: Any) -> None:
+        if getattr(self, '_thermal_preparing', False):
+            return
         if self.run_in_progress or getattr(self, "upload_in_progress", False):
             self._show_locked_interaction_message()
             return
@@ -164,7 +168,7 @@ class TuiEventAdapterMixin:
             self._show_profile_summary(self.selected_profile)
 
     def on_list_view_highlighted(self, event: Any) -> None:
-        if self.run_in_progress or getattr(self, "upload_in_progress", False):
+        if self.run_in_progress or getattr(self, "upload_in_progress", False) or getattr(self, '_thermal_preparing', False):
             return
         index = selected_index(event)
         if index is None:
@@ -199,6 +203,11 @@ class TuiEventAdapterMixin:
             return
 
     async def on_key(self, event: Any) -> None:
+        if getattr(self, '_thermal_preparing', False):
+            if is_escape_key(event):
+                await self.action_cancel_setup_input()
+            event.stop()
+            return
         if self.run_in_progress:
             if is_escape_key(event):
                 await self.action_cancel_setup_input()
@@ -353,6 +362,14 @@ class TuiEventAdapterMixin:
         event.stop()
 
     async def action_cancel_setup_input(self) -> None:
+        if getattr(self, '_thermal_preparing', False):
+            self._thermal_review_cancelled = True
+            self._set_detail('Run review cancelled. Finishing helper cleanup…')
+            return
+        if getattr(self, '_thermal_review', None):
+            self.confirm_run = False
+            self._set_detail('Run review cancelled.')
+            return
         if self.run_in_progress:
             self._show_locked_interaction_message(cancel_requested=True)
             return

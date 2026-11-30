@@ -10,6 +10,15 @@ import threading
 from typing import Any, Optional
 
 
+SESSION_PRIVILEGE_PROMPT = (
+    "Authorize supported privileged LVS features for this session? This covers enhanced "
+    "hardware telemetry and preparation of trusted read-only Thermal Assist for configured "
+    "data drives. Approve only if you trust this LVS checkout and its tools. "
+    "Sudo may ask for your password."
+)
+SESSION_PRIVILEGE_CHOICES = {"n": "No, continue with normal-user features", "y": "Yes, authorize this session"}
+
+
 class PrivilegedTelemetryManager:
     """Manages sudo timestamp readiness for enhanced telemetry probes.
 
@@ -19,6 +28,8 @@ class PrivilegedTelemetryManager:
 
     def __init__(self, settings: Any) -> None:
         self.settings = settings
+        self.thermal_session_inputs = None
+        self.thermal_session_unavailable = ""
         self._keepalive_stop = threading.Event()
         self._keepalive_thread: Optional[threading.Thread] = None
 
@@ -32,13 +43,28 @@ class PrivilegedTelemetryManager:
             return True
         if shutil.which("sudo") is None:
             return False
-        if not self._prepare_session():
+        if not self._sudo_noninteractive_ready() and not self._prepare_session():
             self.settings.privileged_helper_enabled = False
             self.settings.privileged_helper_prompt_for_sudo = True
             return False
         self.settings.privileged_helper_enabled = True
         self.settings.privileged_helper_prompt_for_sudo = False
         self._start_keepalive()
+        return True
+
+    def authorize_supported_features(self) -> bool:
+        """Explicit startup consent, distinct from telemetry-only authorization."""
+        self.thermal_session_inputs = None
+        self.thermal_session_unavailable = ""
+        inputs = None
+        try:
+            from .lvs_storage_thermal_transient import session_inputs
+            inputs = session_inputs()
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
+            self.thermal_session_unavailable = str(exc)
+        if not self.enable_enhanced_telemetry():
+            return False
+        self.thermal_session_inputs = inputs
         return True
 
     def ensure_ready(self, *, allow_prompt: bool = True) -> bool:

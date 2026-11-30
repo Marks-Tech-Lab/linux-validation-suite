@@ -19,23 +19,19 @@ remains unavailable. Timed Thermal Assist-only stages can reach confirmation wit
 a deferred candidate, but require real readiness before execution; genuinely empty
 stages remain rejected.
 
-Both frontends call `RunLaunchCoordinator.prepare_execution()` after final run
-confirmation and effective O / Stage Overrides, before starting the execution
-thread, heatsoak or primary timers. It uses the existing privilege manager's
-noninteractive sudo check, or a frontend-owned explicit authorization callback.
-The CLI prompts in its normal run flow. The TUI shows preparation progress and
-scrollable authorization and readiness dialogs while build and inspection work
-runs in the background. It hands the terminal to sudo only when the existing
-session credentials need authentication. A valid sudo timestamp does not grant
-source approval. The first approval shows the commit, source and manifest
-fingerprints, and the path to the complete manifest, compiler and tool evidence.
-Within this LVS session the same approval can be reused after checking current
-source, fio, compiler, bootstrap and all manifest-listed bytes. The privileged
-bootstrap independently pins the approved manifest and its files at startup. Disabled stages
-and disabled Thermal Assist require no authorization or runtime preparation.
-An absent runtime may offer explicitly approved on-demand startup at this confirmed
-foreground point. It never triggers installation or elevation during inspection.
-No passwords are retained.
+The startup privilege prompt explicitly covers enhanced telemetry and the
+trusted on-demand Thermal Assist helper. A telemetry-only grant or an existing
+sudo timestamp is insufficient. Startup captures the clean committed source,
+previously qualified fio, compiler and bootstrap identities in the LVS process. No helper
+starts until Review and run. Both frontends then recheck those identities and
+reuse session credentials noninteractively. Changed inputs or expired sudo leave
+Thermal Assist unavailable for that run. Restarting LVS allows a fresh decision.
+
+The privileged bootstrap independently verifies the exact prepared manifest and
+its files. Full source, compiler, tool and file evidence is retained in
+`build/thermal-on-demand/<snapshot>/preparation.json`, `manifest.json` and the
+associated checksum list. Run evidence retains the resulting readiness and
+provenance. The TUI displays progress without suspending Textual.
 
 Only this confirmed phase performs the existing authoritative runtime readiness
 and verified native-bootstrap loading. Preparation is bound to the effective
@@ -112,7 +108,7 @@ privileged provider revalidates all limits, topology, recovery and admission.
 No qualified targets means blocked auxiliary execution, never an uncapped fallback.
 The resolved limits live only in the one-use effective preparation and its evidence;
 saving/reloading a profile requires fresh resolution. A changed effective schedule
-cannot reuse the receipt. Final review displays the numeric caps before execution.
+cannot reuse the receipt. Numeric caps are retained in diagnostic evidence.
 These workload caps do not bound all initialization, kernel or application traffic.
 
 The standalone expert menu also uses human drive descriptions, KiB and MiB/s
@@ -120,28 +116,18 @@ prompts and displays the current access contract. Its command-line JSON format
 remains available for automation; it is not the normal profile-editing workflow.
 Its existing explicit manual caps and start confirmation remain required.
 
-After foreground authorization, both CLI and TUI use
-`RunLaunchCoordinator.review_execution()` to present the effective contracts and
-final preparation results **before heatsoak, the run thread or primary timers**.
-The review distinguishes:
+The existing **Review and run** displays authoritative coverage after effective
+stage overrides, before heatsoak or primary timers. It identifies ready drives,
+unavailable requested coverage or preparation failure. Review shows planned
+coverage, and the run's diagnostic artifacts retain the exact rates and readiness.
+Use the same run action again to start with the reviewed coverage. Existing
+exceptional consent requirements, final admission and revalidation still apply.
+Use the arrow keys and Enter to select an action, or Escape to return.
 
-- Eligible targets, with planned rates; no execution or achieved activity claim.
-- Partial coverage, listing the eligible subset and excluded requested targets.
-- Zero eligible drives after authoritative inspection: Thermal Assist NOT_RUN.
-- Preparation failed/unavailable, including declined authorization, unavailable
-  backend or a global recovery blocker: no claim that
-  the hardware itself failed eligibility.
-
-Choose **1 — Continue run** to proceed with primary validation and only the listed
-eligible Thermal Assist subset, subject to existing consent, final admission and
-revalidation. Unavailable Thermal Assist remains non-gating. This review never
-grants new system-drive or unmonitored-coverage authorization.
-
-Choose **2 — Return to setup** (also the empty-input default) for an authoritative
-**readiness-only test** through the normal workflow. No primary or physical
-Thermal Assist workload starts. Authoritative inspection may observe temperatures
-and topology and qualify the backend using disposable regular files. The TUI returns directly to setup from the readiness dialog. Reopen Review and run to obtain
-fresh preparation before execution.
+To review without launching a workload, return from the review using the usual
+CLI Back or TUI Escape. The next review obtains fresh preparation. Readiness may
+observe temperatures and topology and qualify the backend using disposable
+regular files.
 
 Returning, EOF, interruption or review failure discards the one-use receipt and
 closes this run's transient liveness hold. Unexpected preparation failures also
