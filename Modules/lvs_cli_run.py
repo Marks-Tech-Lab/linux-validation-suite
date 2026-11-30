@@ -9,7 +9,6 @@ from Modules.lvs_cli_compat import BackRequested
 from Modules.lvs_cli_live_run import CliLiveRunPresenter, cli_live_run_supported
 from Modules.lvs_cli_preflight_summary import compact_cli_preflight_summary
 from Modules.lvs_cli_screen import clear_cli_screen
-from Modules.lvs_run_executor import RunExecutionError
 from Modules.lvs_run_metadata import RunMetadata
 from Modules.lvs_service_models import RunSetupState
 
@@ -263,7 +262,7 @@ class RunCliAdapter:
         if metadata is None:
             print("Run cancelled.")
             return
-        from .lvs_storage_thermal_execution import release_preparation
+        from .lvs_storage_thermal_execution import readiness_scope, release_preparation
         setup = RunSetupState(
             profile_path=profile_path,
             metadata=metadata,
@@ -274,7 +273,9 @@ class RunCliAdapter:
             original_labels=original_labels,
         )
         try:
-            prepared_run = self.run_flow.prepare_setup_run(readiness, setup, save_blocked_report=True)
+            receipt = profile.__dict__.get('_thermal_execution_preparation', {})
+            with readiness_scope(profile, receipt):
+                prepared_run = self.run_flow.prepare_setup_run(readiness, setup, save_blocked_report=True)
             from .lvs_storage_thermal_stage import consent_requests, consent_text, record_unmonitored_decision
             requests = consent_requests(prepared_run.preflight_decision.report, profile)
             if requests:
@@ -285,7 +286,8 @@ class RunCliAdapter:
                     print("Run cancelled; profile unchanged.")
                     return
                 record_unmonitored_decision(profile, requests, choice=="1")
-                prepared_run = self.run_flow.prepare_setup_run(readiness, setup, save_blocked_report=True)
+                with readiness_scope(profile, receipt):
+                    prepared_run = self.run_flow.prepare_setup_run(readiness, setup, save_blocked_report=True)
             preflight = prepared_run.preflight_decision.report
             preflight_action = prepared_run.preflight_action
             print("")
@@ -315,14 +317,9 @@ class RunCliAdapter:
                     prepared_run.launch_request,
                     heatsoak_debug_callback=lambda path: print(f"Heatsoak advanced debug logging: {path}"),
                 )
-        except RunExecutionError as exc:
-            print(f"Run failed: {exc}")
-            if exc.output:
-                print("Captured output:")
-                print(exc.output.rstrip())
-            return
         except Exception as exc:
-            print(f"Run failed: {exc}")
+            from .lvs_run_flow import run_failure_message
+            print(run_failure_message(getattr(self.launcher, 'profile_reports', None), setup, exc))
             return
         finally:
             release_preparation(profile)

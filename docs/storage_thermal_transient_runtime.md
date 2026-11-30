@@ -13,14 +13,14 @@ An absent endpoint can be a startup candidate, not proof of eligibility. Unsafe
 existing endpoints remain blocked. There is no sudo, service activation,
 subprocess, temperature probe or bootstrap loading during this inspection.
 
-After final confirmation and effective overrides, unprivileged preparation reuses
-the existing native build and qualified fio cache. A clean committed execution
-source and clean tracked tree are required. No dependency is downloaded or
-installed. The frontend presents the commit, execution fingerprint, complete
-artifact-manifest digest, fixed-stager digest, tool hashes and build provenance.
-New startup requires explicit foreground approval even with a cached sudo
-credential. The existing privilege manager handles authentication; passwords are
-never retained. CLI/TUI and primary execution stay unprivileged.
+The existing startup authorization names enhanced telemetry and read-only Thermal
+Assist. The existing privilege manager records this consent separately from
+telemetry-only permission and captures the clean committed source, qualified
+fio, compiler and stager identities. Review and run rechecks those inputs after
+effective overrides and automatically prepares the runtime using noninteractive
+sudo. The operator confirms the effective coverage in the same review screen.
+Fingerprints and build commands are retained in diagnostics. No dependency is
+downloaded or installed. CLI/TUI and primary execution stay unprivileged.
 
 **Trust boundary:** the operator must approve independently reviewed source and
 qualified tool artifacts. A clean Git tree, locally generated checksums, version
@@ -41,6 +41,12 @@ executable inventory is rejected. Only protected approved snapshot code then
 starts the fixed service. The worker cannot replace the snapshot or tool paths.
 Failed pre-start copies can remain root-protected beneath `/run` for diagnostics;
 they are not installations or cleanup certificates and disappear on reboot.
+
+The root service measures the actual protected tool files during authenticated
+readiness inspection and checks them against the staged manifest. The frontend
+compares the reported hashes and source to the approved candidate and binds
+readiness to the held runtime generation. Installed fio stays root-owned and
+execute-only for the operator. The client also verifies the launcher it loads.
 
 The legacy `installed_runtime` wire/evidence field name is retained for contract
 compatibility; `runtime_mode` identifies this transient provider. It does not mean
@@ -77,6 +83,14 @@ No global core-dump/security policy is changed.
 A run holds an authenticated liveness connection through setup, primary execution
 and terminal publication. It conveys no admission or CLEAN authority. Cancellation,
 heatsoak failure, metadata failure, normal return and process exit release it.
+Escape cancels TUI preparation and Ctrl-C cancels synchronous CLI preparation.
+Preparation checks cancellation before requesting startup and before issuing a
+readiness receipt. Startup already in progress reaches a bounded ownership
+handoff, after which a cancelled review releases any hold. Before submission of
+the supervisor, the bootstrap can release a confirmed temporary identity after
+checking its unit, cgroup, process credentials and the absence of a supervisor or
+endpoint. Uncertain submission or cleanup retains the reservation. After
+submission, cleanup belongs to ExecStopPost.
 Active handler/worker ownership prevents idle shutdown. After 30 idle seconds,
 with no owned handlers/groups and no canonical recovery blocker, the service exits.
 A mapped client bootstrap can be reused after recreation only when its bytes
@@ -94,6 +108,12 @@ The canonical `/var/lib/lvs-thermal` journal/anchor and root-owned session evide
 remain persistent across helper versions and frontend instances. Terminal evidence
 is not deleted with `/run` code. Fresh-process recovery continues to block unresolved
 ARMED. Missing/corrupt/orphan state never becomes CLEAN through startup or cleanup.
+An approved manual read is a point-in-time observation. Inspect on the native host
+with the units quiescent, validate root ownership and safe modes on the directory
+chain, then read the fixed journal and anchor paths without following links. Check
+their identity before and after the read and compare matching device/inode entries
+in `/proc/locks`. Leave files and locks untouched. A subsequent launch must still
+pass the canonical gate under its own lock.
 Unclassified stale sockets are refused. A stale socket owned by the just-stopped
 transient service is removed only after quiescence, CLEAN and kernel refusal of a
 connection, with inode revalidation.
@@ -169,3 +189,14 @@ provides a recovery-gated, reversible handoff for recognized routine installatio
 Startup shares `install.lock` serialization and accepts only a completed protected
 retirement transaction with the old unit persistently masked. It does not migrate
 or stop an installation itself. Legacy metadata, account and tree remain retained.
+
+## Protected-tool regression
+
+The diskless QEMU regression exercises real root and unprivileged guest
+identities and the authenticated Unix socket. It uses an existing x86-64 kernel,
+builds a temporary initramfs, and attaches no drives or network. Hardware
+readiness and systemd lifecycle tests have their own fixtures and gates.
+
+```sh
+.venv/bin/python -B smoke_tests/storage_thermal_permissions_vm.py --kernel /path/to/vmlinuz --baseline b4c5c88
+```

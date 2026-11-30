@@ -453,11 +453,13 @@ def run_thermal_stage_readiness_and_terminal_checks():
     from Modules.lvs_cli_preflight_summary import compact_cli_preflight_summary
     from Modules.lvs_tui_run_setup_flow import prepared_run_readiness_text
     from Modules.lvs_profile_report_text import preflight_summary_text
-    assert 'non-gating' in compact_cli_preflight_summary(report) and 'active system disk' in compact_cli_preflight_summary(report)
+    assert 'Runnable: yes' in compact_cli_preflight_summary(report)
+    assert 'active system disk' not in compact_cli_preflight_summary(report)
     prepared=SimpleNamespace(readiness=SimpleNamespace(validation={}),preflight_decision=SimpleNamespace(report=report,runnable=True),preflight_action=SimpleNamespace(blocked=False))
     text=prepared_run_readiness_text(prepared)
-    assert 'non-gating' in text and 'NOT_RUN' in text
-    assert 'NOT_RUN' in preflight_summary_text(report)
+    assert 'Status: ready' in text and 'active system disk' not in text
+    diagnostic = preflight_summary_text(report)
+    assert 'non-gating' in diagnostic and 'NOT_RUN' in diagnostic and 'active system disk' in diagnostic
     # Malformed auxiliary settings cannot execute, but do not gate valid primary
     # workloads. Authoring/saving such settings still fails strict validation.
     invalid=stage();invalid.modules.storage_thermal.intensity_percent=101

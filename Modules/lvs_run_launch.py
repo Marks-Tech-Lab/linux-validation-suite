@@ -39,16 +39,19 @@ class RunLaunchCoordinator:
         self.executor = executor
         self.state_lock_context = state_lock_context or nullcontext
 
-    def prepare_execution(self, request: RunLaunchRequest, *, privilege_manager: Any, authorize: Callable[[], bool] = None, status=None, session_only=False):
+    def prepare_execution(self, request: RunLaunchRequest, *, privilege_manager: Any, authorize: Callable[[], bool] = None, status=None, session_only=False, cancel_check=None):
         """Prepare after effective overrides, with any authorization owned by the frontend."""
-        from .lvs_storage_thermal_execution import prepare, release_preparation, key, blocked, schedule
+        from .lvs_storage_thermal_execution import PreparationCancelled, prepare, release_preparation, key, blocked, schedule
         if request.setup is None:
             raise ValueError('Execution preparation requires the effective run setup')
         if not session_only and threading.current_thread() is not threading.main_thread():
             raise RuntimeError('Execution preparation requires the frontend thread')
         profile = request.setup.profile
         try:
-            return prepare(profile, privilege_manager, authorize, status=status, session_only=session_only)
+            return prepare(profile, privilege_manager, authorize, status=status, session_only=session_only,
+                           cancel_check=cancel_check)
+        except PreparationCancelled:
+            raise
         except Exception as exc:
             release_preparation(profile)
             plans = {key(s): blocked(dict(configuration=json.loads(key(s))),

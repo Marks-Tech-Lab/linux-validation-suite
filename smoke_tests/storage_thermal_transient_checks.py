@@ -104,7 +104,9 @@ def run_thermal_transient_lifetime_checks():
     from Modules.lvs_run_metadata import RunMetadata
     for capture in (False,True):
         p,s=fixture();lease=Mock();p._thermal_execution_preparation=dict(stages=[],plans={},lease=lease)
-        executor=RunExecutor(settings=SimpleNamespace(),profile_loader=None,orchestrator=Mock(),default_run_metadata=lambda _:RunMetadata(),ensure_enhanced_telemetry_ready=lambda:False,run_heatsoak_if_requested=lambda *a,**k:False)
+        orchestrator = Mock()
+        orchestrator.dry_run.return_value = {'runnable': True}
+        executor=RunExecutor(settings=SimpleNamespace(),profile_loader=None,orchestrator=orchestrator,default_run_metadata=lambda _:RunMetadata(),ensure_enhanced_telemetry_ready=lambda:False,run_heatsoak_if_requested=lambda *a,**k:False)
         request=RunLaunchRequest(Path('fixture'),setup=SimpleNamespace(profile=p,labels=['CPU']))
         try:
             if capture:RunLaunchCoordinator(executor).run_prepared_capture(request)

@@ -27,6 +27,10 @@ STATE=Path('/var/lib/lvs-thermal')
 SOCKET_ROOT=Path('/run/lvs-thermal')
 TRANSIENT_BASE=Path('/run/lvs-thermal-on-demand')
 TRANSIENT_MODE='lvs.thermal.transient.data.v1'
+TRANSIENT_TOOLS = frozenset('runtime/build/' + name for name in (
+    'fio', 'storage_thermal_guard', 'storage_thermal_confidential.so',
+    'storage_thermal_launch.so',
+))
 MAX_PACKET=8*1024**2
 MAX_CLIENTS=4
 
@@ -108,8 +112,8 @@ def rpc(op,**payload):
         raise OSError('Installed runtime unavailable or invalid response: '+str(exc)) from exc
 
 
-def preview(config, *, expected_runtime=None):
-    try:return _preview(config, expected_runtime=expected_runtime)
+def preview(config, *, expected_runtime=None, generation=None):
+    try:return _preview(config, expected_runtime=expected_runtime, generation=generation)
     except (EOFError,KeyError,TypeError) as exc:
         raise OSError('Installed runtime readiness is incomplete: '+str(exc)) from exc
 
@@ -154,17 +158,23 @@ def _inspect(config):
     return result
 
 
-def _preview(config, *, expected_runtime=None):
+def _preview(config, *, expected_runtime=None, generation=None):
     result = _inspect(config)
     info = result['installed_runtime']
     root = Path(info['root'])
     if expected_runtime is not None:
         require(info['runtime_mode'] == TRANSIENT_MODE and root.parent == TRANSIENT_BASE and
                 info['source'] == expected_runtime['source'], 'Unexpected Thermal Assist runtime')
-        for name, expected_hash in expected_runtime['tools'].items():
-            path = owned_path(root / name)
-            require(hashlib.sha256(path.read_bytes()).hexdigest() == expected_hash,
-                    'Runtime tool differs from the approved candidate: ' + name)
+        token(info['generation'])
+        require(generation is None or info['generation'] == generation,
+                'Thermal Assist runtime generation changed')
+        tools = expected_runtime['tools']
+        require(set(tools) == TRANSIENT_TOOLS and info.get('verified_tools') == tools,
+                'Runtime tools differ from the approved candidate')
+        # The client loads this library itself. Check the bytes it will load
+        # against the candidate as well as the authenticated service's proof.
+        require(info['bootstrap_sha256'] == tools['runtime/build/storage_thermal_launch.so'],
+                'Runtime bootstrap differs from the approved candidate')
     binary=owned_path(root/'runtime/build/storage_thermal_launch.so')
     from .lvs_storage_thermal_launch import prepare,ready,provenance
     if ready():

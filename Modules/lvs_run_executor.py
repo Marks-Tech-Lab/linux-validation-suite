@@ -99,10 +99,11 @@ class RunExecutor:
         run_dir = None
         try:
             with contextlib.redirect_stdout(output):
-                self.ensure_enhanced_telemetry_ready()
                 if cancelled():
                     output.write(phase_line(now_local_iso(), "operator-stop", source=operator_stop_source) + "\n")
                     raise RuntimeError("run cancelled before workload start")
+                self._require_runnable(profile_path, profile, labels, thermal_preparation)
+                self.ensure_enhanced_telemetry_ready()
                 heatsoak_debug = None
                 heatsoak_requested = float(heatsoak_minutes or 0.0) > 0
                 if float(heatsoak_minutes or 0.0) > 0 and bool(getattr(run_metadata, "advanced_debug_logging", False)):
@@ -197,6 +198,7 @@ class RunExecutor:
         thermal_preparation = profile.__dict__.pop('_thermal_execution_preparation', {})
 
         try:
+            self._require_runnable(profile_path, profile, labels, thermal_preparation)
             self.ensure_enhanced_telemetry_ready()
             run_dir = None
             heatsoak_debug = None
@@ -210,6 +212,12 @@ class RunExecutor:
                                               thermal_preparation=thermal_preparation, run_dir=run_dir)
         finally:
             if thermal_preparation.get('lease') is not None:thermal_preparation['lease'].close()
+
+    def _require_runnable(self, profile_path, profile, labels, preparation):
+        from .lvs_storage_thermal_execution import readiness_scope
+        with readiness_scope(profile, preparation):
+            if not self.orchestrator.dry_run(profile_path, profile, labels)['runnable']:
+                raise RuntimeError('No runnable validation plan. Review the run diagnostics.')
 
     def _run_with_preparation(self, profile_path, profile, labels, metadata, *, thermal_preparation, **kwargs):
         from .lvs_storage_thermal_execution import execution_scope

@@ -8,7 +8,6 @@ import threading
 import time
 from pathlib import Path
 
-from Modules.lvs_run_executor import RunExecutionError
 from Modules.lvs_run_progress import RunProgressEvent
 from Modules.lvs_run_timing import calculate_run_timing
 from Modules.lvs_service_models import FrontendActionSpec
@@ -40,7 +39,6 @@ from Modules.lvs_tui_run_presentation import (
 from Modules.lvs_tui_run_execution_flow import (
     apply_run_output_line,
     interaction_locked,
-    run_execution_error_text,
     run_progress_text,
     run_success_thread_text,
     tail_text,
@@ -117,15 +115,17 @@ class TuiRunExecutionAdapterMixin:
                 readiness_text = self._prepared_run_readiness_text(prepared_flow)
                 can_run = not bool(getattr(getattr(prepared_flow, "preflight_action", None), "blocked", False))
                 request = getattr(prepared_flow, "launch_request", None)
-            except Exception:
-                readiness_text = self._run_confirmation_readiness_text()
-                can_run = False
+            except Exception as exc:
+                from Modules.lvs_run_flow import run_failure_message
+                self._set_detail(run_failure_message(getattr(self.service, 'profile_reports', None),
+                                                     self.run_setup, exc, review=True))
+                return
             if can_run and request is not None and any(
                     stage.enabled and stage.modules.storage_thermal.enabled for stage in request.setup.profile.stages):
                 self._thermal_preparing = True
                 self._thermal_review_cancelled = False
                 self._thermal_preparation_task = asyncio.create_task(
-                    self._prepare_thermal_review(request, readiness_text))
+                    self._prepare_thermal_review(request))
                 return
             self.confirm_run = can_run
             presentation = run_confirmation_presentation(
@@ -137,33 +137,38 @@ class TuiRunExecutionAdapterMixin:
             self._set_detail(presentation.detail)
             return
         try:
-            prepared_flow = self._prepare_run_confirmation_flow(save_blocked_report=True)
+            from Modules.lvs_storage_thermal_execution import readiness_scope
+            profile = self.run_setup.profile
+            with readiness_scope(profile, profile.__dict__.get('_thermal_execution_preparation', {})):
+                prepared_flow = self._prepare_run_confirmation_flow(save_blocked_report=True)
             if bool(getattr(getattr(prepared_flow, "preflight_action", None), "blocked", False)):
                 self.confirm_run = False
                 self._set_detail(
                     run_confirmation_presentation(
                         profile_name=self.selected_profile.name,
                         setup_summary=self.service.run_setup_summary_text(self.run_setup),
-                        readiness_text=self._prepared_run_readiness_text(prepared_flow),
+                        readiness_text="This configuration cannot run. Review the effective preflight report.",
                         can_run=False,
                     ).detail
                 )
                 return
         except Exception as exc:
             self.confirm_run = False
-            self._set_detail(f"Run readiness check failed:\n{exc}")
+            from Modules.lvs_run_flow import run_failure_message
+            self._set_detail(run_failure_message(getattr(self.service, 'profile_reports', None),
+                                                 self.run_setup, exc, review=True))
             return
         review = self.__dict__.pop('_thermal_review', None)
         self.confirm_run = False
         if review:
-            from Modules.lvs_storage_thermal_execution import release_preparation, schedule
+            from Modules.lvs_storage_thermal_execution import preparation_current, release_preparation
             request, plans = review
             profile = request.setup.profile
             receipt = profile.__dict__.get('_thermal_execution_preparation', {})
             if (request.setup is not prepared_flow.launch_request.setup
-                    or receipt.get('stages') != schedule(profile) or receipt.get('plans') != plans):
+                    or not preparation_current(profile, receipt) or receipt.get('plans') != plans):
                 release_preparation(profile)
-                self._set_detail('Run settings changed. Use Review and run again.')
+                self._set_detail('Run readiness changed. Use Review and run again.')
                 return
         try:
             self._start_confirmed_run()
@@ -178,8 +183,10 @@ class TuiRunExecutionAdapterMixin:
             from Modules.lvs_storage_thermal_execution import release_preparation
             release_preparation(review[0].setup.profile)
 
-    async def _prepare_thermal_review(self, request, readiness_text):
-        from Modules.lvs_storage_thermal_execution import confirmation_summary, release_preparation
+    async def _prepare_thermal_review(self, request):
+        from Modules.lvs_storage_thermal_execution import (
+            PreparationCancelled, confirmation_summary, readiness_scope, release_preparation,
+        )
 
         loop = asyncio.get_running_loop()
         abandoned = threading.Event()
@@ -192,7 +199,8 @@ class TuiRunExecutionAdapterMixin:
             try:
                 return self.service.run_launcher.prepare_execution(
                     request, privilege_manager=getattr(self.service, 'privileged_telemetry', None),
-                    session_only=True, status=lambda message: loop.call_soon_threadsafe(self._set_status, message))
+                    session_only=True, status=lambda message: loop.call_soon_threadsafe(self._set_status, message),
+                    cancel_check=lambda: abandoned.is_set() or self._thermal_review_cancelled)
             finally:
                 if abandoned.is_set():
                     release_preparation(request.setup.profile)
@@ -204,19 +212,34 @@ class TuiRunExecutionAdapterMixin:
                     or self.view_mode not in {'setup', 'profiles'}):
                 return
             detail = confirmation_summary(request.setup.profile, plans)
+            profile = request.setup.profile
+            with readiness_scope(profile, profile.__dict__.get('_thermal_execution_preparation', {})):
+                final = self._prepare_run_confirmation_flow(save_blocked_report=True)
+            can_run = not final.preflight_action.blocked
+            readiness_text = self._prepared_run_readiness_text(final)
+            if not can_run:
+                readiness_text = 'This configuration cannot run. Review the effective preflight report.'
+                report_dir = getattr(final.preflight_action, 'report_dir', None)
+                if report_dir:
+                    readiness_text += f'\n{report_dir}'
             presentation = run_confirmation_presentation(
                 profile_name=self.selected_profile.name,
                 setup_summary=self.service.run_setup_summary_text(self.run_setup),
                 readiness_text=readiness_text + '\n\n' + detail,
-                can_run=True,
+                can_run=can_run,
             )
             self._set_detail(presentation.detail)
             self._set_status('Review and run')
-            self._thermal_review = (request, plans)
-            self.confirm_run = True
-            handed_off = True
+            if can_run:
+                self._thermal_review = (request, plans)
+                self.confirm_run = True
+                handed_off = True
+        except PreparationCancelled:
+            pass
         except Exception as exc:
-            self._set_detail(f'Run review unavailable: {exc}')
+            from Modules.lvs_run_flow import run_failure_message
+            self._set_detail(run_failure_message(getattr(self.service, 'profile_reports', None),
+                                                 request.setup, exc, review=True))
         finally:
             self._thermal_preparing = False
             if not handed_off:
@@ -371,11 +394,9 @@ class TuiRunExecutionAdapterMixin:
                 operator_stop_source="tui",
             )
             text = run_success_thread_text(self.service, result)
-        except RunExecutionError as exc:
-            text = run_execution_error_text(exc)
-            result = None
         except Exception as exc:
-            text = f"Run failed:\n{exc}"
+            from Modules.lvs_run_flow import run_failure_message
+            text = run_failure_message(getattr(self.service, 'profile_reports', None), setup, exc)
             result = None
         finally:
             if setup is not None:

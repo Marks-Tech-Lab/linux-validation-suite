@@ -119,7 +119,7 @@ def run_thermal_prepared_executor_checks():
         seen.append(result['execution_ready'])
         assert result['execution_permitted']
         return Path('/tmp/synthetic-boundary-result')
-    executor=RunExecutor(settings=SimpleNamespace(),profile_loader=None,orchestrator=SimpleNamespace(run=execute),default_run_metadata=lambda path:RunMetadata(),ensure_enhanced_telemetry_ready=lambda:False,run_heatsoak_if_requested=lambda *a,**k:True)
+    executor=RunExecutor(settings=SimpleNamespace(),profile_loader=None,orchestrator=SimpleNamespace(run=execute,dry_run=lambda *_:{'runnable':True}),default_run_metadata=lambda path:RunMetadata(),ensure_enhanced_telemetry_ready=lambda:False,run_heatsoak_if_requested=lambda *a,**k:True)
     setup=SimpleNamespace(profile=profile,labels=['CPU'])
     request=RunLaunchRequest(Path('fixture'),setup=setup)
     launcher=RunLaunchCoordinator(executor)

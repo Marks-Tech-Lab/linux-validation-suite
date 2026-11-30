@@ -161,12 +161,33 @@ def _rate_errors(row,configuration,planned,plan):
         expected_flag = '--confidential-fio-fd' if confidential else '--fio-fd'
         if not isinstance(command,list) or len(command)!=11 or command[1]!=expected_flag:raise ValueError()
         if any(type(v) is not str for v in command):raise ValueError()
-        values=[int(v) for v in command[2:]]
-        if values[0]<3:raise ValueError()
+        # Match number() and the fixed argument checks in storage_thermal_guard.c.
+        # Strip leading zeros before conversion so valid decimal spellings are
+        # accepted without feeding unbounded integers to Python.
+        values = []
+        for arg in command[2:]:
+            if not arg or not arg.isascii() or not arg.isdecimal():
+                raise ValueError()
+            significant = arg.lstrip('0')
+            if len(significant) > 20:
+                raise ValueError()
+            values.append(int(significant or '0'))
+        fd, uid, gid, major, minor, size, block, rate, seconds = values
+        if (not 3 <= fd <= 2**31 - 1
+                or not 0 < uid < 2**32 - 1 or not 0 < gid < 2**32 - 1
+                or major > 2**32 - 1 or minor > 2**32 - 1
+                or not 4096 <= block <= 1048576 or block & (block - 1)
+                or not block <= size <= 2**63 - 1
+                or not 1 <= rate <= 1000000 or not 1 <= seconds <= 86400):
+            raise ValueError()
         guard=row.get('guard_evidence') or {};identity=planned.get('identity') or {}
         if values[1:3]!=[guard.get('uid'),guard.get('gid')]:raise ValueError()
         if values[3:5]!=[identity.get('major'),identity.get('minor')]:raise ValueError()
         if identity.get('size_bytes') is not None and values[5]!=identity['size_bytes']:raise ValueError()
+        if 'logical_sector' in identity:
+            sector = identity['logical_sector']
+            if type(sector) is not int or sector <= 0 or block % sector:
+                raise ValueError()
         if values[6:]!=[actual['block_size'],actual['effective_iops'],configuration['duration_seconds']]:raise ValueError()
         path=((plan.get('backend') or {}).get('guard') or {}).get('path')
         if path and command[0]!=path:raise ValueError()

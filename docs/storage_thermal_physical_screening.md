@@ -54,6 +54,21 @@ monitoring is mandatory for thermal acceptance. Temperature reads may wake a dri
 or affect its standby timer: [drivetemp documentation](https://docs.kernel.org/hwmon/drivetemp.html).
 Approval of this preparation does not authorize even the monitored-idle campaign.
 
+For an integrated campaign, use the original LVS checkout and its supported
+`.venv` on a control volume. The checkout's build/cache, the configured
+`results_dir`, observer output, runtime `/run`, and canonical
+`/var/lib/lvs-thermal` must all resolve outside the approved target's physical
+backing. On the November workstation, keeping the original checkout in its
+current location means selecting another explicitly approved internal data
+drive. A different directory on the same physical backing does not satisfy the
+placement requirement. If the Samsung is the intended target, a supporting
+placement change needs separate approval before scheduling that campaign.
+
+Use **O / Stage Overrides → Toggle Stage Enabled/Disabled** to disable the
+separate Storage Benchmark stage for that run. Check the effective review or
+preflight for its disabled status and for the exact selected Thermal Assist
+stage and target. Leave the saved Quick Test profile and prior artifacts intact.
+
 ## Commands after separate target-specific authorization
 
 Run from the repository root, using the existing qualified Python environment.

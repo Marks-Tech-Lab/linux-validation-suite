@@ -11,6 +11,7 @@ import json
 import os
 import pwd
 import re
+import signal
 import socket
 import stat
 import subprocess
@@ -205,7 +206,13 @@ def approval_identity(value):
 def start(value):
     """Only after foreground exact-source approval and existing sudo validation."""
     command=[tool('sudo'),'-n',tool('python3'),'-I','-B','-c',ROOT_STAGER,value['bundle'],value['manifest_sha256'],str(os.getuid())]
-    result=subprocess.run(command,check=False,capture_output=True,text=True,timeout=90)
+    # Keep sudo on the original terminal for tty-scoped timestamps. A terminal
+    # interrupt may cancel the caller, but must not kill the startup transaction.
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+    try:
+        result=subprocess.run(command,check=False,capture_output=True,text=True,timeout=90)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     if result.returncode:raise OSError('Temporary runtime bootstrap refused: '+result.stderr[-1800:])
     return json.loads(result.stdout)
 
@@ -216,7 +223,7 @@ def systemctl(*args,check=True):
     return result.stdout.strip()
 
 
-def identity(root,manifest):
+def identity(root,manifest, *, reserved):
     """Reserve a dynamic UID with a process-free active transient identity unit.
 
     It is released only after confirmed root-service quiescence and recovery.
@@ -228,11 +235,14 @@ def identity(root,manifest):
     try:pwd.getpwnam(name)
     except KeyError:pass
     else:raise ValueError('dynamic name already allocated')
+    if systemctl('show',unit,'--property=LoadState','--value',check=False) != 'not-found':
+        raise ValueError('temporary identity unit already exists')
     out=root/'identity.json'
     program='import os,json;print(json.dumps([os.getuid(),os.getgid()]))'
     subprocess.run([tool('systemd-run'),'--quiet','--unit='+unit,'--property=Type=oneshot','--property=RemainAfterExit=yes',
         '--property=DynamicUser=yes','--property=User='+name,'--property=UMask=0077','--property=StandardOutput=file:'+str(out),
         tool('python3'),'-I','-B','-c',program],check=True,capture_output=True,env=ENV,timeout=30)
+    reserved()
     end=time.monotonic()+15
     while systemctl('show',unit,'--property=SubState','--value')!='exited':
         if time.monotonic()>=end:raise ValueError('dynamic identity not established')
@@ -334,7 +344,93 @@ def _launch(root,m):
     """Caller holds startup serialization and canonical maintenance authority."""
     uid=m['uid']
     m.update(runtime_mode=MODE,identity_unit='lvs-ta-'+uuid4().hex[:16]+'.service',unit='lvs-thermal-demand-'+str(uid)+'.service')
-    worker_uid,worker_gid=identity(root,m);m.update(worker_uid=worker_uid,worker_gid=worker_gid)
+    reserved = False
+    def mark_reserved():
+        nonlocal reserved
+        reserved = True
+    try:
+        worker_uid, worker_gid = identity(root, m, reserved=mark_reserved)
+        m.update(worker_uid=worker_uid, worker_gid=worker_gid)
+        cleanup = _qualify_runtime(root, m)
+        command = [tool('systemd-run'),'--quiet','--collect','--unit='+m['unit'],'--property=Type=exec','--property=KillMode=control-group',
+            '--property=TimeoutStopSec=20','--property=UMask=0077','--property=Requires='+m['identity_unit'],'--property=BindsTo='+m['identity_unit'],'--property=After='+m['identity_unit'],
+            '--property=ExecStopPost='+cleanup,tool('python3'),'-I','-B',str(root/'launch.py'),'--serve-integrated']
+    except BaseException:
+        if reserved:
+            try:
+                _release_before_supervisor(m)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                raise ValueError('Temporary identity retained because startup cleanup could not be verified: ' + str(exc)) from exc
+        raise
+    # Once submitted, systemd may have accepted the service even if the caller
+    # times out. Only the supervisor's ExecStopPost may release the reservation.
+    subprocess.run(command,check=True,capture_output=True,env=ENV,timeout=30)
+    return dict(status='STARTED',root=str(root),source=m['source'],unit=m['unit'],worker_uid=worker_uid,worker_gid=worker_gid)
+
+
+def _release_before_supervisor(manifest):
+    """Release only a proved, process-free reservation before handoff."""
+    from .lvs_storage_thermal_runtime import endpoint
+    target = endpoint(manifest['uid'])
+    if (target.exists() or target.is_symlink()
+            or systemctl('show',manifest['unit'],'--property=LoadState','--value',check=False) != 'not-found'):
+        raise ValueError('Supervisor or endpoint ownership is uncertain')
+    unit = manifest['identity_unit']
+    name = unit.removesuffix('.service')
+    group = '/system.slice/' + unit
+    expected = dict(Id=unit, Transient='yes', Type='oneshot', User=name, DynamicUser='yes',
+                    RemainAfterExit='yes', ActiveState='active', SubState='exited',
+                    MainPID='0', ControlPID='0')
+    def properties():
+        fields = (*expected, 'ControlGroup', 'InvocationID')
+        reply = systemctl('show', unit, '--all', *('--property=' + key for key in fields))
+        return dict(line.split('=', 1) for line in reply.splitlines() if '=' in line)
+    observed = properties()
+    if (any(observed.get(key) != value for key, value in expected.items())
+            or observed.get('ControlGroup') not in ('', group)
+            or not re.fullmatch('[0-9a-f]{32}', observed.get('InvocationID', ''))):
+        raise ValueError('Temporary identity unit ownership is uncertain')
+    try:
+        account = pwd.getpwnam(name)
+    except KeyError as exc:
+        raise ValueError('Temporary identity cannot be resolved') from exc
+    if not all(61184 <= value <= 65519 for value in (account.pw_uid, account.pw_gid)) or (
+            'worker_uid' in manifest and (account.pw_uid, account.pw_gid) !=
+            (manifest['worker_uid'], manifest['worker_gid'])):
+        raise ValueError('Temporary identity allocation changed')
+    cgroup = Path('/sys/fs/cgroup') / group.lstrip('/')
+    try:
+        events = (cgroup / 'cgroup.events').read_text().splitlines()
+    except FileNotFoundError:
+        if cgroup.exists():
+            raise ValueError('Temporary identity group status is unavailable')
+    else:
+        if 'populated 0' not in events:
+            raise ValueError('Temporary identity group still contains processes')
+    # A qualification child may have used this identity in the bootstrap's
+    # cgroup, outside the reservation unit.
+    for process in Path('/proc').iterdir():
+        if not process.name.isdecimal():
+            continue
+        try:
+            status = (process / 'status').read_text(errors='replace')
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        ids = {line.partition(':')[0]: line.partition(':')[2].split()
+               for line in status.splitlines() if line.startswith(('Uid:', 'Gid:', 'Groups:'))}
+        if 'Uid' not in ids or 'Gid' not in ids:
+            raise ValueError('Process credentials could not be verified')
+        if (str(account.pw_uid) in ids['Uid'] or str(account.pw_gid) in ids['Gid'] + ids.get('Groups', [])):
+            raise ValueError('A process still uses the reserved identity')
+    if properties() != observed:
+        raise ValueError('Temporary identity changed during cleanup inspection')
+    if (target.exists() or target.is_symlink()
+            or systemctl('show',manifest['unit'],'--property=LoadState','--value',check=False) != 'not-found'):
+        raise ValueError('Supervisor or endpoint appeared during cleanup inspection')
+    systemctl('stop', unit)
+
+
+def _qualify_runtime(root, m):
     m['files']['identity.json']=digest(root/'identity.json')
     (root/'runtime/build/fio').chmod(0o711)
     (root/'runtime/build/storage_thermal_guard').chmod(0o755)
@@ -343,41 +439,57 @@ def _launch(root,m):
     hashes=dict(m['files'],**{'manifest.json':digest(root/'manifest.json')})
     (root/'SHA256SUMS').write_text(''.join(h+'  '+n+'\n'for n,h in sorted(hashes.items())))
     from .lvs_storage_thermal_backend import capability
-    proof=capability(str(root/'runtime/build/fio'),str(root/'runtime/build/storage_thermal_guard'),uid=worker_uid,gid=worker_gid)
+    proof=capability(str(root/'runtime/build/fio'),str(root/'runtime/build/storage_thermal_guard'),
+                     uid=m['worker_uid'],gid=m['worker_gid'])
     if proof.get('status')!='available'or (proof.get('postexec_confidentiality')or{}).get('status')!='verified':raise ValueError('Temporary worker protection not verified')
     verify_identity(m)
     # Manifest authority reflects the actual dynamic worker, never its creator.
     m['backend']=proof;(root/'manifest.json').write_text(json.dumps(m))
     hashes['manifest.json']=digest(root/'manifest.json');(root/'SHA256SUMS').write_text(''.join(h+'  '+n+'\n'for n,h in sorted(hashes.items())))
-    cleanup=tool('python3')+' -I -B '+str(root/'launch.py')+' --cleanup-transient'
-    subprocess.run([tool('systemd-run'),'--quiet','--collect','--unit='+m['unit'],'--property=Type=exec','--property=KillMode=control-group',
-        '--property=TimeoutStopSec=20','--property=UMask=0077','--property=Requires='+m['identity_unit'],'--property=BindsTo='+m['identity_unit'],'--property=After='+m['identity_unit'],
-        '--property=ExecStopPost='+cleanup,tool('python3'),'-I','-B',str(root/'launch.py'),'--serve-integrated'],check=True,capture_output=True,env=ENV,timeout=30)
-    return dict(status='STARTED',root=str(root),source=m['source'],unit=m['unit'],worker_uid=worker_uid,worker_gid=worker_gid)
+    return tool('python3')+' -I -B '+str(root/'launch.py')+' --cleanup-transient'
 
 class Hold:
     """Liveness only. Closing it never supplies cleanup or journal authority."""
-    def __init__(self):
-        from .lvs_storage_thermal_runtime import connect,send,receive
+    def __init__(self, *, generation=None, source=None):
+        from .lvs_storage_thermal_runtime import connect,send,receive,token
         self.connection=connect(15)
         try:
             self.connection.sendall(b'J');send(self.connection,dict(operation='hold'))
             value=receive(self.connection)
             if value.get('error') or not value.get('generation'):raise OSError('Temporary runtime hold refused')
+            if generation is not None and (token(value['generation']) != generation or value.get('source') != source):
+                raise OSError('Temporary runtime changed before hold')
+            self.generation = value['generation']
+            self.connection.setblocking(False)
         except BaseException:self.close();raise
     def close(self):
         if self.connection is not None:self.connection.close();self.connection=None
 
+    def is_current(self):
+        if self.connection is None:
+            return False
+        try:
+            self.connection.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+        except BlockingIOError:
+            return True
+        except OSError:
+            return False
+        # EOF or unexpected data invalidates a hold that should remain quiet.
+        return False
+
 
 def start_and_hold(approved):
     from .lvs_storage_thermal_runtime import rpc
-    start(approved)
+    started = start(approved)
     end=time.monotonic()+20
     while True:
         try:
             health=rpc('health')
-            if health.get('source')!=approved['source'] or health.get('runtime_mode')!=MODE:raise ValueError('Temporary runtime source/mode mismatch')
-            return Hold()
+            if (health.get('source') != approved['source'] or health.get('runtime_mode') != MODE
+                    or health.get('root') != started.get('root')):
+                raise ValueError('Temporary runtime source, mode or instance mismatch')
+            from .lvs_storage_thermal_runtime import token
+            return Hold(generation=token(health.get('generation')), source=approved['source'])
         except OSError:
             if time.monotonic()>=end:raise
             time.sleep(.1)

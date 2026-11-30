@@ -157,5 +157,10 @@ def run_effective_preflight_publication_checks():
         assert json.loads(path.read_text())=={'status':'BLOCKED'} and list(root.iterdir())==[path]
         loader,writer,manager,flow,setup=fixture(root)
         with patch('Modules.lvs_profile_report_artifacts.atomic_preflight_json',side_effect=OSError('disk full')):
-            text=run_setup_readiness_text(SimpleNamespace(prepare_setup_run_flow=lambda setup,**kw:prepare(manager,flow,setup)),setup)
-            assert 'preview unavailable' in text and 'disk full' in text
+            service = SimpleNamespace(prepare_setup_run_flow=lambda setup, **kw: prepare(manager, flow, setup),
+                                      profile_reports=writer)
+            text = run_setup_readiness_text(service, setup)
+            assert 'preview unavailable' in text and 'disk full' not in text
+            report_dir = Path(text.split('Diagnostics: ')[1])
+            diagnostic = json.loads((report_dir / 'diagnostics.json').read_text())
+            assert 'disk full' in diagnostic['failure'] and 'disk full' in diagnostic['traceback']

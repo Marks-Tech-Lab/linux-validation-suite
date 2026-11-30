@@ -7,9 +7,13 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 import json
+import signal
 import threading
 
 _PLANS = ContextVar('thermal_execution_plans', default=None)
+
+class PreparationCancelled(Exception):
+    """Operator cancelled before the one-use readiness receipt was issued."""
 
 
 def key(stage):
@@ -37,6 +41,11 @@ def release_preparation(profile):
     receipt = profile.__dict__.pop('_thermal_execution_preparation', {})
     if receipt.get('lease') is not None:
         receipt['lease'].close()
+
+
+def preparation_current(profile, receipt):
+    lease = receipt.get('lease')
+    return receipt.get('stages') == schedule(profile) and (lease is None or lease.is_current())
 
 
 def preparation_text(profile, plans):
@@ -132,17 +141,20 @@ def confirmation_summary(profile, plans):
     return '\n'.join(lines)
 
 
-def prepare(profile, manager, authorize, *, status=None, session_only=False):
+def prepare(profile, manager, authorize, *, status=None, session_only=False, cancel_check=None):
     if not session_only and threading.current_thread() is not threading.main_thread():
         raise RuntimeError('Thermal Assist preparation requires the frontend thread')
     try:
-        return _prepare(profile, manager, authorize, status or (lambda message: None), session_only)
+        def check_cancel():
+            if cancel_check is not None and cancel_check():
+                raise PreparationCancelled()
+        return _prepare(profile, manager, authorize, status or (lambda message: None), session_only, check_cancel)
     except BaseException:
         release_preparation(profile)
         raise
 
 
-def _prepare(profile, manager, authorize, status, session_only):
+def _prepare(profile, manager, authorize, status, session_only, check_cancel):
     """Prepare the effective configuration for Review and run.
 
     Authoritative inspection uses the authenticated runtime. On-demand startup
@@ -153,6 +165,7 @@ def _prepare(profile, manager, authorize, status, session_only):
     from .lvs_storage_thermal_runtime import inspect
     from .lvs_storage_thermal_runtime import preview as execution_readiness
     release_preparation(profile)
+    check_cancel()
     if manager is not None:manager.thermal_source_approval=''
     plans = {}
     for stage in profile.stages:
@@ -200,6 +213,7 @@ def _prepare(profile, manager, authorize, status, session_only):
             }
             ready = False
     if ready and (startup or session_only):
+        check_cancel()
         try:
             status('Verifying Thermal Assist source and tools…')
             from .lvs_storage_thermal_transient import prepare_candidate,approval_text
@@ -238,16 +252,33 @@ def _prepare(profile, manager, authorize, status, session_only):
         except (OSError, RuntimeError) as exc:
             reason = 'Thermal Assist authorization unavailable: ' + str(exc)
     if authorized and startup:
+        check_cancel()
+        interrupted = False
+        previous_handler = None
+        def defer_interrupt(_signum, _frame):
+            nonlocal interrupted
+            interrupted = True
         try:
             from .lvs_storage_thermal_transient import start_and_hold
             status('Starting the protected temporary helper…')
+            # CLI Ctrl-C cancels the receipt without terminating the protected
+            # handoff before systemd can account for its reservation.
+            if (threading.current_thread() is threading.main_thread()
+                    and signal.getsignal(signal.SIGINT) not in (None, signal.SIG_IGN)):
+                previous_handler = signal.signal(signal.SIGINT, defer_interrupt)
             lease=start_and_hold(approval)
             profile._thermal_execution_preparation = dict(lease=lease)
         except (OSError,ValueError,RuntimeError)as exc:
             authorized=False;reason=str(exc)
+        finally:
+            if previous_handler is not None:
+                signal.signal(signal.SIGINT, previous_handler)
+        if interrupted:
+            raise KeyboardInterrupt()
     if authorized:
         status('Checking drives, temperature protection and workload limits…')
     for stage in profile.stages:
+        check_cancel()
         if not stage.enabled or not getattr(stage.modules.storage_thermal, 'enabled', False):
             continue
         identity = key(stage)
@@ -257,8 +288,14 @@ def _prepare(profile, manager, authorize, status, session_only):
             plans[identity] = blocked(plans[identity], reason)
             continue
         try:
-            options = {'expected_runtime': approval} if session_only else {}
+            options = {'expected_runtime': approval, 'generation': lease.generation if lease else None} if session_only else {}
             plan = execution_readiness(stage_config(stage), **options)
+            if session_only and lease is None and plan.get('status') == 'READY':
+                from .lvs_storage_thermal_transient import Hold
+                lease = Hold(generation=plan['installed_runtime']['generation'], source=approved['source'])
+                profile._thermal_execution_preparation = dict(lease=lease)
+                options['generation'] = lease.generation
+            check_cancel()
             if getattr(stage.modules.storage_thermal, 'budget_mode', 'manual') == 'automatic':
                 from .lvs_storage_thermal_configuration import automatic_limits
                 limits = automatic_limits(stage_config(stage), plan)
@@ -285,20 +322,31 @@ def _prepare(profile, manager, authorize, status, session_only):
         except OSError as exc:plans={k:blocked(p,str(exc))for k,p in plans.items()}
     if lease is not None and not any(p.get('status')=='READY'for p in plans.values()):
         lease.close();lease=None  # unavailable storage must not pin an idle root helper
+        profile.__dict__.pop('_thermal_execution_preparation', None)
+    check_cancel()
     profile._thermal_execution_preparation = dict(stages=schedule(profile), plans=deepcopy(plans),lease=lease)
     return deepcopy(plans)
+
+
+@contextmanager
+def readiness_scope(profile, receipt):
+    """Use a completed preparation for inspection without taking its hold."""
+    plans = receipt.get('plans', {}) if preparation_current(profile, receipt) else {}
+    token = _PLANS.set(plans)
+    try:
+        yield
+    finally:
+        _PLANS.reset(token)
 
 
 @contextmanager
 def execution_scope(profile, preparation=None):
     # One execution only. Changes to effective configuration cannot reuse a plan.
     receipt = profile.__dict__.pop('_thermal_execution_preparation', {}) if preparation is None else preparation
-    plans = receipt.get('plans', {}) if receipt.get('stages') == schedule(profile) else {}
-    token = _PLANS.set(plans)
     try:
-        yield
+        with readiness_scope(profile, receipt):
+            yield
     finally:
-        _PLANS.reset(token)
         if receipt.get('lease') is not None:receipt['lease'].close()
 
 

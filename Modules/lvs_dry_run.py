@@ -41,8 +41,7 @@ def build_dry_run_plan(runner: Any, profile: Any, labels: List[str]) -> List[Dic
             # confirmation/preparation, then require actual readiness at run.
             deferred = thermal.get('inspection_only') and thermal.get('preparation_required')
             if not thermal.get("execution_permitted") and not deferred:
-                item["issues"].append("Thermal Assist-only stage has no authorized runnable storage activity: "
-                                      + "; ".join(thermal.get("reasons") or [thermal.get("status", "unavailable")]))
+                item["issues"].append("Thermal Assist-only stage has no authorized runnable storage activity.")
                 item["runnable"] = False
     return plan
 

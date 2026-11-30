@@ -130,10 +130,17 @@ def _check_confidential_terminal_command():
 
 def run_thermal_review_frontend_checks():
     _check_confidential_terminal_command()
+    from Modules.lvs_cli_preflight_summary import compact_cli_preflight_summary
+    from Modules.lvs_tui_run_setup_flow import prepared_run_readiness_text
     from Modules.lvs_cli_run_setup_review import RunSetupReviewLoopMixin
     from Modules.lvs_run_metadata import RunMetadata
     from Modules.lvs_service_models import FrontendActionSpec
     from Modules.lvs_storage_thermal_execution import prepare
+
+    report = {'plan': [{'storage_thermal': {'reasons': ['internal fixture diagnostic']}}]}
+    assert 'internal fixture diagnostic' not in compact_cli_preflight_summary(report)
+    assert 'internal fixture diagnostic' not in prepared_run_readiness_text(SimpleNamespace(
+        preflight_decision=SimpleNamespace(report=report)))
 
     approved = dict(commit='fixture-commit', source={'digest':'fixture-source'},
                     fio_sha256='fixture-fio', stager_sha256='fixture-stager',
@@ -153,7 +160,9 @@ def run_thermal_review_frontend_checks():
             (binaries / name).write_text(name)
         tools = {'runtime/build/' + name: hashlib.sha256(name.encode()).hexdigest() for name in names}
         plan = {'installed_runtime': {'runtime_mode': transport.TRANSIENT_MODE, 'root': str(root),
-                                      'source': approved['source']}}
+                                      'source': approved['source'], 'generation': 'a' * 32,
+                                      'bootstrap_sha256': tools['runtime/build/storage_thermal_launch.so'],
+                                      'verified_tools': dict(tools)}}
         _, stage = fixture()
         config = stage_config(stage)
         with patch.object(transport, 'TRANSIENT_BASE', base), patch.object(transport, '_inspect', return_value=plan), \
@@ -164,18 +173,20 @@ def run_thermal_review_frontend_checks():
             assert transport.preview(config, expected_runtime=expected)['execution_ready']
             load.assert_called_once_with(binaries, allow_build=False)
             load.reset_mock()
-            (binaries / 'storage_thermal_guard').write_text('substituted guard')
+            plan['installed_runtime']['verified_tools']['runtime/build/storage_thermal_guard'] = 'changed'
             try:
                 transport.preview(config, expected_runtime=expected)
             except ValueError as exc:
-                assert 'Runtime tool differs' in str(exc)
+                assert 'Runtime tools differ' in str(exc)
             else:
                 raise AssertionError('Unapproved guard accepted')
             load.assert_not_called()
 
     @contextmanager
     def runtime(stage, lease, coverage='ready', startup=False, inputs=approved):
-        plan = dict(plan_for(stage), installed_runtime=dict(runtime_mode='lvs.thermal.transient.data.v1'))
+        lease.generation = 'a' * 32
+        plan = dict(plan_for(stage), installed_runtime=dict(runtime_mode='lvs.thermal.transient.data.v1',
+                                                            generation=lease.generation))
         plan['backend']['fio'] = {'sha256':approved['fio_sha256']}
         if coverage == 'partial':
             plan.update(blocked_devices=['disk-b'],partial_coverage=True)
@@ -234,6 +245,33 @@ def run_thermal_review_frontend_checks():
         with execution_scope(profile):pass
         lease.close.assert_called_once()
 
+    profile, stage = fixture()
+    stage.modules.cpu.enabled = False
+    lease = Mock()
+    setup = SimpleNamespace(profile_path=Path('fixture'), profile=profile, labels=['Storage'],
+                            metadata=RunMetadata(), heatsoak_minutes=0)
+    app = Cli()
+    app.privileged_telemetry = Mock(thermal_session_inputs=approved)
+    app.privileged_telemetry.sudo_noninteractive_ready.return_value = True
+    app.run_launcher = RunLaunchCoordinator(Mock())
+    controller = Mock()
+    controller.action_specs.return_value = [FrontendActionSpec('u', 'run_selected')]
+    controller.action_for_choice.return_value = controller.action_specs.return_value[0]
+    controller.is_cancel_choice.return_value = False
+    controller.handle_action.return_value = setup.metadata
+    app._input = Mock(return_value='u')
+    def preflight(*_):
+        from Modules.lvs_storage_thermal_execution import execution_plan
+        plan = execution_plan(stage)
+        return SimpleNamespace(preflight_action=SimpleNamespace(blocked=plan is not None, report_dir=None))
+    app.run_flow = SimpleNamespace(prepare_setup_run=preflight)
+    with runtime(stage, lease, 'zero', startup=True), redirect_stdout(io.StringIO()) as out:
+        assert app._run_setup_review_loop(controller, setup, profile, ['Storage'], readiness=object()) is None
+    app._input.assert_called_once()
+    assert 'cannot run' in out.getvalue()
+    lease.close.assert_called_once()
+    assert not hasattr(profile, '_thermal_execution_preparation')
+
     try:
         from textual.app import App as TextualApp
         from textual.widgets import Label, ListItem, ListView
@@ -256,7 +294,11 @@ def run_thermal_review_frontend_checks():
         def compose(self):
             yield ListView(ListItem(Label('Other setting')), ListItem(Label('Review and run')))
         def _handle_sync_run_setup_action(self, action):pass
-        def _prepare_run_confirmation_flow(self, **kwargs):return self.flow
+        def _prepare_run_confirmation_flow(self, **kwargs):
+            from Modules.lvs_storage_thermal_execution import execution_plan
+            if self.blocked_only and execution_plan(self.run_setup.profile.stages[0]) is not None:
+                return SimpleNamespace(preflight_action=SimpleNamespace(blocked=True, report_dir=None))
+            return self.flow
         def _prepared_run_readiness_text(self, flow):return 'Primary fixture ready'
         def _set_detail(self, value):self.detail=value
         def _set_status(self, value):self.operator_status=value
@@ -264,8 +306,18 @@ def run_thermal_review_frontend_checks():
         def suspend(self):raise AssertionError('Unexpected terminal handoff')
 
     async def tui():
+        async def wait_for_review(app):
+            # Drive the headless pilot while its worker finishes. This avoids
+            # depending on one cross-thread wakeup of an otherwise idle loop.
+            async def poll():
+                while not app._thermal_preparation_task.done():
+                    await asyncio.sleep(.01)
+            await asyncio.wait_for(poll(), 5)
+            app._thermal_preparation_task.result()
+
         for answer, coverage in (('enter','ready'), ('escape','partial'), ('escape','zero'),
-                                 ('escape','failure'), ('escape','recovery')):
+                                 ('escape','failure'), ('escape','recovery'), ('blocked','zero'),
+                                 ('cancel-preparation','ready')):
             profile, stage = fixture()
             lease=Mock()
             manager=Mock(thermal_session_inputs=approved)
@@ -273,6 +325,9 @@ def run_thermal_review_frontend_checks():
             path=Path('fixture')
             setup=SimpleNamespace(profile_path=path, profile=profile, heatsoak_minutes=0)
             app=App()
+            app.blocked_only = answer == 'blocked'
+            if app.blocked_only:
+                stage.modules.cpu.enabled = False
             app.run_setup=setup
             app.view_mode='setup'
             app.selected_profile=SimpleNamespace(path=path,name='fixture')
@@ -283,14 +338,44 @@ def run_thermal_review_frontend_checks():
                 run_setup_summary_text=lambda setup:'Run setup')
             app.flow=SimpleNamespace(launch_request=RunLaunchRequest(path,setup=setup),
                 preflight_action=SimpleNamespace(blocked=False), preflight_decision=SimpleNamespace(report={}))
-            with runtime(stage,lease,coverage,startup=coverage=='ready'), patch('builtins.input',side_effect=AssertionError('terminal prompt')):
+            entered = threading.Event()
+            resume = threading.Event()
+            def delayed_candidate():
+                entered.set()
+                assert resume.wait(5)
+                return candidate
+            with runtime(stage,lease,coverage,startup=coverage=='ready') as (start, _), \
+                 patch('builtins.input',side_effect=AssertionError('terminal prompt')):
                 async with app.run_test(size=(100,36)) as pilot:
+                    if answer == 'cancel-preparation':
+                        with patch('Modules.lvs_storage_thermal_transient.prepare_candidate', side_effect=delayed_candidate):
+                            await pilot.press('u')
+                            try:
+                                async def wait_for_build():
+                                    while not entered.is_set():
+                                        await asyncio.sleep(.005)
+                                await asyncio.wait_for(wait_for_build(), 5)
+                                await pilot.press('escape')
+                                assert app._thermal_review_cancelled
+                            finally:
+                                resume.set()
+                            await wait_for_review(app)
+                        start.assert_not_called()
+                        assert not app.confirm_run and not app.run_in_progress
+                        assert not hasattr(profile, '_thermal_execution_preparation')
+                        assert 'cancelled' in app.detail
+                        continue
                     if answer == 'enter':
                         app.query_one(ListView).focus()
                         await pilot.press('down', 'up', 'down', 'enter')
                     else:
                         await pilot.press('u')
-                    await asyncio.wait_for(asyncio.shield(app._thermal_preparation_task),5)
+                    await wait_for_review(app)
+                    if answer == 'blocked':
+                        assert not app.confirm_run and not app.run_in_progress
+                        assert 'cannot run' in app.detail
+                        assert not hasattr(profile, '_thermal_execution_preparation')
+                        continue
                     assert not app.run_in_progress and app.confirm_run, app.detail
                     assert len(app.screen_stack)==1 and 'Thermal Assist, stage 1' in app.detail
                     assert 'fixture-manifest' not in app.detail

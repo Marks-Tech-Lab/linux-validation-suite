@@ -152,7 +152,7 @@ def run_stage_configuration_execution_checks():
             return result.run_dir
 
         executor = RunExecutor(settings=service.settings, profile_loader=service.profile_loader,
-            orchestrator=SimpleNamespace(run=run), default_run_metadata=service.default_run_metadata,
+            orchestrator=SimpleNamespace(run=run, dry_run=lambda *_: {'runnable': True}), default_run_metadata=service.default_run_metadata,
             ensure_enhanced_telemetry_ready=lambda: True, run_heatsoak_if_requested=lambda *a, **kw: True)
         result = executor.run_profile_capture_output(source, setup=setup, metadata=setup.metadata)
         captured = service.profile_loader.load_profile(result.run_dir / "profile_used.json")

@@ -79,12 +79,13 @@ def run_setup_readiness_text(service: Any, setup: Any) -> str:
         prepared = service.prepare_setup_run_flow(setup, save_blocked_report=False)
         return prepared_run_readiness_text(prepared)
     except Exception as exc:
+        from .lvs_run_flow import run_failure_message
         return "\n".join(
             [
                 "Run Readiness",
                 "-------------",
                 "Status: preview unavailable",
-                f"Preflight preview unavailable: {exc}",
+                run_failure_message(getattr(service, 'profile_reports', None), setup, exc, review=True),
             ]
         )
 
@@ -134,8 +135,6 @@ def prepared_run_readiness_text(prepared: Any) -> str:
         lines.append(f"  [error] {message}")
     for message in list(getattr(preflight_action, "warnings", []) or [])[:5]:
         lines.append(f"  [warn] {message}")
-    from .lvs_storage_thermal_results import readiness_lines
-    lines.extend(readiness_lines(report))
     if blocked:
         lines.append("Run blocked: fix the preflight/profile issues above before starting.")
     report_dir = getattr(preflight_action, "report_dir", None)

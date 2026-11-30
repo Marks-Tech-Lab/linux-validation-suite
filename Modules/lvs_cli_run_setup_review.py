@@ -32,7 +32,9 @@ class RunSetupReviewLoopMixin:
     def _review_run_settings(self, review_controller, setup, profile, labels, readiness):
         from .lvs_cli_preflight_summary import compact_cli_preflight_summary
         from .lvs_run_launch import RunLaunchRequest
-        from .lvs_storage_thermal_execution import confirmation_summary, release_preparation, schedule
+        from .lvs_storage_thermal_execution import (
+            confirmation_summary, preparation_current, readiness_scope, release_preparation,
+        )
 
         reviewed = None
         while True:
@@ -57,7 +59,7 @@ class RunSetupReviewLoopMixin:
                 choose = getattr(self, "_choose_cli_menu", None)
                 raw = choose("Select action: ", choices) if choose else self._input("Select action: ")
                 choice = raw.strip().lower()
-            except BackRequested:
+            except (BackRequested, EOFError, KeyboardInterrupt):
                 return None
             if review_controller.is_cancel_choice(choice):
                 return None
@@ -75,7 +77,7 @@ class RunSetupReviewLoopMixin:
                     thermal = any(stage.enabled and stage.modules.storage_thermal.enabled for stage in profile.stages)
                     if thermal:
                         receipt = profile.__dict__.get('_thermal_execution_preparation', {})
-                        if reviewed is None or receipt.get('stages') != schedule(profile) or receipt.get('plans') != reviewed:
+                        if reviewed is None or not preparation_current(profile, receipt) or receipt.get('plans') != reviewed:
                             if readiness is not None:
                                 prepared = self.run_flow.prepare_setup_run(readiness, setup)
                                 if prepared.preflight_action.blocked:
@@ -87,11 +89,28 @@ class RunSetupReviewLoopMixin:
                             reviewed = self.run_launcher.prepare_execution(
                                 RunLaunchRequest.from_setup(setup), privilege_manager=self.privileged_telemetry,
                                 session_only=True, status=print)
+                            if readiness is not None:
+                                receipt = profile.__dict__.get('_thermal_execution_preparation', {})
+                                with readiness_scope(profile, receipt):
+                                    final = self.run_flow.prepare_setup_run(readiness, setup)
+                                if final.preflight_action.blocked:
+                                    print(confirmation_summary(profile, reviewed))
+                                    print('This configuration cannot run. Review the effective preflight report.')
+                                    if final.preflight_action.report_dir:
+                                        print(final.preflight_action.report_dir)
+                                    return None
                             continue
                         setup._thermal_review_accepted = True
                     return finalized
             except BackRequested:
                 continue
+            except KeyboardInterrupt:
+                print('Run review cancelled.')
+                return None
+            except Exception as exc:
+                from .lvs_run_flow import run_failure_message
+                print(run_failure_message(getattr(self, 'profile_reports', None), setup, exc, review=True))
+                return None
             finally:
                 review_controller.normalize_setup()
                 setup.profile = profile

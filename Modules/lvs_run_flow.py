@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import traceback
 from typing import Optional
 
 from .lvs_run_launch import RunLaunchRequest
@@ -69,6 +70,29 @@ class PreparedRunFlow:
     preflight_decision: RunPreflightDecision
     preflight_action: RunPreflightActionSummary
     launch_request: RunLaunchRequest
+
+
+def run_failure_message(profile_reports, setup, error, *, review=False):
+    """Keep exception detail in the existing diagnostics artifact."""
+    message = ('Run review could not be completed. Review the settings and try again.'
+               if review else 'The run could not complete. Review the run diagnostics.')
+    run_dir = getattr(error, 'run_dir', None)
+    if run_dir:
+        message += f'\nPartial results: {run_dir}'
+    if profile_reports is not None and setup is not None:
+        try:
+            detail = getattr(error, 'traceback_text', '') or ''.join(
+                traceback.format_exception(type(error), error, error.__traceback__))
+            directory = profile_reports.save_cli_diagnostics_report(
+                setup.profile_path, setup.profile, setup.labels,
+                {'failure': str(error), 'traceback': detail, 'captured_output': getattr(error, 'output', ''),
+                 'partial_results': str(run_dir) if run_dir else None},
+                summary_text=message,
+            )
+        except (OSError, ValueError, RuntimeError):
+            return message + ' A diagnostic report could not be saved.'
+        return message + f'\nDiagnostics: {directory}'
+    return message
 
 
 def build_run_preflight_action_summary(decision: RunPreflightDecision) -> RunPreflightActionSummary:

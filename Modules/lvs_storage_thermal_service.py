@@ -17,8 +17,22 @@ import subprocess
 import sys
 import time
 from uuid import uuid4
-from .lvs_storage_thermal_runtime import (STATE,SOCKET_ROOT,MAX_CLIENTS,
+from .lvs_storage_thermal_runtime import (STATE,SOCKET_ROOT,MAX_CLIENTS,TRANSIENT_MODE,TRANSIENT_TOOLS,
     configuration,owned_path,token,require,send,receive,endpoint)
+
+
+def verify_runtime_tools(root, manifest):
+    """Measure the installed bytes as the root peer, including execute-only fio."""
+    tools = {}
+    for name in sorted(TRANSIENT_TOOLS):
+        path = owned_path(Path(root) / name)
+        with path.open('rb') as stream:
+            contents = stream.read(33554433)
+        require(len(contents) <= 33554432, 'Installed runtime tool exceeds the staged size limit')
+        observed = hashlib.sha256(contents).hexdigest()
+        require(observed == manifest['files'][name], 'Installed runtime tool changed: ' + name)
+        tools[name] = observed
+    return tools
 
 
 class RuntimePolicy:
@@ -137,7 +151,9 @@ def client(root,manifest,generation):
                 require(set(request)=={'operation','configuration'},'invalid inspect envelope')
                 from .lvs_storage_thermal_stage import inspect_stage
                 from .lvs_storage_thermal_recovery import blocker
-                config=configuration(request['configuration']);runner=policy.runner();result=inspect_stage(runner,config)
+                config=configuration(request['configuration'])
+                tools = verify_runtime_tools(root, manifest) if manifest.get('runtime_mode') == TRANSIENT_MODE else None
+                runner=policy.runner();result=inspect_stage(runner,config)
                 candidates=[r for r in result.get('targets',[]) if r.get('state')=='ready']
                 runner.targets.output_safe(policy.root,candidates)
                 runner.targets.output_safe(STATE,candidates)
@@ -146,6 +162,8 @@ def client(root,manifest,generation):
                 result['installed_runtime']=dict(source=manifest['source'],generation=generation,root=str(root),
                     runtime_mode=manifest.get('runtime_mode'),
                     bootstrap_sha256=manifest['files']['runtime/build/storage_thermal_launch.so'])
+                if tools is not None:
+                    result['installed_runtime']['verified_tools'] = tools
                 send(conn,result)
             elif op=='hold':
                 require(set(request)=={'operation'} and manifest.get('runtime_mode')=='lvs.thermal.transient.data.v1','invalid temporary-runtime hold')

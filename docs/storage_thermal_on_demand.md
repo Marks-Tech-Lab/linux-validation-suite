@@ -124,6 +124,13 @@ Use the same run action again to start with the reviewed coverage. Existing
 exceptional consent requirements, final admission and revalidation still apply.
 Use the arrow keys and Enter to select an action, or Escape to return.
 
+The review uses the authoritative plan to determine whether Start is available.
+A blocked Thermal Assist-only plan cannot enter heatsoak. A mixed configuration
+can proceed with its runnable primary stages, subject to the profile's existing
+stage-completeness policy. The executor checks the plan before heatsoak, and the
+run and storage supervisor revalidate at launch. Unexpected exceptions produce
+a short message and a diagnostic report when results storage is available.
+
 To review without launching a workload, return from the review using the usual
 CLI Back or TUI Escape. The next review obtains fresh preparation. Readiness may
 observe temperatures and topology and qualify the backend using disposable

@@ -8804,6 +8804,9 @@ def test_run_executor_defaults_and_capture() -> None:
             return ["Segment 1"]
 
     class Orchestrator:
+        def dry_run(self, *_args):
+            return {"runnable": True}
+
         def make_run_dir(self, profile_name):
             return Path(f"/tmp/lvs_run_executor_{profile_name}")
 
@@ -8911,7 +8914,7 @@ def test_run_executor_defaults_and_capture() -> None:
             "run executor preserves the partial artifact path",
         )
 
-    class DirectOrchestrator:
+    class DirectOrchestrator(Orchestrator):
         def make_run_dir(self, profile_name):
             return Path(f"/tmp/lvs_run_executor_direct_{profile_name}")
 
@@ -9213,6 +9216,11 @@ def test_cli_run_heatsoak_reaches_prepared_launch() -> None:
     failing_launcher = FakeLauncher()
     failing_launcher.run_setup_cli = RunSetupCliAdapter(failing_launcher)
     failing_launcher.run_launcher = FailingRunLauncher()
+    failure_reports = []
+    def save_failure(_path, _profile, _labels, payload, **_kwargs):
+        failure_reports.append(payload)
+        return Path("/tmp/fixture-cli-diagnostics")
+    failing_launcher.profile_reports = SimpleNamespace(save_cli_diagnostics_report=save_failure)
     failure_output = io.StringIO()
     original_live_run_supported = cli_run_module.cli_live_run_supported
     cli_run_module.cli_live_run_supported = lambda stream: True
@@ -9221,8 +9229,9 @@ def test_cli_run_heatsoak_reaches_prepared_launch() -> None:
             RunCliAdapter(failing_launcher).new_run()
     finally:
         cli_run_module.cli_live_run_supported = original_live_run_supported
-    assert_true("Run failed: synthetic Heatsoak launch failure" in failure_output.getvalue(), "CLI reports Heatsoak launch failure")
-    assert_true("Captured output:" in failure_output.getvalue(), "CLI retains captured Heatsoak failure context")
+    assert_true("fixture-cli-diagnostics" in failure_output.getvalue(), "CLI points to Heatsoak diagnostics")
+    assert_true("synthetic Heatsoak launch failure" not in failure_output.getvalue(), "CLI hides raw failure details")
+    assert_equal(failure_reports[0]["captured_output"], "heatsoak-start\nrun-error\n", "CLI retains captured failure context")
     assert_equal(failing_launcher.saved_history, None, "CLI failed Heatsoak does not save completed-run history")
 
     class FailingDirectRunLauncher(RunLauncherStub):
@@ -9241,7 +9250,7 @@ def test_cli_run_heatsoak_reaches_prepared_launch() -> None:
     finally:
         cli_run_module.cli_live_run_supported = original_live_run_supported
     assert_true(
-        "Run failed: synthetic direct Heatsoak launch failure" in direct_failure_output.getvalue(),
+        "The run could not complete" in direct_failure_output.getvalue(),
         "CLI direct Heatsoak failure returns to the shell instead of escaping",
     )
     assert_equal(direct_failure_launcher.saved_history, None, "CLI direct failed Heatsoak saves no run history")
@@ -9639,6 +9648,9 @@ def test_heatsoak_shared_runtime_launch_regression() -> None:
             class Orchestrator:
                 workload_runner = runner
 
+                def dry_run(self, *_args):
+                    return {"runnable": True}
+
                 def run(self, *_args, **_kwargs):
                     return Path("/tmp/heatsoak-shared-runtime-result")
 
@@ -9670,7 +9682,14 @@ def test_heatsoak_shared_runtime_launch_regression() -> None:
                     self.service = SimpleNamespace(
                         run_profile_capture_output=run_executor.run_profile_capture_output,
                         run_complete_outcome=lambda _path: SimpleNamespace(text="Run complete"),
+                        profile_reports=SimpleNamespace(save_cli_diagnostics_report=lambda *args, **_kwargs:
+                                                        self.save_failure(*args)),
                     )
+                    self.failure_details = None
+
+                def save_failure(self, _path, _profile, _labels, payload):
+                    self.failure_details = payload
+                    return Path("/tmp/fixture-heatsoak-diagnostics")
 
                 def call_from_thread(self, callback, *args):
                     callback(*args)
@@ -9713,7 +9732,9 @@ def test_heatsoak_shared_runtime_launch_regression() -> None:
             failed_tui = TuiHost(failing_executor)
             failed_tui._run_profile_thread(SimpleNamespace(path=profile_path))
             assert_true(failed_tui.finished is not None and failed_tui.finished[1] is None, "TUI contains Heatsoak failure")
-            assert_true("synthetic heatsoak launch failure" in failed_tui.finished[0], "TUI displays Heatsoak failure")
+            assert_true("synthetic heatsoak launch failure" not in failed_tui.finished[0], "TUI hides raw Heatsoak failure")
+            assert_true("synthetic heatsoak launch failure" in failed_tui.failure_details["traceback"],
+                        "Heatsoak traceback is retained in diagnostics")
         finally:
             workload_runner_module.tempfile = original_tempfile
             workload_runner_module.apply_stage_system_memory_plan = original_apply_plan
@@ -29489,6 +29510,10 @@ from smoke_tests.storage_thermal_confidential_checks import run_thermal_postexec
 
 from smoke_tests.storage_thermal_execution_checks import (run_thermal_passive_inspection_checks, run_thermal_execution_preparation_checks, run_thermal_frontend_authorization_checks, run_thermal_prepared_executor_checks)
 from smoke_tests.storage_thermal_preparation_review_checks import (run_thermal_access_presentation_checks, run_thermal_preparation_review_checks, run_thermal_review_frontend_checks)
+from smoke_tests.storage_thermal_corrective_checks import (
+    run_thermal_authoritative_heatsoak_checks, run_thermal_command_numeric_checks,
+    run_thermal_preparation_cancellation_checks, run_thermal_reservation_fault_checks,
+)
 
 from smoke_tests.storage_thermal_transient_checks import (run_thermal_transient_candidate_checks, run_thermal_transient_approval_checks, run_thermal_transient_stager_checks, run_thermal_transient_lifetime_checks)
 
@@ -29508,6 +29533,10 @@ def main() -> int:
         run_thermal_access_presentation_checks,
         run_thermal_preparation_review_checks,
         run_thermal_review_frontend_checks,
+        run_thermal_authoritative_heatsoak_checks,
+        run_thermal_command_numeric_checks,
+        run_thermal_preparation_cancellation_checks,
+        run_thermal_reservation_fault_checks,
         run_thermal_unit_scan_checks,
         run_thermal_unit_scan_race_checks,
         run_thermal_vendor_dropin_checks,
