@@ -111,7 +111,7 @@ def run_cli_workload_override_parity_checks():
             fields = service.stage_configuration_settings(tui_edit, 0)
             answers.extend([str(next(i + 1 for i, setting in enumerate(fields) if setting.key == key)), value])
             service.apply_stage_configuration(tui_edit, 0, key, value)
-        answers.extend(["", "4", "d", "u"])
+        answers.extend(["", "b", "4", "d", "u"])
         host = Host(service, answers)
         adapter = RunSetupCliAdapter(host)
         setup = adapter._create_run_setup_state(source, profile, labels)

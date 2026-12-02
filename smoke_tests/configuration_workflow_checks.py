@@ -230,7 +230,7 @@ def run_tui_configuration_workflow_checks():
                 await pilot.press("escape")
                 assert app.run_setup.profile.stages[0].modules.cpu.threads == "all"
                 await app._leave_stage_configuration()
-                assert app.view_mode == "setup"
+                assert app.setup_picker_key == "stage_configuration_select"
                 assert source.read_bytes() == before
                 assert service.profile_loader.load_profile(saved).stages[0].modules.cpu.instruction_intent == ""
                 # A finished/failed attempt cannot seed the next setup with its
@@ -371,7 +371,7 @@ def run_tui_stage_configuration_recovery_checks():
             if self.fail_render:raise RuntimeError('injected widget failure')
         def _set_detail(self, message):self.detail = message
         def notify(self, message, **kwargs):self.notice = message
-        async def _show_run_setup_sidebar(self):self.left = True
+        async def _open_stage_workload_picker(self, index):self.left = True
 
     async def check():
         with TemporaryDirectory() as tmp:

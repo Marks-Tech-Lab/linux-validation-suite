@@ -7,6 +7,7 @@ Textual shell. They still update widgets through the host app, but all setup
 mutation is delegated to ``SuiteAppService`` and its shared controllers.
 """
 
+from dataclasses import replace
 from typing import Optional
 
 from Modules.lvs_service_models import FrontendActionSpec, RunSetupHistoryEntry, SetupPickerSpec
@@ -303,10 +304,21 @@ class TuiRunSetupAdapterMixin:
         self.power_limit_parts = {}
         await self._open_custom_setup_picker(spec=self.service.setup_power_limit_vendor_picker_spec())
 
-    async def _open_stage_override_picker(self) -> None:
+    async def _open_stage_override_picker(self, index: int = 0) -> None:
         if self.run_setup is None:
             return
-        await self._open_custom_setup_picker(spec=self.service.setup_stage_override_picker_spec(self.run_setup))
+        spec = self.service.setup_stage_override_picker_spec(self.run_setup)
+        options = [f'{key}. {label}' for key, label in zip('1235', spec.options)]
+        await self._open_custom_setup_picker(spec=replace(spec, options=options, current=options[index]))
+
+    async def _open_stage_rows(self, spec: SetupPickerSpec, index: int = 0) -> None:
+        current = spec.options[index] if 0 <= index < len(spec.options) else ""
+        await self._open_custom_setup_picker(spec=replace(spec, current=current))
+
+    async def _open_stage_workload_picker(self, index: int = 0) -> None:
+        await self._open_stage_rows(SetupPickerSpec(
+            key="stage_configuration_select", title="Choose stage to configure",
+            options=self.service.stage_option_values(self.run_setup, "label")), index)
 
     async def _open_segment_label_picker(self) -> None:
         if self.run_setup is None:
@@ -318,8 +330,7 @@ class TuiRunSetupAdapterMixin:
             return
         choice = str(selected or "").strip().lower()
         if "workload" in choice:
-            options = self.service.stage_option_values(self.run_setup, "label")
-            await self._open_custom_setup_picker(key="stage_configuration_select", title="Choose stage to configure", options=options)
+            await self._open_stage_workload_picker()
             return
         if "duration" in choice:
             await self._open_custom_setup_picker(spec=self.service.setup_stage_duration_picker_spec(self.run_setup))
@@ -346,7 +357,7 @@ class TuiRunSetupAdapterMixin:
             await self._restore_setup_sidebar()
             return
         if self.run_setup.profile.stages[index].modules.storage_benchmark.enabled:
-            await self._restore_setup_sidebar()
+            await self._open_stage_rows(self.service.setup_stage_duration_picker_spec(self.run_setup), index)
             self._set_detail("Storage Benchmark is completion-based and has no stage duration.")
             return
         self.pending_stage_index = index
@@ -361,10 +372,9 @@ class TuiRunSetupAdapterMixin:
 
     async def _handle_stage_toggle_choice(self, selected: str) -> None:
         index = self._stage_index_from_option(selected)
-        await self._restore_setup_sidebar()
         if index is not None and self.run_setup is not None:
             self.service.toggle_stage_enabled(self.run_setup, index)
-            await self._show_run_setup_sidebar()
+            await self._open_stage_rows(self.service.setup_stage_toggle_picker_spec(self.run_setup), index)
 
     async def _handle_segment_label_choice(self, selected: str) -> None:
         index = self._stage_index_from_option(selected)
@@ -475,12 +485,13 @@ class TuiRunSetupAdapterMixin:
             default_trim_end=int(self.run_setup.profile.defaults.trim_end_seconds),
         )
         if field == "stage_duration":
-            if self.pending_stage_index is not None:
-                self.service.set_stage_duration(self.run_setup, self.pending_stage_index, value)
+            index = self.pending_stage_index
+            if index is not None:
+                self.service.set_stage_duration(self.run_setup, index, value)
             self.pending_stage_index = None
             self._clear_setup_input()
             self._focus_items()
-            await self._show_run_setup_sidebar()
+            await self._open_stage_rows(self.service.setup_stage_duration_picker_spec(self.run_setup), index or 0)
             return
         if field == "segment_label":
             if self.pending_stage_index is not None:
@@ -505,7 +516,7 @@ class TuiRunSetupAdapterMixin:
             self.pending_trim_start = None
             self._clear_setup_input()
             self._focus_items()
-            await self._show_run_setup_sidebar()
+            await self._open_stage_override_picker(1)
 
     async def _commit_power_limit_input(self, field: str, value: str) -> None:
         if self.run_setup is None:

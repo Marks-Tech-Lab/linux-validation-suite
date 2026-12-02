@@ -9,8 +9,11 @@ GROUP_LABELS = ('All eligible internal data drives', 'SATA/SAS data drives', 'NV
 def drive_choices():
     # Exclusive discovery is passive: sysfs/udev/mount metadata only. It does
     # not perform shared dm-crypt ioctl qualification or read temperatures.
-    from .lvs_storage_thermal_targets import TargetResolver
-    rows = TargetResolver().discover()
+    from .lvs_storage_thermal_targets import ThermalTargets
+    try:
+        rows = ThermalTargets().discover(access_mode='exclusive')
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise RuntimeError('Unable to read the passive drive inventory. Return and try again.') from exc
     return [r for r in rows if r['internal'] and not r['excluded_automatic']
             and r['device_id'].startswith(('wwn:', 'serial:'))]
 
@@ -34,7 +37,7 @@ def fields(stage, section='thermal', rows=()):
         rows = list(rows) + [dict(device_id=d,model='Unavailable saved selection',system_drive=None)
                              for d in dict.fromkeys([*m.device_ids, *m.per_device_percent]) if d not in known]
         for row in rows:
-            d = row['device_id'];label = drive_label(row)
+            d = row['device_id'];label = f'{drive_label(row)} · {d}'
             if section=='thermal_drives':
                 result.append(item('drive:'+d,label,d in m.device_ids,('false','true'),('Not selected','Selected')))
             elif d in m.device_ids or d in m.per_device_percent:

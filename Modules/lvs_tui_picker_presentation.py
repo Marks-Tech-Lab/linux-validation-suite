@@ -31,8 +31,14 @@ class TuiPickerOpenPresentation:
 def setup_picker_presentation(spec: Any, setup_summary: str) -> TuiPickerPresentation:
     labels, selected_index = picker_row_labels(getattr(spec, "options", ()), getattr(spec, "current", ""))
     title = str(getattr(spec, "title", "") or "")
+    key = str(getattr(spec, "key", "") or "")
+    help_text = "Use Up/Down and Enter to select. Press Esc to return."
+    if key == "stage_override":
+        help_text = "Use 1, 2, 3 or 5, or Up/Down and Enter. Press B or Esc to return."
+    elif key in {"stage_duration", "stage_toggle", "stage_configuration_select"}:
+        help_text = "Use Up/Down and Enter. Press B or Esc to return."
     return TuiPickerPresentation(
-        key=str(getattr(spec, "key", "") or ""),
+        key=key,
         title=title,
         options=tuple(str(option) for option in getattr(spec, "options", ()) or ()),
         labels=tuple(labels),
@@ -40,7 +46,7 @@ def setup_picker_presentation(spec: Any, setup_summary: str) -> TuiPickerPresent
         detail=(
             str(setup_summary)
             + f"\n\nChoosing: {title}\n"
-            "Use Up/Down and Enter to select. Press Esc to return without changing."
+            + help_text
         ),
         view_mode="setup_picker",
     )

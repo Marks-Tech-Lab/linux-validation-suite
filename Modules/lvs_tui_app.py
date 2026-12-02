@@ -270,7 +270,8 @@ class LinuxValidationSuiteTui(
         if action == "cancel_setup_input":
             if getattr(self, "_thermal_review", None):
                 return True
-            return True if self.view_mode in {"settings", "settings_list", "storage_benchmark_info"} else False
+            return self.view_mode in {"settings", "settings_list", "storage_benchmark_info",
+                                      "stage_configuration", "profile_edit_picker"}
         return True
 
     def compose(self) -> ComposeResult:

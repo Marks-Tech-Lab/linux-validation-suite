@@ -725,16 +725,22 @@ class ProfileCliEditor:
                 print(f'{number}. {item.label}: {value}')
             try:
                 raw = self.host._input('Setting number [Enter/B back]: ').strip()
-                if not raw or raw.lower() in ('b','q'):
-                    if section == 'thermal':return
-                    section = 'thermal_advanced' if section == 'thermal_per_drive' else 'thermal'
-                    continue
+            except BackRequested:
+                raw = 'b'
+            if not raw or raw.lower() in ('b','q'):
+                if section == 'thermal':return
+                section = 'thermal_advanced' if section == 'thermal_per_drive' else 'thermal'
+                continue
+            try:
                 index = int(raw)-1
                 if not 0 <= index < len(settings):raise ValueError('Invalid setting number')
                 item = settings[index]
                 if item.key in ('thermal_ui_advanced','thermal_ui_perdrive'):
-                    section = 'thermal_advanced' if item.key.endswith('advanced') else 'thermal_per_drive'
-                    if section == 'thermal_per_drive':rows = drive_choices()
+                    if item.key == 'thermal_ui_perdrive':
+                        rows = drive_choices()
+                        section = 'thermal_per_drive'
+                    else:
+                        section = 'thermal_advanced'
                     continue
                 for n, label in enumerate(item.option_labels or item.options, 1):print(f'{n}. {label}')
                 value = self.host._input(f'{item.label} [Enter keeps; B cancels]: ').strip()
@@ -757,8 +763,7 @@ class ProfileCliEditor:
                 stage.modules = edit.profile.stages[stage_index].modules
                 print('Updated configuration; activity has not started.')
             except BackRequested:
-                if section == 'thermal':return
-                section = 'thermal'
+                print('Setting cancelled; value unchanged.')
             except (ValueError, OSError, IndexError, RuntimeError) as exc:
                 print(f'Setting unchanged: {exc}')
 

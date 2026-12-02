@@ -31,6 +31,7 @@ class TuiStageConfigurationMixin:
         self.stage_configuration_index = index
         self.stage_configuration_for_run = for_run
         self.stage_configuration_section = 'workloads'
+        self.stage_configuration_cursors = {}
         self.thermal_picker_rows = []
         await self._show_stage_configuration()
 
@@ -93,12 +94,15 @@ class TuiStageConfigurationMixin:
         title = "Run-only Stage Configuration" if self.stage_configuration_for_run else "Stage Configuration"
         if section != 'workloads':title = 'Thermal Assist' + (' — Advanced' if section == 'thermal_advanced' else ' — Drives' if section == 'thermal_drives' else ' — Per-drive' if section == 'thermal_per_drive' else '')
         self.query_one("#sidebar-title").update(title)
-        await self._replace_sidebar_labels(self.query_one("#items"), rows, selected_index=0, focus=True)
+        active_key = getattr(self, 'stage_configuration_cursors', {}).get(section)
+        cursor = next((i for i, setting in enumerate(self.stage_configuration_fields, 1)
+                       if setting.key == active_key), 0)
+        await self._replace_sidebar_labels(self.query_one("#items"), rows, selected_index=cursor, focus=True)
         self._wrap_stage_configuration_rows()
         self._set_detail((detail + "\n\n" if detail else "") + f"{title} — stage {index + 1}\n"
             + ("Changes affect this pending run only; the profile file is never saved.\n" if self.stage_configuration_for_run
                else "Changes remain unsaved until Save or Save As.\n")
-            + "Select a setting and press Enter. Only settings applicable to enabled workloads/backends are offered.\n"
+            + "Select a setting with Enter. Press B or Esc to go back.\n"
             + "Hardware readiness, memory budgets and runtime safety are still checked before execution.\n\n"
             + (self._thermal_configuration_help(edit.profile.stages[index], section) if section != 'workloads' else 'Storage Thermal Assist has its own configuration screen. No activity is started here.'))
 
@@ -131,15 +135,17 @@ class TuiStageConfigurationMixin:
         if not 0 < row <= len(self.stage_configuration_fields):
             return
         setting = self.stage_configuration_fields[row - 1]
+        self.stage_configuration_cursors[self.stage_configuration_section] = setting.key
         navigation = {'thermal_ui_open': 'thermal', 'thermal_ui_advanced': 'thermal_advanced',
                       'thermal_ui_perdrive': 'thermal_per_drive'}
         if setting.key in navigation:
-            self.stage_configuration_section = navigation[setting.key]
             detail = ''
             if setting.key == 'thermal_ui_perdrive':
                 try:self.thermal_picker_rows = self.service.thermal_drive_choices()
                 except (OSError, ValueError, RuntimeError) as exc:
-                    self.thermal_picker_rows = [];detail = f'Drive discovery unavailable: {exc}'
+                    await self._show_stage_configuration(f'Drive discovery unavailable: {exc}')
+                    return
+            self.stage_configuration_section = navigation[setting.key]
             await self._show_stage_configuration(detail)
             return
         self.stage_configuration_key = setting.key
@@ -205,6 +211,6 @@ class TuiStageConfigurationMixin:
             await self._show_stage_configuration()
             return
         if self.stage_configuration_for_run:
-            await self._show_run_setup_sidebar()
+            await self._open_stage_workload_picker(self.stage_configuration_index)
         else:
             await self._show_profile_edit()

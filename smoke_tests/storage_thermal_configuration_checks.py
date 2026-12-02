@@ -22,6 +22,32 @@ def rows():
             for i,kind in enumerate(('hdd','ssd','nvme'))]
 
 
+def passive_inventory(root):
+    from Modules.lvs_storage_thermal_targets import ThermalTargets
+    root = root / 'inventory'
+    root.mkdir()
+    devices = root / 'block'
+    devices.mkdir()
+    dev = root / 'dev'
+    dev.mkdir()
+    for i, (model, wwid) in enumerate((
+        ('Example hdd', 'private-0'), ('Example ssd', 'private-1'),
+        ('Example nvme', 'private-2'), ('Example system', 'system'),
+    )):
+        name = f'nvme0n{i}'
+        node = devices / name
+        for folder in ('device', 'queue', 'slaves', 'holders'):
+            (node / folder).mkdir(parents=True)
+        for key, value in {'wwid': wwid, 'device/model': model, 'dev': f'259:{i}',
+                           'removable': '0', 'size': str(2**31),
+                           'queue/logical_block_size': '512'}.items():
+            (node / key).write_text(value)
+        (dev / name).touch()
+    targets = ThermalTargets(sys_class=devices, dev_root=dev, hwmon=root / 'hwmon', udev=root / 'udev')
+    targets.topology_complete = True
+    return targets
+
+
 def reject(call):
     try:call()
     except ValueError:return
@@ -44,7 +70,9 @@ def run_thermal_guided_configuration_checks():
         assert [f.key for f in fields(edit.profile.stages[0])]==['thermal_ui_'+k for k in ('enabled','targets','intensity','system','protection','advanced')]
         for section in ('thermal','thermal_advanced','thermal_drives','thermal_per_drive'):
             for f in fields(edit.profile.stages[0],section,rows()):
-                assert 'JSON' not in f.label and not any(d['device_id'] in f.label for d in rows())
+                assert 'JSON' not in f.label
+                if section == 'thermal_drives':
+                    assert f.label.endswith(f.attribute.removeprefix('drive:'))
         change('drive:wwn:private-0','true');change('drive:wwn:private-2','true')
         change('percent:wwn:private-2','25')
         change('rate_mode','advanced');change('iops','8');change('mib','0.5')
@@ -79,6 +107,8 @@ def run_thermal_guided_configuration_checks():
 
 
 def run_thermal_guided_cli_checks():
+    from Modules.lvs_cli_compat import BackRequested
+    from Modules.lvs_cli_run_setup_prompts import RunSetupPromptMixin
     from Modules.lvs_profile_cli_editor import ProfileCliEditor
     from Modules.lvs_stage_configuration import stage_settings
     with TemporaryDirectory() as directory:
@@ -87,18 +117,52 @@ def run_thermal_guided_cli_checks():
         folder=len([f for f in stage_settings(p.stages[0],service.profile_editor) if not f.key.startswith('thermal_')])+1
         # Real operator menu: folder, enable, physical picker, select NVMe, back,
         # percentage, advanced read size, back twice, leave workload screen.
-        answers=iter([str(folder),'1','2','2','6','3','2','b','3','25','6','4','64','b','b','b'])
+        answers=iter([str(folder),'1','2','2','6','3','2','b','3','25','6','4','64','7','1','25','b','b','b','b'])
         host=SimpleNamespace(profile_editor=service.profile_editor,profile_edit_controller=service.profile_edit_controller,
                              profile_save=service.profile_save,_input=lambda _:next(answers))
         output=io.StringIO()
-        with patch('Modules.lvs_storage_thermal_configuration.drive_choices',return_value=rows()),redirect_stdout(output):
+        targets = passive_inventory(Path(directory))
+        with patch('Modules.lvs_storage_thermal_targets.ThermalTargets', return_value=targets), \
+             patch.object(targets, 'topology', return_value=(set(), {'nvme0n3'}, [])), \
+             patch.object(targets, 'shared_holders', side_effect=AssertionError('configuration attempted shared proof')), \
+             redirect_stdout(output):
             ProfileCliEditor(host).configure_stage_workloads(p,0,['fixture'],run_only=True)
         m=p.stages[0].modules.storage_thermal
         assert m.enabled and m.device_ids==['wwn:private-2'] and m.intensity_percent==25
+        assert m.per_device_percent == {'wwn:private-2': 25}
         assert m.access_mode=='shared_readonly_opt_in' and m.budget_mode=='automatic'
         assert 'Example nvme' in output.getvalue() and 'MiB/s' in output.getvalue()
-        assert 'wwn:private' not in output.getvalue() and 'JSON' not in output.getvalue()
+        assert 'wwn:private-2' in output.getvalue() and 'JSON' not in output.getvalue()
         assert source.read_bytes()==before
+        answers = iter([str(folder), '2', '6', 'b', 'b'])
+        with patch('Modules.lvs_storage_thermal_targets.ThermalTargets', return_value=targets), \
+             patch.object(targets, 'topology', side_effect=OSError('private inventory detail')), \
+             redirect_stdout(output):
+            ProfileCliEditor(host).configure_stage_workloads(p, 0, ['fixture'], run_only=True)
+        assert 'Unable to read the passive drive inventory' in output.getvalue()
+        assert 'private inventory detail' not in output.getvalue()
+
+        quick = Path(__file__).resolve().parents[1] / 'profiles/Quick Test.json'
+        original = quick.read_bytes()
+        profile = service.create_run_setup(quick).profile
+
+        class Prompts(RunSetupPromptMixin):
+            profile_cli = Mock()
+
+            def _input(self, _prompt):
+                answer = next(answers)
+                if answer is None:
+                    raise BackRequested()
+                return answer
+
+        answers = iter(['3', '2', '3', None, '1', '1', None, '2', '91', 'b', '5', '1', '2', 'b', '4'])
+        prompts = Prompts()
+        with redirect_stdout(output):
+            prompts._run_overrides_menu(profile)
+        assert [s.enabled for s in profile.stages[:3]] == [True, False, False]
+        assert [s.duration_seconds for s in profile.stages[:2]] == [90, 91]
+        assert [call.args[1] for call in prompts.profile_cli.configure_stage_workloads.call_args_list] == [0, 1]
+        assert quick.read_bytes() == original
 
 
 def run_thermal_automatic_budget_checks():
@@ -192,39 +256,67 @@ def run_thermal_guided_tui_checks():
             await super()._replace_sidebar_labels(view,labels,**kwargs)
     async def check():
         with TemporaryDirectory() as directory:
-            service=Service(Path(directory));source=_source(service);before=source.read_bytes()
-            service.thermal_drive_choices=Mock(return_value=rows()+[dict(rows()[0],device_id='wwn:system',system_drive=True)])
+            service = Service(Path(directory))
+            source = Path(service.settings.profiles_dir) / 'Source.json'
+            quick = Path(__file__).resolve().parents[1] / 'profiles/Quick Test.json'
+            service.profile_loader.save_profile(source, service.profile_loader.load_profile(quick))
+            before = source.read_bytes()
+            targets = passive_inventory(Path(directory))
             app=App(service)
-            async with app.run_test(size=(110,40))as pilot:
-                await pilot.pause();await app.action_show_profiles();await app.action_setup_run()
-                await app._open_stage_configuration(0,for_run=True)
-                async def activate(key):
-                    index=next(i+1 for i,f in enumerate(app.stage_configuration_fields)if f.key==key)
-                    await app._activate_stage_configuration_item(index);await pilot.pause()
-                async def choose(value):
-                    app.query_one('#items').index=app.profile_edit_picker_options.index(value)
+            with patch('Modules.lvs_storage_thermal_targets.ThermalTargets', return_value=targets), \
+                 patch.object(targets, 'topology', return_value=(set(), {'nvme0n3'}, [])) as topology, \
+                 patch.object(targets, 'shared_holders', side_effect=AssertionError('configuration attempted shared proof')):
+                async with app.run_test(size=(110,40))as pilot:
+                    await pilot.pause();await app.action_show_profiles();await app.action_setup_run()
+                    await pilot.press('o', '3');await pilot.pause()
+                    assert app.setup_picker_key == 'stage_toggle'
                     await pilot.press('enter');await pilot.pause()
-                await activate('thermal_ui_open')
-                await activate('thermal_ui_enabled');await choose('true')
-                await activate('thermal_ui_targets');await choose('individual')
-                service.thermal_drive_choices.assert_called_once()
-                assert 'Example nvme' in '\n'.join(app.labels) and 'wwn:' not in '\n'.join(app.labels)
-                await activate('thermal_ui_drive:wwn:system');await choose('true')
-                assert 'Setting unchanged' in app.detail
-                await activate('thermal_ui_drive:wwn:private-2');await choose('true')
-                assert app.run_setup.profile.stages[0].modules.storage_thermal.device_ids==['wwn:private-2']
-                await app._leave_stage_configuration();await activate('thermal_ui_advanced')
-                await activate('thermal_ui_block_kib');await choose('128')
-                assert app.run_setup.profile.stages[0].modules.storage_thermal.block_size==131072
-                await activate('thermal_ui_perdrive')
-                assert len(app.stage_configuration_fields)==1
-                await activate('thermal_ui_percent:wwn:private-2')
-                app.query_one('#setup-input').value='25'
-                await pilot.press('enter');await pilot.pause()
-                assert app.run_setup.profile.stages[0].modules.storage_thermal.per_device_percent=={'wwn:private-2':25}
-                await app._leave_stage_configuration();await app._leave_stage_configuration()
-                assert 'run override' in '\n'.join(app.labels)
-                assert not any('JSON' in row or 'system_access' in row for row in app.labels)
-                await app._leave_stage_configuration();await app._leave_stage_configuration()
-                assert source.read_bytes()==before
+                    assert not app.run_setup.profile.stages[0].enabled
+                    assert app.query_one('#items').index == 0
+                    await pilot.press('down', 'enter');await pilot.pause()
+                    assert not app.run_setup.profile.stages[1].enabled
+                    assert app.query_one('#items').index == 1
+                    await pilot.press('escape');await pilot.pause()
+                    assert app.setup_picker_key == 'stage_override' and app.query_one('#items').index == 2, (app.setup_picker_key, app.query_one('#items').index)
+                    await pilot.press('1', 'enter');await pilot.pause()
+                    assert app.pending_input_field == 'stage_duration'
+                    await pilot.press('escape');await pilot.pause()
+                    assert app.setup_picker_key == 'stage_duration' and app.query_one('#items').index == 0
+                    await pilot.press('b', '5', 'enter');await pilot.pause()
+                    assert app.view_mode == 'stage_configuration'
+                    async def activate(key):
+                        index=next(i+1 for i,f in enumerate(app.stage_configuration_fields)if f.key==key)
+                        await app._activate_stage_configuration_item(index);await pilot.pause()
+                    async def choose(value):
+                        app.query_one('#items').index=app.profile_edit_picker_options.index(value)
+                        await pilot.press('enter');await pilot.pause()
+                    await activate('thermal_ui_open')
+                    await activate('thermal_ui_enabled');await choose('true')
+                    with patch.object(targets, 'topology', side_effect=OSError('private inventory detail')):
+                        await activate('thermal_ui_targets');await choose('individual')
+                    assert app.stage_configuration_section == 'thermal'
+                    assert 'Unable to read the passive drive inventory' in app.detail
+                    assert 'private inventory detail' not in app.detail
+                    await activate('thermal_ui_targets');await choose('individual')
+                    topology.assert_called_once()
+                    assert 'Example nvme' in '\n'.join(app.labels) and 'wwn:private-2' in '\n'.join(app.labels)
+                    await activate('thermal_ui_drive:wwn:system');await choose('true')
+                    assert 'Setting unchanged' in app.detail
+                    await activate('thermal_ui_drive:wwn:private-2');await choose('true')
+                    assert app.run_setup.profile.stages[0].modules.storage_thermal.device_ids==['wwn:private-2']
+                    await app._leave_stage_configuration();await activate('thermal_ui_advanced')
+                    await activate('thermal_ui_block_kib');await choose('128')
+                    assert app.run_setup.profile.stages[0].modules.storage_thermal.block_size==131072
+                    await activate('thermal_ui_perdrive')
+                    assert len(app.stage_configuration_fields)==1
+                    await activate('thermal_ui_percent:wwn:private-2')
+                    app.query_one('#setup-input').value='25'
+                    await pilot.press('enter');await pilot.pause()
+                    assert app.run_setup.profile.stages[0].modules.storage_thermal.per_device_percent=={'wwn:private-2':25}
+                    await app._leave_stage_configuration();await app._leave_stage_configuration()
+                    assert 'run override' in '\n'.join(app.labels)
+                    assert not any('JSON' in row or 'system_access' in row for row in app.labels)
+                    await app._leave_stage_configuration();await app._leave_stage_configuration()
+                    assert app.setup_picker_key == 'stage_configuration_select' and app.query_one('#items').index == 0
+                    assert source.read_bytes()==before
     asyncio.run(check())

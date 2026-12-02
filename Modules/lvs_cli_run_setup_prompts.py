@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import List
 
+from .lvs_cli_compat import BackRequested
 from .lvs_profile_models import ValidationProfile
 
 
@@ -16,18 +17,28 @@ class RunSetupPromptMixin:
             print("3. Toggle stage enabled/disabled")
             print("4. Continue")
             print("5. Configure stage workloads (this run only)")
-            choice = self._input("Select: ").strip()
+            try:
+                choice = self._input("Select [4/B back]: ").strip().lower()
+            except BackRequested:
+                return
             if choice == "1":
-                for idx, stage in enumerate(profile.stages, start=1):
+                while (index := self._choose_override_stage(profile, "Stage duration to edit")) is not None:
+                    stage = profile.stages[index]
                     if stage.modules.storage_benchmark.enabled:
-                        print(f"Stage {idx} [{stage.name}] is completion-based; duration does not apply.")
+                        print(f"Stage {index + 1} [{stage.name}] is completion-based; duration does not apply.")
                         continue
-                    raw = self._input(f"Stage {idx} [{stage.name}] duration seconds ({stage.duration_seconds}): ").strip()
+                    try:
+                        raw = self._input(f"Duration in seconds [{stage.duration_seconds}]: ").strip()
+                    except BackRequested:
+                        continue
                     if raw:
                         try:
-                            stage.duration_seconds = int(raw)
-                        except Exception:
-                            print("Invalid value, keeping current.")
+                            duration = int(raw)
+                            if duration <= 0:
+                                raise ValueError
+                            stage.duration_seconds = duration
+                        except ValueError:
+                            print("Enter a positive number of seconds. Duration unchanged.")
             elif choice == "2":
                 try:
                     start_trim = int(
@@ -47,32 +58,34 @@ class RunSetupPromptMixin:
                     for stage in profile.stages:
                         stage.normalization.trim_start_seconds = start_trim
                         stage.normalization.trim_end_seconds = end_trim
-                except Exception:
+                except BackRequested:
+                    continue
+                except ValueError:
                     print("Invalid trim values.")
             elif choice == "3":
-                for idx, stage in enumerate(profile.stages, start=1):
-                    current = "on" if stage.enabled else "off"
-                    raw = self._input(f"Stage {idx} [{stage.name}] enabled ({current}) [y/n/enter keep]: ").strip().lower()
-                    if raw == "y":
-                        stage.enabled = True
-                    elif raw == "n":
-                        stage.enabled = False
-            elif choice == "4":
+                while (index := self._choose_override_stage(profile, "Stage to toggle")) is not None:
+                    stage = profile.stages[index]
+                    stage.enabled = not stage.enabled
+            elif choice in {"4", "b", ""}:
                 return
             elif choice == "5":
-                for index, stage in enumerate(profile.stages, 1):
-                    print(f"{index}. {stage.display_label or stage.name} ({'enabled' if stage.enabled else 'disabled'})")
-                raw = self._input("Stage number [Enter cancels]: ").strip()
-                if not raw:
-                    continue
-                try:
-                    index = int(raw) - 1
-                    if not 0 <= index < len(profile.stages):
-                        raise ValueError("Invalid stage number.")
+                while (index := self._choose_override_stage(profile, "Stage to configure")) is not None:
                     labels = [stage.display_label or stage.name for stage in profile.stages]
                     self.profile_cli.configure_stage_workloads(profile, index, labels, run_only=True)
-                except (ValueError, IndexError) as exc:
-                    print(f"Stage unchanged: {exc}")
+
+    def _choose_override_stage(self, profile: ValidationProfile, prompt: str) -> int | None:
+        while True:
+            for number, stage in enumerate(profile.stages, 1):
+                print(f"{number}. {stage.display_label or stage.name} ({'enabled' if stage.enabled else 'disabled'})")
+            try:
+                raw = self._input(f"{prompt} by number [Enter/B back]: ").strip().lower()
+            except BackRequested:
+                return None
+            if raw in {"", "b"}:
+                return None
+            if raw.isascii() and raw.isdecimal() and 1 <= int(raw) <= len(profile.stages):
+                return int(raw) - 1
+            print("Invalid stage number.")
 
     def _maybe_edit_labels(self, labels: List[str]) -> List[str]:
         edit = self._input("Edit segment labels before run? [y/N]: ").strip().lower()
