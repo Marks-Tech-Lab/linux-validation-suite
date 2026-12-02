@@ -23,7 +23,7 @@ trusted on-demand Thermal Assist helper. A telemetry-only grant or an existing
 sudo timestamp is insufficient. Startup captures the clean committed source and
 bootstrap identity without discovering or building Thermal Assist tools. With an
 enabled stage, both frontends use **Review and run** to verify the source again,
-identify trusted system fio and the native compiler, qualify the exact prepared
+select a verified fio source and native toolchain, qualify the exact prepared
 bytes and reuse session credentials noninteractively. Changed source, changed
 tools after preparation or expired sudo leave Thermal Assist unavailable for that
 run. Restarting LVS allows a fresh decision.
@@ -34,16 +34,18 @@ its files. Full source, compiler, tool and file evidence is retained in
 `manifest.json` and the associated checksum list. Run evidence retains the resulting readiness and
 provenance. The TUI displays progress without suspending Textual.
 
-LVS uses the trusted OS-installed `/usr/bin/fio` and its existing native C build
-mechanism. It still qualifies only the fio 3.42 behavior family and requires the
-block/psync, kernel policy and post-exec confidentiality proofs. A cache left by
-the old installer supplies no authority for integrated preparation. The current
-session can reuse its verified bundle after rechecking all manifest entries and
-system tool identities. A corrupt candidate can be rebuilt from those same
-inputs. A new session qualifies its own candidate. A missing or unsupported
-platform prerequisite blocks auxiliary readiness. **Dependency Check** and setup
-option 9 report platform prerequisites without downloading packages, compiling
-tools or starting a helper.
+LVS uses qualified, trusted `/usr/bin/fio` if it reports 3.42. If it is absent
+or reports an older or newer version, LVS builds the [pinned bundled fio
+source](../third_party/fio/README.md) privately with the OS compiler, native build
+prerequisites and GNU make. Both paths work offline and retain the 3.42 behavior
+family and block/psync, kernel policy and post-exec confidentiality proofs.
+Storage Benchmark's system fio selection stays independent. A cache left by
+the old installer supplies no authority. The current session reuses its verified
+bundle after rechecking the manifest and input identities. A corrupt candidate
+can be rebuilt from those inputs. A new session qualifies its own candidate.
+**Dependency Check** and setup option 9 report the detected preparation path.
+They leave compilation, complete build qualification and helper startup to
+**Review and run**. The OS administrator supplies any missing native toolchain.
 
 Only this confirmed phase performs the existing authoritative runtime readiness
 and verified native-bootstrap loading. Preparation is bound to the effective

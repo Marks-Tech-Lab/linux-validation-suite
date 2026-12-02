@@ -192,15 +192,17 @@ def guest_lifecycle():
     print(PASS_MARKER, flush=True)
 
 
-def build_candidate(directory):
+def build_candidate(directory, *, bundled_fio=False):
+    from contextlib import ExitStack
     from unittest.mock import patch
     from Modules import lvs_storage_thermal_transient as transient
+    from Modules.lvs_storage_thermal_fio import ARCHIVE
     from Modules.lvs_source_provenance import _source_snapshot
 
     checkout = directory / 'checkout'
     repo = transient.ROOT
     source, inventory = _source_snapshot(repo)
-    for relative in (*inventory, 'scripts/storage_thermal_acceptance.py'):
+    for relative in (*inventory, 'scripts/storage_thermal_acceptance.py', ARCHIVE):
         target = checkout / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(repo / relative, target)
@@ -208,11 +210,21 @@ def build_candidate(directory):
     # The test operates on an exact source copy without writing Git objects.
     provenance = dict(source=source, git=dict(
         scoped_commit_match=True, tracked_worktree_state='clean', commit='a' * 40))
-    with patch.object(transient, 'ROOT', checkout), \
-         patch('Modules.lvs_source_provenance.collect_source_provenance', return_value=provenance):
+    real_tool = transient.tool
+    def tool_without_fio(name):
+        if name == 'fio':
+            raise FileNotFoundError('fixture has no qualified system fio')
+        return real_tool(name)
+
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(transient, 'ROOT', checkout))
+        stack.enter_context(patch('Modules.lvs_source_provenance.collect_source_provenance', return_value=provenance))
+        if bundled_fio:
+            stack.enter_context(patch.object(transient, 'tool', side_effect=tool_without_fio))
         assert transient.session_inputs()['source'] == source
         assert not (checkout / 'build').exists()
         candidate = transient.prepare_candidate()
+        assert ('fio_origin' in candidate['build']) == bundled_fio
         assert transient.prepare_candidate(previous=candidate) is candidate
         assert not (checkout / 'build/thermal-runtime').exists()
     print('PASS unprivileged first-use build, native proofs and verified reuse without legacy cache', flush=True)
@@ -226,12 +238,14 @@ def configure_guest(root, candidate):
         shutil.copy(path, target)
 
     binaries = ('/usr/lib/systemd/systemd', '/usr/lib/systemd/systemd-executor',
-                '/usr/bin/systemd-run', '/usr/bin/systemctl', '/usr/bin/true', '/usr/bin/fio')
+                '/usr/bin/systemd-run', '/usr/bin/systemctl', '/usr/bin/true')
     # These dependencies are loaded dynamically by Fedora's systemd. The normal
     # installed OS supplies them without LVS modifying its package inventory.
     libraries = ('libnss_systemd.so.2', 'libmount.so.1', 'libseccomp.so.2', 'libaudit.so.1')
     for binary in (*binaries, *('/usr/lib64/' + lib for lib in libraries)):
         copy(binary)
+    for binary in (*binaries, *('/usr/lib64/' + lib for lib in libraries),
+                   str(candidate / 'runtime/build/fio')):
         for line in subprocess.check_output(['ldd', binary], text=True).splitlines():
             library = line.split('=>')[-1].strip().split()[0]
             if library.startswith('/'):
@@ -276,10 +290,11 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--kernel', required=True, type=Path)
+    parser.add_argument('--bundled-fio', action='store_true', help='exercise the private fio fallback')
     args = parser.parse_args()
     with TemporaryDirectory(prefix='lvs-systemd-vm-') as directory:
         work = Path(directory)
-        candidate = build_candidate(work)
+        candidate = build_candidate(work, bundled_fio=args.bundled_fio)
         image = work / 'fixture.cpio.gz'
         make_image(work / 'rootfs', image, None, configure=lambda root: configure_guest(root, candidate))
         result = subprocess.run([

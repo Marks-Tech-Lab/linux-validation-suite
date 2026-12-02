@@ -111,7 +111,7 @@ scalability, power-loss or definitive interference acceptance.
 The historical installed provider prepared the qualified fio 3.42 cache and
 the native guard/bootstrap/hook through the repository's managed `.venv`.
 Normal LVS now prepares these tools during **Review and run**, using the
-[on-demand runtime](storage_thermal_transient_runtime.md) and trusted system fio.
+[on-demand runtime](storage_thermal_transient_runtime.md) and qualified fio.
 The remaining promotion notes describe the legacy provider and its scope.
 
 On immutable hosts the fixed `/opt` and `/usr/local` locations can be root-owned

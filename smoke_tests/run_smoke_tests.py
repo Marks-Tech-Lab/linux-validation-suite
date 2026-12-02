@@ -29516,7 +29516,9 @@ from smoke_tests.storage_thermal_corrective_checks import (
 )
 
 from smoke_tests.storage_thermal_transient_checks import (run_thermal_transient_candidate_checks, run_thermal_transient_approval_checks, run_thermal_transient_stager_checks, run_thermal_transient_lifetime_checks)
-from smoke_tests.storage_thermal_transient_checks import run_thermal_fresh_preparation_checks, run_thermal_legacy_startup_checks
+from smoke_tests.storage_thermal_transient_checks import (
+    run_thermal_bundled_fio_checks, run_thermal_fresh_preparation_checks, run_thermal_legacy_startup_checks,
+)
 
 from smoke_tests.storage_thermal_migration_checks import (run_thermal_retirement_transaction_checks, run_thermal_retirement_interruption_checks, run_thermal_retirement_recovery_checks, run_thermal_retirement_approval_checks, run_thermal_retirement_socket_checks, run_thermal_retirement_shared_gate_checks, run_thermal_retirement_persistence_checks, run_thermal_retirement_lock_checks, run_thermal_retirement_other_service_checks, run_thermal_historical_transaction_checks, run_thermal_historical_format_checks, run_thermal_historical_lock_checks, run_thermal_historical_mapping_checks, run_thermal_vendor_dropin_checks, run_thermal_vendor_policy_checks, run_thermal_vendor_transaction_checks, run_thermal_unit_scan_checks, run_thermal_unit_scan_race_checks)
 
@@ -29562,6 +29564,7 @@ def main() -> int:
         run_thermal_transient_stager_checks,
         run_thermal_transient_lifetime_checks,
         run_thermal_fresh_preparation_checks,
+        run_thermal_bundled_fio_checks,
         run_thermal_legacy_startup_checks,
         run_thermal_passive_inspection_checks,
         run_thermal_execution_preparation_checks,

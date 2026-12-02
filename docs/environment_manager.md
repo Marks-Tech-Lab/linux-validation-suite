@@ -466,8 +466,13 @@ was introduced, and no physical hardware campaign was repeated.
 ## Thermal Assist platform requirements
 
 Option 9 and `./setup.sh --thermal-check` use the managed `.venv` to check the
-on-demand systemd, compiler and fio prerequisites. They leave preparation,
-runtime startup and admission to **Review and run** in LVS. Setup never
+on-demand systemd and trusted tool inputs. They show whether LVS detected
+qualified system fio or can build its pinned bundled source with GNU make.
+The native compiler, standard C and Linux headers, assembler and linker are
+host prerequisites. Supply them through the distro or managed image when
+missing. The manager handles Python packages, including offline wheelhouses.
+Native package provisioning remains part of the OS or managed image. LVS handles
+preparation, runtime startup and admission through **Review and run**. Setup never
 elevates, installs system packages, changes profiles or authorizes a workload.
 The explicit `--thermal-prepare` compatibility option belongs to the
 [historical administrator workflow](storage_thermal_installation.md).

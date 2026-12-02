@@ -164,9 +164,12 @@ environment. They are capability dependent rather than universal requirements:
 - An OpenCL ICD loader and applicable GPU runtime enable OpenCL workloads.
 - EGL/GLES libraries and a hardware renderer enable EGL/GLES workloads.
 - `fio` with the `libaio` engine enables Storage Benchmark.
-- On-demand Thermal Assist requires trusted system fio 3.42 with the qualified
-  block and psync capabilities, a native C toolchain, and native systemd with
-  cgroup v2 and dynamic-user NSS support. It uses the same managed LVS environment.
+- On-demand Thermal Assist requires native systemd with cgroup v2 and dynamic-user
+  NSS, sudo, and a trusted native C toolchain with headers and a linker. It
+  uses system fio 3.42 when qualified, or builds the bundled fio 3.42 source
+  privately with GNU make. The ordinary LVS setup manages Python dependencies.
+  Host tooling missing from the OS image must be supplied by its administrator
+  through the supported distro or image workflow.
 - `nvme-cli` and `smartmontools` provide applicable storage-health coverage.
 - Vendor utilities such as `nvidia-smi` and `intel_gpu_top` add telemetry where
   the matching hardware and driver expose it.
@@ -253,9 +256,9 @@ and in run-local Stage Overrides. Launch LVS from a trusted, clean checkout with
 its managed `.venv`, grant the existing startup authorization, enable Thermal
 Assist and select the drives and an intensity. **Review and run** prepares the
 protected helper automatically and shows effective coverage before execution.
-Advanced per-drive settings are optional. Ordinary LVS setup is sufficient on a
-host with the platform prerequisites above. Setup option 9 checks those
-prerequisites without preparing or starting the helper.
+Advanced per-drive settings are optional. On a host with the platform
+prerequisites above, users need no separate fio install for Thermal Assist.
+Setup option 9 checks prerequisites without preparing or starting the helper.
 
 Thermal Assist is auxiliary and non-gating for CPU/GPU/RAM verdicts. The
 transient runtime supports only qualified internal data-drive paths, including

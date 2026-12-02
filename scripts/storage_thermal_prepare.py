@@ -71,7 +71,7 @@ raise SystemExit(app.main(recovery_marker=pathlib.Path('/var/lib/lvs-thermal/sto
 
 
 def prepare(destination: Path, fio: Path, *, root=ROOT, worker_uid=None, worker_gid=None,
-            compiler=None, build_env=None):
+            compiler=None, build_env=None, fio_origin=None):
     from Modules.lvs_source_provenance import _source_snapshot
     from Modules.lvs_native_helpers import find_c_compiler,native_helper_build_command
     from Modules.lvs_storage_thermal_backend import capability
@@ -113,6 +113,8 @@ def prepare(destination: Path, fio: Path, *, root=ROOT, worker_uid=None, worker_
         native_sources={n:hashlib.sha256((runtime/'native'/n).read_bytes()).hexdigest()for n in ('storage_thermal_guard.c','storage_thermal_launch.c','storage_thermal_confidential.c')},
         compiler=dict(path=str(Path(compiler).resolve()),sha256=hashlib.sha256(Path(compiler).read_bytes()).hexdigest(),version=subprocess.check_output([compiler,'--version'],text=True,env=build_env).splitlines()[0]),
         build_commands=[native_helper_build_command(compiler,runtime/'native'/n,build/o)+f for n,o,f in [('storage_thermal_guard.c','storage_thermal_guard',[]),('storage_thermal_launch.c','storage_thermal_launch.so',['-shared','-fPIC']),('storage_thermal_confidential.c','storage_thermal_confidential.so',['-shared','-fPIC'])]])
+    if fio_origin is not None:
+        preparation['fio_origin'] = fio_origin
     (destination/'preparation.json').write_text(json.dumps(preparation,indent=2)+'\n')
     files={str(p.relative_to(destination)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(destination.rglob('*')) if p.is_file()}
     manifest=dict(contract='lvs.storage_thermal.offline_bundle.v1',source=source,uid=os.getuid(),gid=os.getgid(),files=files,backend=observed)

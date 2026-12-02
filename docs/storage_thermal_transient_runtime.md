@@ -17,21 +17,24 @@ The existing startup authorization names enhanced telemetry and read-only Therma
 Assist. The existing privilege manager records this consent separately from
 telemetry-only permission and captures the clean committed source and stager
 identities. Review and run rechecks them after effective overrides, binds the
-trusted system fio and native compiler identities, and automatically prepares
+qualified fio source and native toolchain identities, and automatically prepares
 the runtime using noninteractive sudo. The operator confirms the effective
 coverage in the same review screen.
-Fingerprints and build commands are retained in diagnostics. No dependency is
-downloaded or installed. CLI/TUI and primary execution stay unprivileged.
+Fingerprints and build commands are retained in diagnostics. Qualified system
+fio and the bundled-source fallback both work offline. CLI/TUI and primary
+execution stay unprivileged.
 
 **Trust boundary.** Startup consent covers the trusted LVS checkout and platform
-toolchain. The on-demand path finds fio and GCC or compatible cc under
-`/usr/bin`, checks root ownership and safe modes on resolved paths and ancestors,
-and records their hashes. Tool paths on the operator's PATH and the old
-installer's local approval cache supply no authority. Native builds use a clean
-environment. The version gate and regular-file kernel and final-exec proofs
-still apply. A clean Git tree, version string, qualification probe or local hash
-alone cannot establish distribution trust. Organizations with a separate
-signature or package trust policy must apply it to the checkout and OS tools.
+toolchain. LVS resolves its native compiler and any system fio or GNU make
+under `/usr/bin`, checks root ownership and safe modes on resolved paths and
+ancestors, and records their hashes. Without qualified system fio LVS verifies
+the digest of its [bundled upstream source](../third_party/fio/README.md), safely
+extracts it in the private preparation workspace, and builds with a clean
+environment. It records the build inputs, flags and exact binary identity.
+The version gate and regular-file kernel and final-exec proofs still apply.
+Tool paths on the operator's PATH and the legacy approval cache supply no authority.
+Organizations with a separate signature or package trust policy must apply it
+to the checkout and OS tools.
 
 The fixed reviewed stager runs through isolated root-owned OS Python, with no
 shell interpolation or arbitrary command option. It does not load or execute a
@@ -131,7 +134,7 @@ connection, with inode revalidation.
 | Temporary runtime resource | Root-owned `/run/lvs-thermal-on-demand` snapshot and `startup.lock`, `/run/lvs-thermal/<uid>.sock`, `lvs-thermal-demand-<uid>.service` and its cgroup and handlers, plus the `lvs-ta-<token>.service` reservation and its dynamic UID/GID. Unresolved obligations can retain resources for investigation. |
 | Obsolete legacy installation | `lvs-thermal-<uid>.service` unit fragments or enablement links, deployments under `/opt/lvs-thermal` or its trusted OS alias, the installer-provisioned private `lvs-thermal-worker` account/group when present, and the old operator-owned `build/thermal-runtime` fio approval cache and bundles. The older transient variant used a manager-generated unit and could have no dedicated account or installation record. |
 | Retained legacy safety and audit state | After explicit retirement, the persistent service mask, `installation-<uid>.json` tombstone and `retirements/` archive document that handoff. Keep them with the canonical journal and anchor. |
-| Unnecessary permanent integration | Current LVS provisions no boot-enabled unit, permanent worker account or executable deployment, sudoers rule, periodic job or separate package updater. Trusted OS systemd/NSS, Python, sudo, build tools and fio remain platform prerequisites. |
+| Unnecessary permanent integration | Current LVS provisions no boot-enabled unit, permanent worker account or executable deployment, sudoers rule, periodic job or separate package updater. Trusted OS systemd/NSS, Python, sudo and native build tools remain platform prerequisites. GNU make is required for bundled fio preparation. |
 
 Concurrent startups serialize. Existing matching helpers can serve bounded
 concurrent clients; canonical admission still excludes competing owned workloads.
@@ -177,6 +180,7 @@ disks, host mounts, shared directories or network:
 
 ```sh
 .venv/bin/python -B -m smoke_tests.storage_thermal_systemd_vm --kernel /path/to/vmlinuz
+.venv/bin/python -B -m smoke_tests.storage_thermal_systemd_vm --bundled-fio --kernel /path/to/vmlinuz
 ```
 
 The host harness runs as the ordinary operator and uses trusted OS tools and
@@ -189,6 +193,28 @@ ownership, synchronous failure rollback, idle and orderly cleanup, legacy
 conflict and persistent mask handling, and simulated ARMED refusal. This fixture
 does not establish real distro sudo policy, persistence across a guest power
 loss, or storage-device acceptance.
+
+A separate diskless Fedora-based fixture used a clean checkout of
+`81ce6faacc30e430e59c7fafc91a3280912cef1e`, ordinary offline LVS setup, and
+password-authenticated sudo with a terminal-scoped timestamp. The CLI and TUI
+startup adapters each prompted once. Shared execution preparation reached
+authoritative no-device readiness twice per authorized session. The TUI guest
+reused the Python packages produced by ordinary setup. These checks cover the
+published system-fio checkpoint. The bundled-fio fixture above covers the
+private-build path separately.
+
+The combined x86-64 diskless follow-up booted native systemd with no system fio
+or previous Thermal Assist deployment. Ordinary offline setup created the
+environment from a clean Git checkout with execution-source digest
+`677817c92ce6d873ae3c3276158c023015937d517fddeed3f3bebe5fa9908aae`.
+The production CLI review loop and Textual TUI review worker each built the
+private candidate after one real run-startup sudo password. The second review
+in each session reused the verified bundle. The root peer measured the
+execute-only fio and returned authoritative no-device readiness. Review
+cancellation and idle cleanup left no transient endpoint, snapshot or identity.
+The guest's account and sudoers files were unchanged. One preliminary guest
+image lacked standard C linker inputs; the complete guest toolchain resolved
+that fixture failure. Physical admission remains a separate qualification.
 
 ## Historical software validation
 

@@ -48,21 +48,10 @@ def run_thermal_fresh_preparation_checks():
         with patch.object(t, 'ROOT', checkout), patch('os.getuid', return_value=1000), \
              patch('Modules.lvs_source_provenance.collect_source_provenance', return_value=provenance), \
              patch.object(t, 'system_tools', return_value=tools) as platform, \
-             patch('scripts.storage_thermal_prepare.prepare', side_effect=build) as compiler, \
-             patch('subprocess.run', return_value=SimpleNamespace(stdout='fio-3.42\n')) as version:
+             patch('scripts.storage_thermal_prepare.prepare', side_effect=build) as compiler:
             authorized = t.session_inputs()
             platform.assert_not_called()
             assert not (checkout / 'build').exists()
-            version.return_value.stdout = 'fio-3.41\n'
-            try:
-                t.prepare_candidate()
-            except t.PreparationUnavailable as exc:
-                assert 'qualified system fio 3.42' in exc.operator_reason
-            else:
-                raise AssertionError('unsupported fio accepted')
-            compiler.assert_not_called()
-            assert not (checkout / 'build').exists()
-            version.return_value.stdout = 'fio-3.42\n'
             compiler.side_effect = build_failure
             try:
                 t.prepare_candidate()
@@ -89,13 +78,66 @@ def run_thermal_fresh_preparation_checks():
             else:
                 raise AssertionError('changed platform tool accepted within an existing session')
 
-    with patch.object(t, 'tool', side_effect=FileNotFoundError('missing platform fio')):
+    with patch.object(t, 'tool', side_effect=FileNotFoundError('missing system tools')):
         try:
             t.system_tools()
         except t.PreparationUnavailable as exc:
-            assert 'Trusted system fio is unavailable' in exc.operator_reason
+            assert 'native C compiler is unavailable' in exc.operator_reason
         else:
-            raise AssertionError('missing fio accepted')
+            raise AssertionError('missing compiler accepted')
+
+
+def run_thermal_bundled_fio_checks():
+    from io import BytesIO
+    import tarfile
+    from Modules import lvs_storage_thermal_transient as t
+    from Modules import lvs_storage_thermal_fio as bundled
+
+    release = bundled.approved_source(t.ROOT)
+    with TemporaryDirectory() as directory:
+        checkout = Path(directory)
+        bundled.unpack(release, checkout)
+        assert (checkout / bundled.VERSION / 'COPYING').is_file()
+        bad = BytesIO()
+        with tarfile.open(fileobj=bad, mode='w:gz') as archive:
+            entry = tarfile.TarInfo(bundled.VERSION + '/escape')
+            entry.type = tarfile.SYMTYPE
+            entry.linkname = '/outside'
+            archive.addfile(entry)
+        try:
+            bundled.unpack(bad.getvalue(), checkout)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('archive symlink accepted')
+        corrupted = checkout / bundled.ARCHIVE
+        corrupted.parent.mkdir(parents=True)
+        corrupted.write_bytes(b'altered release')
+        with patch.object(t, 'ROOT', checkout), \
+             patch.object(t, 'tool', side_effect=lambda name: '/usr/bin/' + name), \
+             patch('Modules.lvs_storage_thermal_backend.executable_identity',
+                   side_effect=lambda path: {'path': path, 'sha256': 'fixture'}), \
+             patch('subprocess.run', return_value=SimpleNamespace(stdout='fio-3.41\n')):
+            try:
+                t.system_tools()
+            except t.PreparationUnavailable as exc:
+                assert 'source could not be verified' in exc.operator_reason
+            else:
+                raise AssertionError('altered source accepted')
+    for version in ('fio-3.42', 'fio-3.41', 'fio-3.43', None):
+        def identify(path):
+            if version is None and path.endswith('/fio'):
+                raise FileNotFoundError(path)
+            return {'path': path, 'sha256': 'fixture'}
+        with patch.object(t, 'tool', side_effect=lambda name: '/usr/bin/' + name), \
+             patch('Modules.lvs_storage_thermal_backend.executable_identity', side_effect=identify), \
+             patch('subprocess.run', return_value=SimpleNamespace(stdout=version)):
+            tools = t.system_tools()
+            assert ('make' in tools) == (version != 'fio-3.42')
+            if 'make' in tools:
+                assert tools['fio']['archive_sha256'] == bundled.ARCHIVE_SHA256
+            else:
+                assert tools['fio']['path'] == '/usr/bin/fio'
 
 
 def run_thermal_legacy_startup_checks():

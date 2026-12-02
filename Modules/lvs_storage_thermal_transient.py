@@ -138,18 +138,14 @@ class PreparationUnavailable(ValueError):
 
 
 def system_tools():
-    """Identify the trusted platform inputs for on-demand preparation."""
+    """Bind the native build tools and select a qualified fio source."""
     from .lvs_native_helpers import find_c_compiler
     from .lvs_storage_thermal_backend import executable_identity
+    from . import lvs_storage_thermal_fio as bundled
 
     def identify(name):
         observed = executable_identity(tool(name))
         return dict(path=observed['path'], sha256=observed['sha256'])
-
-    try:
-        fio = identify('fio')
-    except (OSError, ValueError) as exc:
-        raise PreparationUnavailable('Trusted system fio is unavailable; see Dependency Check', str(exc)) from exc
 
     def compiler_path(name):
         try:
@@ -165,6 +161,21 @@ def system_tools():
         compiler = dict(path=observed['path'], sha256=observed['sha256'])
     except (OSError, ValueError) as exc:
         raise PreparationUnavailable('A trusted native C compiler is unavailable; see Dependency Check', str(exc)) from exc
+    try:
+        fio = identify('fio')
+        require_fio_version(fio['path'])
+    except (OSError, ValueError) as system_error:
+        try:
+            make = identify('make')
+        except (OSError, ValueError) as exc:
+            raise PreparationUnavailable('GNU make is needed to build the bundled fio; see Dependency Check',
+                                         str(system_error) + '\n' + str(exc)) from exc
+        try:
+            bundled.approved_source(ROOT)
+        except (OSError, ValueError) as exc:
+            raise PreparationUnavailable('Bundled fio source could not be verified; check the LVS checkout',
+                                         str(system_error) + '\n' + str(exc)) from exc
+        return dict(fio={'archive_sha256': bundled.ARCHIVE_SHA256}, compiler=compiler, make=make)
     return dict(fio=fio, compiler=compiler)
 
 
@@ -185,21 +196,23 @@ def platform_status():
     try:
         if not on_demand_candidate():
             raise ValueError('Native systemd with unified cgroups and trusted OS tools is required')
-        require_fio_version(system_tools()['fio']['path'])
+        tools = system_tools()
     except PreparationUnavailable as exc:
         return dict(status='UNAVAILABLE', ready=False, reason=exc.operator_reason, detail=str(exc),
                     action='Check the Thermal Assist platform requirements in the LVS setup guide.')
     except (OSError, ValueError, RuntimeError) as exc:
         return dict(status='UNAVAILABLE', ready=False, reason='Supported native systemd and trusted OS tools are required.',
                     detail=str(exc), action='Normal-user LVS features remain available where supported.')
-    return dict(status='PREREQUISITES_DETECTED', ready=False,
-                reason='Native systemd and trusted system tools were detected.',
+    reason = ('LVS can prepare bundled fio offline using the native toolchain.' if 'make' in tools
+              else 'Native systemd and qualified system fio were detected.')
+    return dict(status='PREREQUISITES_DETECTED', ready=False, reason=reason,
                 action='Enable Thermal Assist in your test. Review and run checks effective readiness.')
 
 
 def prepare_candidate(*, previous=None):
     """Build an unprivileged candidate using existing qualification helpers."""
     from scripts.storage_thermal_prepare import prepare
+    from . import lvs_storage_thermal_fio as bundled
     inputs = session_inputs()
     source = inputs['source']
     tools = system_tools()
@@ -209,20 +222,30 @@ def prepare_candidate(*, previous=None):
                                          'Platform tool identity changed after preparation')
         if _candidate_unchanged(previous, inputs, tools):
             return previous
-    require_fio_version(tools['fio']['path'])
     parent=ROOT/'build/thermal-on-demand';parent.mkdir(parents=True, exist_ok=True)
     workspace = Path(mkdtemp(prefix=source['digest'][:20] + '-', dir=parent))
     destination = workspace / 'bundle'
     try:
-        result = prepare(destination, Path(tools['fio']['path']), root=ROOT,
-                         compiler=tools['compiler']['path'], build_env=ENV)
+        compiler = tools['compiler']['path']
+        fio_origin = None
+        if 'make' in tools:
+            make = tools['make']['path']
+            fio = bundled.build(ROOT, workspace, compiler, make, ENV)
+            fio_hash = digest(fio)
+            fio_origin = dict(source=bundled.ARCHIVE, sha256=tools['fio']['archive_sha256'],
+                              make=tools['make'], configure_flags=bundled.CONFIGURE_FLAGS)
+        else:
+            fio = Path(tools['fio']['path'])
+            fio_hash = tools['fio']['sha256']
+        result = prepare(destination, fio, root=ROOT, compiler=compiler, build_env=ENV,
+                         **({'fio_origin': fio_origin} if fio_origin else {}))
         raw = (destination / 'manifest.json').read_bytes()
         m = json.loads(raw)
         build = json.loads((destination / 'preparation.json').read_text())
         expected_compiler = tools['compiler']
         if (hashlib.sha256(raw).hexdigest() != result['manifest_sha256'] or m['source'] != source
-                or m['files']['runtime/build/fio'] != tools['fio']['sha256']
-                or build['fio_path'] != tools['fio']['path']
+                or m['files']['runtime/build/fio'] != fio_hash
+                or build['fio_path'] != str(fio.resolve())
                 or any(build['compiler'][key] != value for key, value in expected_compiler.items())):
             raise ValueError('Prepared authority mismatch')
         if session_inputs() != inputs or system_tools() != tools:
