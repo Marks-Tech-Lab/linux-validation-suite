@@ -110,11 +110,18 @@ def boot_record(path=Path('/run/ostree-booted'), *, owner=0) -> dict:
     finally:g.g_variant_unref(variant);g.g_variant_type_free(typ);g.g_bytes_unref(b)
 
 
+def _trusted_deployment_directory(path):
+    info = path.stat(follow_symlinks=False)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise ValueError(f'Untrusted OSTree deployment directory: {path}')
+    return info.st_dev, info.st_ino
+
+
 def composefs_image(mount,line,layers,flags,proc=Path('/proc')) -> Path | None:
     """Only OSTree's readonly boot root has an OS-published detached-image proof.
 
-    The source label/path alone is NOT authority. Match the kernel boot argument
-    to the root-owned OS boot record's device/inode before mapping the image.
+    The kernel argument identifies the stateroot. The boot-time OS record
+    identifies the deployment directory even if OSTree rotates the boot links.
     """
     if mount.mount_point!=Path('/') or mount.source!='composefs':return None
     lowers=[p for k,p in layers if k=='lower'];data=[p for k,p in layers if k=='data']
@@ -127,13 +134,25 @@ def composefs_image(mount,line,layers,flags,proc=Path('/proc')) -> Path | None:
     if not record['composefs'] or record['root.transient'] or record['root.transient-ro']:
         raise ValueError('OSTree boot record does not attest this readonly composefs root')
     arguments=[v.split('=',1)[1] for v in (proc/'cmdline').read_text().split() if v.startswith('ostree=')]
-    if len(arguments)!=1 or not arguments[0].startswith('/') or '..' in Path(arguments[0]).parts:
+    bootlink = re.fullmatch(r'/ostree/boot\.[01]/([A-Za-z0-9_-][A-Za-z0-9_.-]*)/[0-9a-f]{64}/[0-9]+',
+                            arguments[0]) if len(arguments) == 1 else None
+    if bootlink is None:
         raise ValueError('kernel OSTree deployment argument missing/ambiguous')
-    deployment=(next(iter(roots))/arguments[0].lstrip('/')).resolve(strict=True)
-    identity=deployment.stat()
-    if (identity.st_dev,identity.st_ino)!=record['backing-root-device-inode']:
-        raise ValueError('kernel deployment and OSTree boot identity differ')
-    image=(deployment/'.ostree.cfs').resolve(strict=True);info=image.stat()
+    directory = next(iter(roots)) / 'ostree' / 'deploy' / bootlink[1] / 'deploy'
+    for parent in (*reversed(directory.parents), directory):
+        _trusted_deployment_directory(parent)
+    identity = record['backing-root-device-inode']
+    matches = [candidate for candidate in directory.iterdir()
+               if re.fullmatch(r'[0-9a-f]{64}\.[0-9]+', candidate.name)
+               and _trusted_deployment_directory(candidate) == identity]
+    if len(matches) != 1:
+        raise ValueError('OSTree boot identity does not select one trusted deployment')
+    deployment, = matches
+    image_link = deployment / '.ostree.cfs'
+    image = image_link.resolve(strict=True)
+    info = image.stat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022:
         raise ValueError('OSTree metadata image is not a trusted regular file')
+    if _trusted_deployment_directory(deployment) != identity or image_link.resolve(strict=True) != image:
+        raise ValueError('OSTree deployment or metadata image changed during inspection')
     return image

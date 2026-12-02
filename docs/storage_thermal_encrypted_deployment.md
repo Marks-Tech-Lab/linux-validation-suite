@@ -332,11 +332,13 @@ visible backing mount blocks execution with the mount and layer reason.
 On the observed OSTree composefs host, the root's EROFS metadata lower is detached
 from the visible mount tree. Its `/run/ostree/.private/cfsroot-lower` name alone
 is insufficient evidence. The narrowly supported readonly root requires the
-root-owned `/run/ostree-booted` GVariant record, a matching device/inode for the
-deployment selected by the kernel `ostree=` argument, and a trusted regular
-`.ostree.cfs` image. The deployment is resolved relative to the kernel-declared
-object store, not an assumed boot-device name. Both the resolved image and every
-data-only object-store layer are mapped independently through visible Btrfs,
+root-owned `/run/ostree-booted` GVariant record, one trusted deployment directory
+matching its device and inode, and a trusted regular `.ostree.cfs` image. The
+kernel `ostree=` argument identifies the stateroot under the sysroot exposed by
+the mounted object store. OSTree can rotate or reuse boot links while that
+deployment remains mounted, so the boot-time device and inode identify the
+running deployment independently of the current boot links. Both the resolved
+image and every data-only object-store layer are mapped through visible Btrfs,
 partition and dm-crypt ancestry. A relocated image on another physical drive
 therefore protects that drive too. Transient roots, absent/mismatched witnesses,
 and unsupported representations remain blocked. Decoding uses the host's system

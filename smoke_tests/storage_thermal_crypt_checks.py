@@ -2,6 +2,7 @@
 from copy import deepcopy
 import os
 from pathlib import Path
+import stat
 import struct
 import tempfile
 from types import SimpleNamespace
@@ -238,11 +239,17 @@ def run_bazzite_composefs_topology_checks():
             mappings.append(mapping(f,part,f'dm-{index}'))
             (f.root/f'btrfs/fs{index}/devices'/f'dm-{index}').mkdir(parents=True)
         f.resolver.sys_fs_btrfs=f.root/'btrfs'
-        backing=f.root/'sysroot';deployment=backing/'ostree/deploy/os/deploy/opaque.0';deployment.mkdir(parents=True)
+        backing = f.root / 'sysroot'
+        deployment = backing / 'ostree/deploy/os/deploy' / ('a' * 64 + '.0')
+        deployment.mkdir(parents=True)
+        pending = deployment.parent / ('b' * 64 + '.0')
+        pending.mkdir()
+        (pending / '.ostree.cfs').write_bytes(b'pending metadata')
+        argument = '/ostree/boot.0/os/' + 'c' * 64 + '/0'
         image=deployment/'.ostree.cfs';image.write_bytes(b'opaque metadata image')
         (backing/'ostree/repo/objects').mkdir(parents=True)
-        bootlink=backing/'ostree/boot.0/os/opaque/0';bootlink.parent.mkdir(parents=True);bootlink.symlink_to(deployment)
-        (f.proc/'cmdline').write_text('quiet ostree=/ostree/boot.0/os/opaque/0')
+        bootlink=backing/argument.lstrip('/');bootlink.parent.mkdir(parents=True);bootlink.symlink_to(deployment)
+        (f.proc/'cmdline').write_text('quiet ostree=' + argument)
         identity=deployment.stat();record={'composefs':True,'root.transient':False,'root.transient-ro':False,
                                          'backing-root-device-inode':(identity.st_dev,identity.st_ino)}
         rootline=f'1 0 0:42 / / ro - overlay composefs ro,lowerdir+=/run/ostree/.private/cfsroot-lower,datadir+={backing}/ostree/repo/objects,redirect_dir=on,metacopy=on'
@@ -259,10 +266,18 @@ def run_bazzite_composefs_topology_checks():
         def write(records): (f.proc/'self/mountinfo').write_text('\n'.join(records)+'\n')
         def proof(node):return dict(device=(node/'dev').read_text(),uuid=(node/'dm/uuid').read_text(),event=1,sectors=32768)
         real_stat=Path.stat
+        trusted_dirs = {*deployment.parents, deployment, pending}
+        def trusted_directory(path, *args, **kwargs):
+            st = real_stat(path, *args, **kwargs)
+            if path in trusted_dirs:
+                return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0,
+                                       st_dev=st.st_dev, st_ino=st.st_ino)
+            return st
+
         def trusted_image(path,*args,**kwargs):
             st=real_stat(path,*args,**kwargs)
             if path==image:return SimpleNamespace(st_mode=st.st_mode,st_uid=0)
-            return st
+            return trusted_directory(path,*args,**kwargs)
         with patch('Modules.lvs_storage_thermal_mounts.boot_record',return_value=record),patch.object(Path,'stat',trusted_image),patch('Modules.lvs_storage_thermal_targets.crypt_status',side_effect=proof):
             write(lines)
             def rows():return {r['identity']['name']:r for r in f.resolver.discover(access_mode='shared_readonly_opt_in') if r['transport']=='nvme'}
@@ -271,6 +286,26 @@ def run_bazzite_composefs_topology_checks():
             assert system['system_drive'] is True and not system['eligible'] and system['topology_complete'],system
             assert len(data['holder_proofs'])==3 and len(system['holder_proofs'])==2 and len(current)==2
             assert f.resolver.revalidate(data)['eligible']
+            # OSTree may remove the kernel's alias or reuse it for another deployment.
+            bootlink.unlink()
+            assert rows()['nvme0n1']['eligible']
+            assert f.resolver.revalidate(data)['eligible']
+            bootlink.symlink_to(pending)
+            assert rows()['nvme0n1']['eligible']
+            # A pending image cannot supply proof for the booted deployment.
+            image.rename(deployment / 'saved')
+            assert not rows()['nvme0n1']['eligible']
+            (deployment / 'saved').rename(image)
+            (f.proc/'cmdline').write_text('ostree=' + argument.replace('/os/', '/another/'))
+            assert not rows()['nvme0n1']['eligible']
+            (f.proc/'cmdline').write_text('ostree=' + argument)
+            with patch.object(Path, 'stat', lambda path, *a, **kw:
+                    trusted_directory(deployment, *a, **kw) if path == pending else trusted_image(path, *a, **kw)):
+                assert not rows()['nvme0n1']['eligible']
+            duplicate = deployment.parent / ('d' * 64 + '.0')
+            duplicate.symlink_to(deployment)
+            assert not rows()['nvme0n1']['eligible']
+            duplicate.unlink()
             # Same data drive becomes system when an essential subtree appears.
             write(lines+['12 1 0:50 /certs /etc/ssl rw - btrfs /dev/dm-1 rw'])
             assert rows()['nvme0n1']['system_drive'] is True;rejects(lambda:f.resolver.revalidate(data))
@@ -292,7 +327,7 @@ def run_bazzite_composefs_topology_checks():
                 assert not rows()['nvme0n1']['eligible']
             (f.proc/'cmdline').write_text('quiet')
             assert not rows()['nvme0n1']['eligible']
-            (f.proc/'cmdline').write_text('ostree=/ostree/boot.0/os/opaque/0')
+            (f.proc/'cmdline').write_text('ostree=' + argument)
             image.rename(deployment/'saved')
             assert not rows()['nvme0n1']['eligible']
             (deployment/'saved').rename(image)
@@ -303,7 +338,7 @@ def run_bazzite_composefs_topology_checks():
             other=f.root/'metadata';other.mkdir();moved=other/'.ostree.cfs';image.unlink();image.symlink_to(moved);moved.write_bytes(b'image')
             def moved_trust(path,*a,**kw):
                 st=real_stat(path,*a,**kw)
-                return SimpleNamespace(st_mode=st.st_mode,st_uid=0) if path==moved else st
+                return SimpleNamespace(st_mode=st.st_mode,st_uid=0) if path==moved else trusted_directory(path,*a,**kw)
             with patch.object(Path,'stat',moved_trust):
                 write(lines+[f'12 1 0:50 / {other} rw - btrfs /dev/dm-1 rw'])
                 assert rows()['nvme0n1']['system_drive'] is True
