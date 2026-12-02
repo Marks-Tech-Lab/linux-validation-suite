@@ -35,30 +35,45 @@ class RunLaunchRequest:
 class RunLaunchCoordinator:
     """Launch prepared runs through the shared executor."""
 
-    def __init__(self, executor: RunExecutor, *, state_lock_context: Optional[Callable[[], Any]] = None) -> None:
+    def __init__(self, executor: RunExecutor, *, state_lock_context: Optional[Callable[[], Any]] = None, profile_reports=None) -> None:
         self.executor = executor
+        self.profile_reports = profile_reports
         self.state_lock_context = state_lock_context or nullcontext
 
     def prepare_execution(self, request: RunLaunchRequest, *, privilege_manager: Any, authorize: Callable[[], bool] = None, status=None, session_only=False, cancel_check=None):
         """Prepare after effective overrides, with any authorization owned by the frontend."""
-        from .lvs_storage_thermal_execution import PreparationCancelled, prepare, release_preparation, key, blocked, schedule
+        from .lvs_storage_thermal_execution import (
+            PreparationCancelled, prepare, release_preparation, key, preparation_failure, schedule,
+        )
         if request.setup is None:
             raise ValueError('Execution preparation requires the effective run setup')
         if not session_only and threading.current_thread() is not threading.main_thread():
             raise RuntimeError('Execution preparation requires the frontend thread')
         profile = request.setup.profile
+        profile.__dict__.pop('_thermal_preparation_diagnostics', None)
         try:
-            return prepare(profile, privilege_manager, authorize, status=status, session_only=session_only,
+            plans = prepare(profile, privilege_manager, authorize, status=status, session_only=session_only,
                            cancel_check=cancel_check)
         except PreparationCancelled:
             raise
         except Exception as exc:
             release_preparation(profile)
-            plans = {key(s): blocked(dict(configuration=json.loads(key(s))),
-                        'Thermal Assist preparation failed: ' + str(exc))
+            plans = {key(s): preparation_failure(dict(configuration=json.loads(key(s))), exc,
+                        'Thermal Assist preparation could not complete. Review diagnostics')
                      for s in profile.stages if s.enabled and s.modules.storage_thermal.enabled}
             profile._thermal_execution_preparation = dict(stages=schedule(profile), plans=plans, lease=None)
-            return plans
+        diagnostics = list(dict.fromkeys(plan['preparation_diagnostic'] for plan in plans.values()
+                                         if plan.get('preparation_diagnostic')))
+        if diagnostics and self.profile_reports is not None:
+            try:
+                directory = self.profile_reports.save_cli_diagnostics_report(
+                    request.profile_path, profile, request.setup.labels,
+                    {'kind_detail': 'thermal_assist_preparation', 'tracebacks': diagnostics},
+                    summary_text='Thermal Assist preparation requires review.')
+                profile._thermal_preparation_diagnostics = str(directory)
+            except (OSError, ValueError, RuntimeError):
+                profile._thermal_preparation_diagnostics = 'report could not be saved'
+        return plans
 
     def review_execution(self, request: RunLaunchRequest, plans, *, review: Callable[[str], bool]) -> bool:
         """Foreground final review. Returning to setup also serves readiness-only use."""

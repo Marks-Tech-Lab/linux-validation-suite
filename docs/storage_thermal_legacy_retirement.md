@@ -100,6 +100,46 @@ Transient startup/service acceptance checks the completed marker, approval/archi
 hashes, unchanged canonical anchor and persistent mask. A stopped old service
 alone is insufficient. The new service cannot grant system-drive access.
 
+## Anchor identity across boots
+
+New retirement approvals include the filesystem UUID and kernel file handle
+measured through a pinned anchor descriptor. The Btrfs handle includes the
+subvolume root, inode and inode generation. Ext4 and XFS require kernel support
+for the filesystem UUID and export-handle queries. Live descriptor and named
+file checks, lock ownership, and recovery checks still use the current kernel
+device and inode. Unsupported or uncertain durable identity blocks new approval.
+
+Earlier approvals contain only the live device and inode. A mismatch remains
+blocked. The current inode and CLEAN journal alone cannot establish continuity
+with those historical bytes. Under separate administrator authorization, use
+the reviewed protected copy of the same migration tool for a read-only
+comparison. This checks the archived approval and unit material, current
+anchor, CLEAN with confirmed cleanup, masked inactive service, and process
+and endpoint ownership. An inode mismatch returns BLOCKED without an approval
+digest.
+
+```sh
+sudo /usr/bin/env -i PATH=/usr/bin:/bin HOME=/root LC_ALL=C \
+  /usr/bin/python3 -I -B /run/lvs-thermal-migration-admin/retire.py \
+  --inspect-anchor-reattestation 1000
+```
+
+Only after independently reviewing the returned evidence and approving reuse
+of that exact current anchor, authorize the supplemental attestation:
+
+```sh
+sudo /usr/bin/env -i PATH=/usr/bin:/bin HOME=/root LC_ALL=C \
+  /usr/bin/python3 -I -B /run/lvs-thermal-migration-admin/retire.py \
+  --reattest-anchor 1000 --approve-sha256 APPROVED_INSPECTION_SHA256
+```
+
+The command remeasures the evidence under the existing maintenance locks. It
+adds one root-owned, approval-bound file alongside the original retirement
+archive. The original approval, installation marker, journal and anchor remain
+intact. A confirmed pre-launch retirement refusal removes only its own freshly
+staged tree. A tree left by an older refusal requires separate ownership review
+before any cleanup. Reattestation does not clean runtime state.
+
 ## Explicit rollback limitations
 
 ```sh

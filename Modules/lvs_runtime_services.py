@@ -151,6 +151,7 @@ def build_runtime_services(
     run_launcher = RunLaunchCoordinator(
         run_executor,
         state_lock_context=lambda: state_lock(ownership.settings_root, exclusive=False),
+        profile_reports=profile_reports,
     )
     storage_benchmark_service = StorageBenchmarkService(
         Path(settings.results_dir),

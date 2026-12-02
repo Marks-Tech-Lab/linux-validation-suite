@@ -39,6 +39,10 @@ def fixture():
             if args[0]=='stop':model['active']=False
             return ''
         patches=[patch.object(m,'masked',side_effect=lambda u:(units/u).is_symlink()and os.readlink(units/u)=='/dev/null'),patch.object(m,'STATE',state),patch.object(m,'UNITS',units),patch.object(m,'SOCKETS',sockets),patch.object(m,'STARTUP',startup),patch.object(m,'trusted',side_effect=lambda p,**k:Path(p)),patch.object(m,'require_native'),patch.object(m,'endpoint_info',return_value=None),patch.object(m,'no_transient'),patch.object(m,'no_other_legacy'),patch.object(m,'no_alternate_unit'),patch.object(m,'properties',side_effect=props),patch.object(m,'ctl',side_effect=ctl),patch.object(m,'quiescent',side_effect=lambda *a,**k:dict(pid=123,start_ticks=1)if model['active']else None),patch.object(m,'deployment',return_value=(dict(gid=os.getgid(),worker_uid=999,worker_gid=999,source={'digest':'approved'}),'b'*64))]
+        patches.append(patch.object(m, 'persistent_file_identity', side_effect=lambda fd: {
+            'filesystem': 'btrfs', 'uuid': 'a' * 32, 'handle_type': 77,
+            'handle': f'{os.fstat(fd).st_ino:040x}',
+        }))
         for p in patches:p.start()
         try:yield SimpleNamespace(root=root,state=state,units=units,record=record,marker=marker,tree=tree,unit=unit,uid=uid,original=original,calls=calls,model=model)
         finally:
@@ -68,6 +72,82 @@ def run_thermal_retirement_transaction_checks():
         assert f.model['enabled']=='disabled'and not m.masked(f.unit)
         assert f.marker.read_bytes()==before
         assert obj.rollback(approval)['status']=='ROLLED_BACK'
+
+
+def run_thermal_retirement_anchor_identity_checks():
+    from Modules import lvs_storage_thermal_transient as transient
+
+    def renumber(**kwargs):
+        live, durable = binding(**kwargs)
+        return [live[0] + 1, live[1]], durable
+
+    binding = m.anchor_binding
+    with fixture() as f:
+        migration = m.Migration(f.uid)
+        result = migration.inspect()
+        migration.retire(result['approval_sha256'])
+        with patch.object(m, 'anchor_binding', side_effect=renumber):
+            assert m.retired_record(f.uid)['anchor_identity'] == result['deployment']['anchor_identity']
+        anchor = f.state / m.ANCHOR_NAME
+        anchor.rename(anchor.with_suffix('.old'))
+        anchor.write_bytes(m.HEADER)
+        denied(lambda: m.retired_record(f.uid))
+        anchor.unlink()
+        anchor.with_suffix('.old').rename(anchor)
+        for field, changed in [('uuid', 'b' * 32), ('handle', 'cd' * 20)]:
+            with patch.object(m, 'persistent_file_identity',
+                              return_value=dict(result['deployment']['anchor_identity'], **{field: changed})):
+                denied(lambda: m.retired_record(f.uid))
+
+    with fixture() as f:
+        migration = m.Migration(f.uid)
+        evidence = migration.inspect()['deployment']
+        evidence.pop('anchor_identity')
+        raw = m.approval_bytes(evidence)
+        approval = m.sha(raw)
+        archive = migration._pending(approval)
+        archive.mkdir(parents=True)
+        (archive / 'approval.json').write_bytes(raw)
+        (archive / 'original-record.json').write_bytes(f.record.read_bytes())
+        (archive / 'original-unit').write_bytes((f.units / f.unit).read_bytes())
+        m.write_json(archive / 'state.json', dict(phase='RETIRED', contract=m.CONTRACT, approval=approval))
+        m.write_json(f.record, dict(phase='retired', contract=m.CONTRACT, transaction=archive.name, approval=approval))
+        (f.units / f.unit).unlink()
+        (f.units / f.unit).symlink_to('/dev/null')
+        f.model['active'] = False
+        journal = f.marker.read_bytes()
+        with patch.object(m, 'anchor_binding', side_effect=renumber):
+            denied(lambda: m.retired_record(f.uid))
+            observation = m.anchor_reattestation(f.uid)
+            assert observation['evidence']['retired_anchor'] != observation['evidence']['observed_anchor']
+            assert not (archive / 'anchor-reattestation.json').exists()
+            denied(lambda: m.anchor_reattestation(f.uid, 'f' * 64))
+            f.model['active'] = True
+            denied(lambda: m.anchor_reattestation(f.uid, observation['approval_sha256']))
+            f.model['active'] = False
+            f.marker.write_text(json.dumps(dict(json.loads(journal), state='ARMED')))
+            denied(lambda: m.anchor_reattestation(f.uid, observation['approval_sha256']))
+            f.marker.write_bytes(journal)
+            assert m.anchor_reattestation(f.uid, observation['approval_sha256'])['status'] == 'REATTESTED'
+            assert m.retired_record(f.uid) == evidence
+            attestation = archive / 'anchor-reattestation.json'
+            record = json.loads(attestation.read_bytes())
+            record['evidence']['anchor_identity']['handle'] = 'cd' * 20
+            m.write_json(attestation, record)
+            denied(lambda: m.retired_record(f.uid))
+        assert (archive / 'approval.json').read_bytes() == raw and f.marker.read_bytes() == journal
+
+    with tempfile.TemporaryDirectory() as name:
+        stage = Path(name) / 'new-candidate'
+        stage.mkdir()
+        unrelated = Path(name) / 'old-candidate'
+        unrelated.mkdir()
+        with patch.object(transient, 'bootstrap', side_effect=OSError('uncertain ownership')):
+            denied(lambda: transient.bootstrap_staged(stage, 'fixture'))
+        assert stage.is_dir()
+        with patch.object(transient, 'bootstrap', side_effect=transient.RetirementBootstrapRefused('retirement')):
+            denied(lambda: transient.bootstrap_staged(stage, 'fixture'))
+        assert not stage.exists() and unrelated.is_dir()
 
 
 def run_thermal_retirement_interruption_checks():

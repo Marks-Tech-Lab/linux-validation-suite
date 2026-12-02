@@ -96,9 +96,23 @@ expected=dict(scope='lvs_execution_source_v1',algorithm='sha256',file_count=len(
 if m.get('source')!=expected or type(m['source'].get('file_count'))is not int or type(m['source'].get('error_count'))is not int or not required<={n for n,h in records}:raise SystemExit('execution-source approval mismatch before import')
 # No user code has run. All subsequent imports are protected approved bytes.
 root.chmod(0o755);sys.path.insert(0,str(root/'runtime'));sys.dont_write_bytecode=True
-from Modules.lvs_storage_thermal_transient import bootstrap
-print(json.dumps(bootstrap(root,approved)),flush=True)
+from Modules.lvs_storage_thermal_transient import bootstrap_staged
+print(json.dumps(bootstrap_staged(root,approved)),flush=True)
 '''
+
+
+class RetirementBootstrapRefused(ValueError):
+    """Legacy check failed before this candidate could launch or reserve an identity."""
+
+
+def bootstrap_staged(root, approved):
+    """The stager owns this newly allocated tree until service handoff."""
+    try:
+        return bootstrap(root, approved)
+    except RetirementBootstrapRefused:
+        import shutil
+        shutil.rmtree(root)
+        raise
 
 
 def digest(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -306,10 +320,12 @@ def start(value):
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     if result.returncode:
-        detail = 'Temporary runtime bootstrap refused: ' + result.stderr[-1800:]
+        detail = 'Temporary runtime bootstrap refused: ' + result.stderr
         if LEGACY_BLOCK in result.stderr:
-            raise PreparationUnavailable('A legacy Thermal Assist installation requires administrator review', detail)
-        raise OSError(detail)
+            message = ('Legacy Thermal Assist retirement needs administrator verification. '
+                       'Preserve recovery and retirement evidence')
+            raise PreparationUnavailable(message, detail)
+        raise PreparationUnavailable('The protected Thermal Assist helper could not start. Review diagnostics', detail)
     return json.loads(result.stdout)
 
 
@@ -441,8 +457,11 @@ def bootstrap(root,approved):
             try:
                 retired_record(uid)
             except (OSError, ValueError, KeyError, TypeError) as exc:
-                raise ValueError(LEGACY_BLOCK + ': ' + str(exc)) from exc
-        verify_legacy_units()
+                raise RetirementBootstrapRefused(LEGACY_BLOCK + ': ' + str(exc)) from exc
+        try:
+            verify_legacy_units()
+        except ValueError as exc:
+            raise RetirementBootstrapRefused(str(exc)) from exc
         target = endpoint(uid)
         if target.exists() or target.is_symlink() or systemctl('is-active',f'lvs-thermal-demand-{uid}.service',check=False)not in ('inactive','failed','unknown',''):
             raise ValueError('Existing installed/runtime ownership conflicts; migration requires separate review')

@@ -232,8 +232,28 @@ def run_thermal_review_frontend_checks():
         plans = prepare(profile, manager, Mock(side_effect=AssertionError('unexpected prompt')), session_only=True)
     failed = next(iter(plans.values()))
     assert failed['operator_reason'] == 'Legacy installation requires review'
-    assert 'protected unit detail' in failed['reasons']
+    assert 'protected unit detail' in failed['preparation_diagnostic']
+    assert 'protected unit detail' not in preparation_text(profile, plans)
     preview.assert_not_called()
+
+    from Modules import lvs_storage_thermal_transient as transient
+    from Modules.lvs_storage_thermal_execution import confirmation_summary
+    stderr = 'Traceback (most recent call last):\n' + 'private path\n' * 200 + transient.LEGACY_BLOCK
+    report = Mock()
+    report.save_cli_diagnostics_report.return_value = Path('saved-diagnostics')
+    launcher = RunLaunchCoordinator(Mock(), profile_reports=report)
+    request = RunLaunchRequest.from_setup(SimpleNamespace(profile=profile, labels=['CPU'],
+        profile_path=Path('fixture'), metadata=RunMetadata(), heatsoak_minutes=0))
+    with runtime(stage, Mock(), startup=True) as (start, preview), \
+         patch.object(transient, 'tool', side_effect=lambda name: '/usr/bin/' + name), \
+         patch.object(transient.subprocess, 'run', return_value=SimpleNamespace(returncode=1, stderr=stderr)):
+        start.side_effect = lambda approved: transient.start(dict(approved, bundle='fixture', manifest_sha256='a' * 64))
+        plans = launcher.prepare_execution(request, privilege_manager=manager, session_only=True)
+    preview.assert_not_called()
+    for rendered in (preparation_text(profile, plans), confirmation_summary(profile, plans)):
+        assert 'administrator verification' in rendered and 'saved-diagnostics' in rendered
+        assert 'Traceback' not in rendered and 'private path' not in rendered
+    assert stderr in report.save_cli_diagnostics_report.call_args.args[3]['tracebacks'][0]
 
     class Cli(RunSetupReviewLoopMixin):pass
 

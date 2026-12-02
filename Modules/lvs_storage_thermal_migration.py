@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import argparse
 import base64
+import ctypes
 import errno
 import fcntl
 import grp
@@ -16,6 +17,7 @@ import json
 import mmap
 import os
 import pwd
+import re
 import socket
 import stat
 import subprocess
@@ -31,6 +33,8 @@ TRANSIENT_UNITS=Path('/run/systemd/transient')
 ENV=dict(PATH='/usr/bin:/bin',HOME='/root',LC_ALL='C',PYTHONDONTWRITEBYTECODE='1')
 HEADER=b'LVS storage recovery scope v1\n'
 CONTRACT='lvs.thermal.legacy_retirement.v1'
+ANCHOR_REATTESTATION='lvs.thermal.retirement_anchor_reattestation.v1'
+ANCHOR_NAME='storage_thermal_recovery_required.json.scope'
 # Exact previously approved workstation build, NOT a generic old-format escape.
 EA60='integrated-ea60eaa9'
 EA60_SOURCE='1e35d99bf3b6b1789e6b4bc6571f4be4357afc8e7269413657e777b8bee8dc53'
@@ -440,9 +444,11 @@ def no_alternate_unit(unit,path):
 
 
 def no_transient():
-    rows=ctl('list-units','--all','--plain','--no-legend','lvs-thermal-demand-*.service')
+    rows=ctl('list-units','--all','--plain','--no-legend')
     for line in rows.splitlines():
-        fields=line.split();require(len(fields)>=4,'incomplete transient unit inspection')
+        fields=line.split()
+        if not fields or not re.fullmatch(r'lvs-(?:thermal-demand-[0-9]+|ta-[a-f0-9]{16})\.service', fields[0]):continue
+        require(len(fields)>=4,'incomplete transient unit inspection')
         require(fields[2]in ('inactive','failed'),'transient service still owns authority')
         value=properties(fields[0]);require(value['MainPID']=='0','transient main process remains')
         group=value['ControlGroup']
@@ -454,7 +460,7 @@ def no_transient():
 
 
 def no_other_legacy(unit):
-    for line in ctl('list-units','--all','--plain','--no-legend','lvs-thermal-*.service').splitlines():
+    for line in ctl('list-units','--all','--plain','--no-legend').splitlines():
         fields=line.split()
         if len(fields)<4:continue
         name=fields[0]
@@ -525,18 +531,133 @@ def masked(unit):
     return p.is_symlink()and os.readlink(p)=='/dev/null'and p.lstat().st_uid==0
 
 
-def retired_record(uid):
-    """Shared startup/service gate. No RPC, root changes or recovery assumption."""
+def anchor_binding(*, persistent=True):
+    """Measure the same pinned regular file for live and durable purposes."""
+    path = trusted(STATE / ANCHOR_NAME)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    try:
+        before = os.fstat(fd)
+        require(stat.S_ISREG(before.st_mode) and not before.st_mode & 0o022
+                and before.st_nlink == 1 and os.pread(fd, len(HEADER) + 1, 0) == HEADER,
+                'invalid canonical recovery anchor')
+        handle = persistent_file_identity(fd) if persistent else None
+        named = trusted(path).lstat()
+        stamp = lambda s: (s.st_dev, s.st_ino, s.st_nlink, s.st_mode, s.st_uid, s.st_ctime_ns)
+        require(stamp(before) == stamp(os.fstat(fd)) == stamp(named), 'canonical anchor changed during observation')
+        return [before.st_dev, before.st_ino], handle
+    finally:
+        os.close(fd)
+
+
+def persistent_file_identity(fd):
+    """Filesystem UUID plus the kernel export handle for a pinned file."""
+    class FileHandle(ctypes.Structure):
+        _fields_ = [('size', ctypes.c_uint), ('kind', ctypes.c_int), ('data', ctypes.c_ubyte * 128)]
+
+    handle = FileHandle(128)
+    mount_id = ctypes.c_int()
+    libc = ctypes.CDLL(None, use_errno=True)
+    # Use the descriptor's proc link; AT_SYMLINK_FOLLOW pins the same object.
+    operation = libc.name_to_handle_at
+    if operation(-100, os.fsencode(f'/proc/self/fd/{fd}'), ctypes.byref(handle),
+                 ctypes.byref(mount_id), 0x400) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, 'Canonical anchor export handle unavailable: ' + os.strerror(error))
+    require(0 < handle.size <= 128 and handle.kind > 0, 'invalid canonical anchor export handle')
+    binds = [line.partition(' - ')[2].split()[0]
+             for line in Path('/proc/self/mountinfo').read_text().splitlines()
+             if line.partition(' ')[0] == str(mount_id.value)]
+    require(len(binds) == 1 and binds[0] in ('btrfs', 'ext4', 'xfs'),
+            'canonical anchor filesystem does not support durable retirement identity')
+    filesystem, = binds
+    if filesystem == 'btrfs':
+        info = bytearray(1024)
+        fcntl.ioctl(fd, 0x8400941f, info)  # BTRFS_IOC_FS_INFO
+        fs_uuid = info[16:32]
+        require(handle.kind == 0x4d and handle.size == 20, 'unexpected Btrfs anchor handle')
+    else:
+        info = bytearray(17)
+        fcntl.ioctl(fd, 0x80111500, info)  # FS_IOC_GETFSUUID
+        require(info[0] == 16, 'canonical anchor filesystem UUID unavailable')
+        fs_uuid = info[1:]
+    require(any(fs_uuid), 'canonical anchor filesystem UUID unavailable')
+    return dict(filesystem=filesystem, uuid=fs_uuid.hex(), handle_type=handle.kind,
+                handle=bytes(handle.data[:handle.size]).hex())
+
+
+def retirement_archive(uid):
+    """Verify the completed retirement and its original immutable audit bytes."""
     r=json.loads(read(STATE/f'installation-{uid}.json'))
     require(set(r)=={'phase','contract','transaction','approval'}and r['phase']=='retired'and r['contract']==CONTRACT,'installation is not retired')
     name=r['transaction'];require(type(name)is str and name==str(uid)+'-'+r['approval'][:24]and len(r['approval'])==64,'invalid retirement identity')
     d=trusted(STATE/'retirements'/name,directory=True);t=json.loads(read(d/'state.json'));e=read(d/'approval.json')
     require(t==dict(contract=CONTRACT,phase='RETIRED',approval=r['approval'])and sha(e)==r['approval'],'retirement incomplete/changed')
-    v=json.loads(e);require(v['uid']==uid and v['unit']==f'lvs-thermal-{uid}.service'and masked(v['unit']),'legacy service not persistently masked')
+    v=json.loads(e);require(v['contract']==CONTRACT and v['uid']==uid and v['unit']==f'lvs-thermal-{uid}.service'and masked(v['unit']),'legacy service not persistently masked')
     require(sha(read(d/'original-record.json'))==v['record_sha256']and sha(read(d/'original-unit'))==v['unit_sha256'],'retirement audit material changed')
-    anchor=trusted(STATE/'storage_thermal_recovery_required.json.scope').stat()
-    require([anchor.st_dev,anchor.st_ino]==v['anchor'],'retirement anchor changed')
+    return d, r['approval'], v
+
+
+def retired_record(uid):
+    """Shared startup/service gate. No RPC, root changes or recovery assumption."""
+    directory, approval, v = retirement_archive(uid)
+    reattested = directory / 'anchor-reattestation.json'
+    if 'anchor_identity' in v:
+        _, observed = anchor_binding()
+        require(observed == v['anchor_identity'], 'retirement anchor changed')
+    elif reattested.exists() or reattested.is_symlink():
+        record = json.loads(read(reattested))
+        evidence = record['evidence']
+        _, observed = anchor_binding()
+        require(record == dict(evidence=evidence, approval=sha(approval_bytes(evidence)))
+                and evidence['contract'] == ANCHOR_REATTESTATION
+                and evidence['retirement_approval'] == approval and evidence['uid'] == uid
+                and evidence['retired_anchor'] == v['anchor'] and evidence['anchor_identity'] == observed,
+                'retirement anchor reattestation changed')
+    else:
+        live, _ = anchor_binding(persistent=False)
+        require(live == v['anchor'], 'retirement anchor changed; legacy approval requires separately reviewed reattestation')
     return v
+
+
+def approval_bytes(evidence):
+    return (json.dumps(evidence, sort_keys=True, indent=2) + '\n').encode()
+
+
+def anchor_reattestation(uid, approval=None):
+    """Read-only review or explicit one-time supplemental attestation."""
+    require_native()
+    with locks():
+        directory, historical, v = retirement_archive(uid)
+        record = directory / 'anchor-reattestation.json'
+        require('anchor_identity' not in v and not (record.exists() or record.is_symlink()),
+                'retirement already carries a durable anchor identity')
+        no_transient()
+        no_other_legacy(v['unit'])
+        prop = properties(v['unit'])
+        require(prop['ActiveState'] == 'inactive' and prop['UnitFileState'] == 'masked'
+                and prop['MainPID'] == '0' and not prop['ControlGroup'] and prop['NeedDaemonReload'] == 'no',
+                'legacy service is not demonstrably inactive and masked')
+        path = Path(v['deployment'])
+        historical_ea60 = bool(v.get('historical_ea60'))
+        _, manifest = (historical_deployment if historical_ea60 else deployment)(path, uid)
+        require(manifest == v['manifest_sha256'], 'preserved legacy deployment changed')
+        no_alternate_unit(v['unit'], path)
+        quiescent(v['unit'], path, v['worker_uid'], historical=historical_ea60)
+        require(endpoint_info(uid, v['gid'], None) is None, 'legacy endpoint still exists')
+        live, persistent = anchor_binding()
+        evidence = dict(contract=ANCHOR_REATTESTATION, uid=uid, retirement_approval=historical,
+                        retired_anchor=v['anchor'], observed_anchor=live, anchor_identity=persistent,
+                        journal_sha256=sha(journal()))
+        if live[1] != v['anchor'][1]:
+            reason = 'current anchor inode differs from the retirement approval'
+            require(approval is None, reason)
+            return dict(status='BLOCKED', reason=reason, evidence=evidence)
+        fingerprint = sha(approval_bytes(evidence))
+        if approval is None:
+            return dict(status='REVIEW_REQUIRED', approval_sha256=fingerprint, evidence=evidence)
+        require(approval == fingerprint, 'anchor reattestation evidence differs from separate approval')
+        write_json(record, dict(evidence=evidence, approval=fingerprint))
+        return dict(status='REATTESTED', transaction=str(directory))
 
 
 class Migration:
@@ -563,8 +684,8 @@ class Migration:
         no_alternate_unit(self.unit,path)
         main=quiescent(self.unit,path,m['worker_uid'],allow_main=True)
         sock=endpoint_info(self.uid,m['gid'],main)
-        anchor=(STATE/'storage_thermal_recovery_required.json.scope').stat()
-        value=dict(contract=CONTRACT,uid=self.uid,gid=m['gid'],unit=self.unit,deployment=str(path),manifest_sha256=mh,source=m['source'],worker_uid=m['worker_uid'],worker_gid=m['worker_gid'],record_sha256=sha(raw),unit_sha256=sha(unit),enabled=p['UnitFileState'],main=main,socket=sock,anchor=[anchor.st_dev,anchor.st_ino],journal_sha256=sha(journal()))
+        anchor, persistent = anchor_binding()
+        value=dict(contract=CONTRACT,uid=self.uid,gid=m['gid'],unit=self.unit,deployment=str(path),manifest_sha256=mh,source=m['source'],worker_uid=m['worker_uid'],worker_gid=m['worker_gid'],record_sha256=sha(raw),unit_sha256=sha(unit),enabled=p['UnitFileState'],main=main,socket=sock,anchor=anchor,anchor_identity=persistent,journal_sha256=sha(journal()))
         evidence=(json.dumps(value,sort_keys=True,indent=2)+'\n').encode()
         return dict(status='REVIEW_REQUIRED',approval_sha256=sha(evidence),deployment=value)
 
@@ -578,8 +699,8 @@ class Migration:
         raw=read(fragment,65536);require(raw==historical_unit(),'historical unit bytes differ from reviewed command')
         no_alternate_unit(self.unit,path)
         main=quiescent(self.unit,path,None,allow_main=True,historical=True)
-        sock=endpoint_info(self.uid,m['gid'],main);anchor=(STATE/'storage_thermal_recovery_required.json.scope').stat()
-        value=dict(contract=CONTRACT,uid=self.uid,gid=m['gid'],unit=self.unit,deployment=str(path),manifest_sha256=mh,source=m['source'],worker_uid=None,worker_gid=None,ownership_model='historical-cgroup-and-pinned-inodes',shutdown_policy=policy,historical_ea60=True,record_absent=True,record_sha256=sha(ABSENT_RECORD),unit_sha256=sha(raw),enabled='transient',main=main,socket=sock,anchor=[anchor.st_dev,anchor.st_ino],journal_sha256=sha(journal()))
+        sock=endpoint_info(self.uid,m['gid'],main);anchor, persistent = anchor_binding()
+        value=dict(contract=CONTRACT,uid=self.uid,gid=m['gid'],unit=self.unit,deployment=str(path),manifest_sha256=mh,source=m['source'],worker_uid=None,worker_gid=None,ownership_model='historical-cgroup-and-pinned-inodes',shutdown_policy=policy,historical_ea60=True,record_absent=True,record_sha256=sha(ABSENT_RECORD),unit_sha256=sha(raw),enabled='transient',main=main,socket=sock,anchor=anchor,anchor_identity=persistent,journal_sha256=sha(journal()))
         evidence=(json.dumps(value,sort_keys=True,indent=2)+'\n').encode()
         return dict(status='REVIEW_REQUIRED',approval_sha256=sha(evidence),deployment=value)
 
@@ -643,8 +764,9 @@ class Migration:
         require(sha(read(d/'original-record.json'))==v['record_sha256']and sha(read(d/'original-unit'))==v['unit_sha256'],'transaction archive changed')
         require(bool(v.get('historical_ea60'))==self.historical_ea60,'explicit historical mode must match the transaction')
         m,h=(historical_deployment if self.historical_ea60 else deployment)(Path(v['deployment']),self.uid);require(h==v['manifest_sha256'],'preserved legacy deployment changed')
-        anchor=(STATE/'storage_thermal_recovery_required.json.scope').stat()
-        require([anchor.st_dev,anchor.st_ino]==v['anchor'],'canonical anchor replaced since approval')
+        live, persistent = anchor_binding(persistent='anchor_identity' in v)
+        require(live == v['anchor'] and ('anchor_identity' not in v or persistent == v['anchor_identity']),
+                'canonical anchor replaced since approval')
         no_alternate_unit(self.unit,Path(v['deployment']))
         self._policy(properties(self.unit),v,allow_pending=True)
         return v,t
@@ -737,15 +859,30 @@ class Migration:
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--inspect',type=int);p.add_argument('--retire',type=int);p.add_argument('--rollback',type=int);p.add_argument('--approve-sha256');p.add_argument('--historical-ea60',action='store_true');a=p.parse_args()
+    p = argparse.ArgumentParser(description=__doc__)
+    commands = p.add_mutually_exclusive_group(required=True)
+    for option in ('inspect', 'retire', 'rollback', 'inspect-anchor-reattestation', 'reattest-anchor'):
+        commands.add_argument('--' + option, type=int)
+    p.add_argument('--approve-sha256')
+    p.add_argument('--historical-ea60', action='store_true')
+    a = p.parse_args()
     require(os.getuid()==0,'explicit administrator invocation required; no automatic elevation')
     trusted(Path(__file__).absolute());trusted(Path(sys.executable).resolve())
     require(Path(sys.executable).resolve()==Path('/usr/bin/python3').resolve()and sys.flags.isolated and sys.dont_write_bytecode,'use trusted OS Python -I -B')
-    require(sum(x is not None for x in (a.inspect,a.retire,a.rollback))==1,'select one operation')
-    if a.inspect is not None:require(a.approve_sha256 is None,'inspection does not approve a transition');v=Migration(a.inspect,historical_ea60=a.historical_ea60).inspect()
-    elif a.retire is not None:v=Migration(a.retire,historical_ea60=a.historical_ea60).retire(a.approve_sha256)
-    else:v=Migration(a.rollback,historical_ea60=a.historical_ea60).rollback(a.approve_sha256)
-    print(json.dumps(v,indent=2))
+    if a.inspect is not None or a.inspect_anchor_reattestation is not None:
+        require(a.approve_sha256 is None, 'inspection does not approve a transition')
+    if a.inspect_anchor_reattestation is not None:
+        v = anchor_reattestation(a.inspect_anchor_reattestation)
+    elif a.reattest_anchor is not None:
+        require(a.approve_sha256 is not None, 'separately reviewed approval SHA-256 required')
+        v = anchor_reattestation(a.reattest_anchor, a.approve_sha256)
+    elif a.inspect is not None:
+        v = Migration(a.inspect, historical_ea60=a.historical_ea60).inspect()
+    elif a.retire is not None:
+        v = Migration(a.retire, historical_ea60=a.historical_ea60).retire(a.approve_sha256)
+    else:
+        v = Migration(a.rollback, historical_ea60=a.historical_ea60).rollback(a.approve_sha256)
+    print(json.dumps(v, indent=2))
 
 
 if __name__=='__main__':

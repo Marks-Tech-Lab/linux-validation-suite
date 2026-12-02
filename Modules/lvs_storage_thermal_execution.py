@@ -9,6 +9,7 @@ from copy import deepcopy
 import json
 import signal
 import threading
+import traceback
 
 _PLANS = ContextVar('thermal_execution_plans', default=None)
 
@@ -34,6 +35,16 @@ def blocked(plan, reason):
                  preparation_required=False, commands=[], runnable_devices=[])
     value['reasons'] = list(value.get('reasons') or []) + [reason]
     return value
+
+
+def preparation_failure(plan, error, message):
+    if getattr(error, 'operator_reason', None):
+        message = error.operator_reason
+    elif 'recovery' in str(error).lower():
+        message = 'Recovery protection blocks Thermal Assist. Review diagnostics'
+    result = blocked(plan, message)
+    result.update(operator_reason=message, preparation_diagnostic=traceback.format_exc())
+    return result
 
 
 def release_preparation(profile):
@@ -94,12 +105,17 @@ def preparation_text(profile, plans):
                 rate = row.get('rate') or {}
                 lines.append(f"  {names.get(row['device_id'], row['device_id'])}: planned {rate.get('effective_iops', 'unavailable')} IOPS / "
                              f"{rate.get('effective_bps', 'unavailable')} B/s (not achieved activity)")
+        if plan.get('operator_reason'):
+            lines.append('  ' + plan['operator_reason'])
+            continue
         reasons = list(plan.get('reasons') or [])
         if not backend_available:reasons += plan.get('backend', {}).get('reasons') or []
         reasons += [names.get(d['device_id'], d['device_id']) + ': ' + '; '.join(d.get('reasons') or [])
                     for d in plan.get('devices', []) if d.get('selected') and d.get('reasons')]
         if not plan:reasons.append('No final preparation result for this effective configuration.')
         lines.extend('  ' + reason for reason in dict.fromkeys(reasons))
+    if diagnostics := getattr(profile, '_thermal_preparation_diagnostics', None):
+        lines.append(f'Diagnostics: {diagnostics}')
     lines += ['Continue approves only the listed eligible subset, subject to existing coverage consent, '
               'final admission and revalidation. No new system or unmonitored authorization is granted.',
               'Workload limits do not bound all initialization, kernel or other application I/O.',
@@ -138,6 +154,8 @@ def confirmation_summary(profile, plans):
                 else:
                     reason = 'Preparation unavailable'
             lines.append(f'{label} — {reason}.')
+    if lines and (diagnostics := getattr(profile, '_thermal_preparation_diagnostics', None)):
+        lines.append(f'Diagnostics: {diagnostics}')
     return '\n'.join(lines)
 
 
@@ -182,9 +200,10 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
                 plans[key(stage)] = inspect(config)
                 plans[key(stage)]['requires_consent'] = False
             except (OSError, ValueError, RuntimeError) as exc:
-                plans[key(stage)] = blocked(dict(configuration=config.to_dict(),
+                plans[key(stage)] = preparation_failure(dict(configuration=config.to_dict(),
                     devices=[], targets=[], selected_devices=[], blocked_devices=[],
-                    backend=dict(status='unavailable'), requires_consent=False), str(exc))
+                    backend=dict(status='unavailable'), requires_consent=False), exc,
+                    'Thermal Assist prerequisites could not be verified. Review diagnostics')
     ready = any(p.get('status') in {'READY', 'DEFERRED'} for p in plans.values())
     startup=any(p.get('on_demand_startup')for p in plans.values());approval=None;lease=None
     if ready and session_only:
@@ -203,11 +222,11 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
                     operator_reason = 'LVS source changed; restart LVS to authorize again'
             except (OSError, ValueError, KeyError, RuntimeError) as exc:
                 operator_reason = 'A verified LVS checkout is required for privileged Thermal Assist'
-                diagnostic = str(exc)
+                diagnostic = traceback.format_exc()
         if operator_reason:
             plans = {
-                identity: dict(blocked(plan, diagnostic if isinstance(diagnostic, str) and diagnostic else operator_reason),
-                               operator_reason=operator_reason)
+                identity: dict(blocked(plan, operator_reason), operator_reason=operator_reason,
+                               preparation_diagnostic=diagnostic)
                 if plan.get('status') in {'READY', 'DEFERRED'} else plan
                 for identity, plan in plans.items()
             }
@@ -216,7 +235,7 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
         check_cancel()
         try:
             status('Verifying Thermal Assist source and tools…')
-            from .lvs_storage_thermal_transient import prepare_candidate, approval_text, PreparationUnavailable
+            from .lvs_storage_thermal_transient import prepare_candidate, approval_text
             previous = getattr(manager, 'thermal_approved_candidate', None)
             approval = prepare_candidate(previous=previous) if isinstance(previous, dict) else prepare_candidate()
             if manager is None:raise ValueError('Privilege manager unavailable')
@@ -226,13 +245,13 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
             else:
                 manager.thermal_source_approval = approval_text(approval)
         except (OSError, ValueError, RuntimeError) as exc:
-            plans = {k: dict(blocked(p, str(exc)), operator_reason=exc.operator_reason)
-                     if isinstance(exc, PreparationUnavailable) else blocked(p, str(exc))
-                     for k, p in plans.items()}
+            plans = {k: preparation_failure(p, exc, 'Thermal Assist source or tools could not be verified. Review diagnostics')
+                     if p.get('status') in {'READY', 'DEFERRED'} else p for k, p in plans.items()}
             ready = False
     authorized = False
     reason = 'Thermal Assist execution authorization unavailable or declined'
     unavailable = None
+    diagnostic = ''
     if ready:
         try:
             from .lvs_storage_thermal_transient import approval_identity
@@ -254,7 +273,9 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
             if authorized:
                 manager.start_keepalive()
         except (OSError, RuntimeError) as exc:
-            reason = 'Thermal Assist authorization unavailable: ' + str(exc)
+            authorized = False
+            reason = 'Thermal Assist authorization unavailable. Review diagnostics'
+            diagnostic = traceback.format_exc()
     if authorized and startup:
         check_cancel()
         interrupted = False
@@ -273,8 +294,11 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
             lease=start_and_hold(approval)
             profile._thermal_execution_preparation = dict(lease=lease)
         except (OSError,ValueError,RuntimeError)as exc:
-            authorized=False;reason=str(exc)
-            unavailable = getattr(exc, 'operator_reason', None)
+            authorized = False
+            failure = preparation_failure({}, exc, 'The protected Thermal Assist helper could not start. Review diagnostics')
+            reason = failure['operator_reason']
+            diagnostic = failure['preparation_diagnostic']
+            unavailable = reason
         finally:
             if previous_handler is not None:
                 signal.signal(signal.SIGINT, previous_handler)
@@ -293,6 +317,8 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
             plans[identity] = blocked(plans[identity], reason)
             if unavailable:
                 plans[identity]['operator_reason'] = unavailable
+            if diagnostic:
+                plans[identity]['preparation_diagnostic'] = diagnostic
             continue
         try:
             options = {'expected_runtime': approval, 'generation': lease.generation if lease else None} if session_only else {}
@@ -319,14 +345,17 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
                 plans[identity].get('status') == 'READY' and
                 stage_config(stage).monitoring == 'approved_unmonitored')
         except (OSError, ValueError, RuntimeError) as exc:
-            plans[key(stage)] = blocked(plans.get(identity, {}), str(exc))
+            plans[key(stage)] = preparation_failure(plans.get(identity, {}), exc,
+                                                    'Thermal Assist readiness could not be verified. Review diagnostics')
     plans = {identity: plans[identity] for identity in schedule(profile) if identity is not None}
     if authorized and lease is None and any(p.get('status')=='READY'and(p.get('installed_runtime')or{}).get('runtime_mode')=='lvs.thermal.transient.data.v1'for p in plans.values()):
         try:
             from .lvs_storage_thermal_transient import Hold
             lease=Hold()
             profile._thermal_execution_preparation = dict(lease=lease)
-        except OSError as exc:plans={k:blocked(p,str(exc))for k,p in plans.items()}
+        except OSError as exc:
+            plans = {k: preparation_failure(p, exc, 'Thermal Assist readiness expired. Review diagnostics')
+                     for k, p in plans.items()}
     if lease is not None and not any(p.get('status')=='READY'for p in plans.values()):
         lease.close();lease=None  # unavailable storage must not pin an idle root helper
         profile.__dict__.pop('_thermal_execution_preparation', None)
