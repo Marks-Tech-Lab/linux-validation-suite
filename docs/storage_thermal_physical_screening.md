@@ -1,6 +1,9 @@
 # Stage 2B-5: supported internal data-drive screening preparation
 
-**Prepared for review only. No physical workload has been authorized or run.**
+The [90-second bounded integrated functional trial](storage_thermal_stage2b5_functional_acceptance.md)
+is accepted within its recorded scope. The controlled workload screens in this
+procedure require separate approval. Matched completed-work interference uses
+[the paired campaign protocol](primary_completed_work.md#stage-2b-5-matched-offon-campaign).
 The raw-device and existing-file active-access NO-GO findings remain unchanged.
 This procedure supports one positively identified internal non-system data drive,
 mounted or unmounted, under an approved exclusive or experimental shared read-only

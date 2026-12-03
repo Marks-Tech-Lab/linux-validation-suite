@@ -132,3 +132,43 @@ compiled and 65 integration imports passed. The final CPU/RAM helpers and shared
 publisher compiled for AArch64; native x86-64 safety, documentation, import-cycle
 and whitespace checks passed. Seven Thermal Assist profiles/41 stages and all
 protected artifacts remain unchanged.
+
+## Stage 2B-5 matched OFF/ON campaign
+
+The next physical campaign screens for primary interference at the already
+qualified low-rate Samsung setting. Use three adjacent pairs ordered OFF/ON,
+ON/OFF, OFF/ON, with one 90-second stage per run and no automatic retry.
+Balancing both orders and repeating the first order checks for a first-order
+carryover or drift before investing in a larger matrix. This sample cannot
+establish a population-wide interference bound.
+
+Resolve identical native SSE2 FP32 CPU and verified native RAM primary commands
+for both arms. Pin and record CPU affinity, worker counts, actual RAM bytes,
+native executable hashes and the CPU power policy. Apply 15-second start and
+end trims consistently. Require complete native verification, with all workers
+represented and at least 80% of the trimmed interval observed per thread.
+Record matched starting conditions (drive maximum within 2°C and CPU package
+within 3°C across the campaign), unchanged cooling and ambient conditions, and
+at least 30 seconds of comparable target baseline. Keep baseline data reads
+within 5% of the auxiliary IOPS and byte-rate caps, with no recorded mutations
+or flushes. Preserve time series and assess burstiness, host load and carryover
+before interpreting a pair.
+
+ON uses exactly the functional trial's one-drive read-only settings, with
+authoritative readiness, continuous required monitoring, live temperature
+limits and confirmed revocation and cleanup. Require worker activity spanning
+the trimmed primary window and reconcile its authenticated counters against
+independent whole-device observations. OFF leaves Thermal Assist disabled.
+Use the same observer and reporting path for both arms.
+
+Report paired changes in verified CPU iterations/s and RAM readback bytes/s
+separately. Compute host busy percentage from comparable in-window Linux CPU
+tick counters and report paired percentage-point differences alongside CPU
+seconds and relative differences. Investigate primary losses of 2% or more or
+host busy increases of 5 percentage points or more. Retain adverse pairs even
+when the median is below a trigger. Treat order effects, conflicting pairs,
+variable controls, insufficient coverage or results near a trigger as
+inconclusive. A fourth reverse-order pair is a possible separately approved
+extension. Missing readiness or evidence and safety stops end the campaign.
+No result at this setting qualifies a higher intensity, a longer duration or
+another target.
