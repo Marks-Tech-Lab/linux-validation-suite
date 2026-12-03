@@ -76,7 +76,11 @@ def run_thermal_audit_matrix_checks():
     case('root_failure',['failure'],'known failure')
     # Tolerance boundaries, with raw times intentionally synthetic.
     for delta,expected in [(.049,'COMPLETED'),(.051,'ERROR')]:
-     def bound(p,a,delta=delta):p['devices'][0]['fio_activity']['active_seconds']=120+delta
+     def bound(p,a,delta=delta):
+      device=p['devices'][0];active=120+delta
+      device['fio_activity'].update(active_seconds=active,
+                                    achieved_iops=device['read_ios']/active,
+                                    achieved_bps=device['read_bytes']/active)
      cases.append(('activity_boundary_'+str(delta),bound,expected))
     def fail_notrun(p,a):
      p.update(verdict='BLOCKED',requested=False,execution_started=False,executed_devices=[]);p['devices'][0].update(exit_code=7,state='failed',read_ios=15,read_bytes=15*65536)
@@ -169,6 +173,12 @@ def run_thermal_audit_matrix_checks():
     def slower(p,a):
      p['devices'][0].update(read_ios=60,read_bytes=60*65536,fio_activity=dict(active_seconds=120,achieved_iops=.5,achieved_bps=.5*65536))
     cases.append(('valid_slower_throughput',slower,'COMPLETED'))
+    case('inconsistent_achieved_iops',['devices',0,'fio_activity','achieved_iops'],16)
+    case('inconsistent_achieved_bandwidth',['devices',0,'fio_activity','achieved_bps'],1048576)
+    case('non_numeric_achieved_iops',['devices',0,'fio_activity','achieved_iops'],'15')
+    case('non_finite_achieved_bandwidth',['devices',0,'fio_activity','achieved_bps'],float('inf'))
+    case('incomplete_achieved_pair',['devices',0,'fio_activity','achieved_bps'],DELETE)
+    case('legacy_runtime_only',['devices',0,'fio_activity'],{'active_seconds':120},'COMPLETED')
     def authorized_lower(p,a):
      p['configuration']['intensity_percent']=25
      p['readiness']['configuration']=copy.deepcopy(p['configuration'])

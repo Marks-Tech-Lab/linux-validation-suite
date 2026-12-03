@@ -14,7 +14,10 @@ import subprocess
 import time
 from uuid import uuid4
 
-from .lvs_storage_thermal import ThermalConfig, ThermalDevice, ThermalResult, pilot_rate, readiness, result_successful, ThermalAdmissionEnded
+from .lvs_storage_thermal import (
+    ThermalAdmissionEnded, ThermalConfig, ThermalDevice, ThermalResult,
+    fio_rate_summary, pilot_rate, readiness, result_successful,
+)
 from .lvs_storage_thermal_backend import capability, guard_command, guard_environment, executable_identity
 from .lvs_storage_thermal_launch import OwnedProcess, group_gone
 from .lvs_storage_thermal_targets import ThermalTargets, selected, temperature
@@ -576,9 +579,8 @@ class ThermalRunner:
         lines=[f"Storage Thermal Assist: {result['verdict']}",
                f"Requested {len(result['requested_devices'])}; executed {len(result['executed_devices'])}; blocked {len(result['blocked_devices'])}"]
         for r in result['devices']:
-            seconds=(r['ended_monotonic'] or 0)-(r['started_monotonic'] or 0)
             lines.append(f"{r['device_id']}: {r['state']}; {r['read_ios']} reads / {r['read_bytes']} bytes; "
-                         f"{r['read_ios']/seconds if seconds>0 else 0:.2f} IOPS over observed process interval; "
+                         f"{fio_rate_summary(r)} "
                          f"peak {r.get('temperature_peak_c')} C; cleanup={r['cleanup_confirmed']}; {r['stop_reason']}")
         lines.append('Read activity is not storage-integrity verification or accepted heating effectiveness.')
         return '\n'.join(lines)

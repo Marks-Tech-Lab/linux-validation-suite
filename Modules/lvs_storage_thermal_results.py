@@ -523,6 +523,7 @@ def summarize_run(windows, *, run_dir=None):
 
 
 def summary_text(summary):
+    from .lvs_storage_thermal import fio_rate_summary
     lines=[f"Storage Thermal Assist (independent auxiliary): {summary['auxiliary_outcome']}",
            'Does not determine CPU/GPU/RAM validation PASS/FAIL.']
     for stage in summary['stages']:
@@ -530,6 +531,8 @@ def summary_text(summary):
         lines.append(f"{stage['display_name']}: {r['auxiliary_outcome']}; exercised {len(r['coverage']['exercised'])} drive(s)")
         for d in r['drive_outcomes']:
             e=d['execution'];lines.append(f"  {d['device_id']}: {d['auxiliary_outcome']}; reads={e.get('read_ios',0)}; bytes={e.get('read_bytes',0)}; peak={e.get('temperature_peak_c')} C; reasons={d['reasons']}; stop={e.get('stop_reason','')}")
+            if e.get('fio_activity') or e.get('read_ios'):
+                lines.append('    ' + fio_rate_summary(e))
         if r.get('failure'):lines.append('  '+r['failure'])
         lines.extend('  Evidence error: '+e for e in (r.get('evidence_errors') or []))
         lines.extend('  '+s for s in (r.get('reasons') or []))

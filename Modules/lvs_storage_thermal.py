@@ -252,6 +252,37 @@ TIMING_OBSERVATION_TOLERANCE = 0.1
 SUCCESSFUL_EXIT_GRACE = 5.0  # existing runner completion timeout
 
 
+def fio_observed_rates(record):
+    """Derive achieved rates from final fio counters and its own active interval."""
+    activity = record.get('fio_activity')
+    active = activity.get('active_seconds') if isinstance(activity, dict) else None
+    ios, size = record.get('read_ios'), record.get('read_bytes')
+    if (type(active) not in (int, float) or active <= 0
+            or any(type(count) is not int or count < 0 for count in (ios, size))):
+        return None
+    try:
+        rates = (ios / active, size / active)
+        if math.isfinite(active) and all(math.isfinite(rate) for rate in rates):
+            return rates
+    except OverflowError:
+        pass
+    return None
+
+
+def fio_rate_summary(record):
+    """Keep planned workload and measured activity distinct in operator results."""
+    planned = record.get('effective_rate')
+    planned = planned if isinstance(planned, dict) else {}
+    effective_iops, effective_bps = planned.get('effective_iops'), planned.get('effective_bps')
+    text = (f'Planned {effective_iops} IOPS / {effective_bps} B/s' if
+            type(effective_iops) is int and type(effective_bps) is int else 'Planned rate unavailable')
+    rates = fio_observed_rates(record)
+    if rates is None:
+        return text + '. Achieved fio rate unavailable.'
+    active = record['fio_activity']['active_seconds']
+    return text + f'. Achieved {rates[0]:.2f} IOPS / {rates[1]:.2f} B/s over {active:.3f} s of fio activity.'
+
+
 def device_timing_errors(record, configured_seconds=None, context=None, observed_ns=None, closed_ns=None, admission_ns=None):
     errors=[]
     def finite(v):return type(v) in (int,float) and math.isfinite(v)
@@ -272,6 +303,21 @@ def device_timing_errors(record, configured_seconds=None, context=None, observed
         if active>end-earliest+TIMING_OBSERVATION_TOLERANCE:errors.append('fio runtime exceeds observed worker lifetime')
         if configured_seconds is not None and (not finite(configured_seconds) or active<configured_seconds):
             errors.append('fio runtime does not complete effective configured duration')
+    # Older evidence may contain only active_seconds. When a producer supplies
+    # achieved rates, both must agree with the independent counters and runtime.
+    fields = ('achieved_iops', 'achieved_bps')
+    if isinstance(activity, dict) and any(field in activity for field in fields):
+        rates = fio_observed_rates(record)
+        try:
+            consistent = rates is not None and all(
+                type(activity.get(field)) in (int, float)
+                and math.isclose(activity[field], expected, rel_tol=1e-9)
+                for field, expected in zip(fields, rates)
+            )
+        except OverflowError:
+            consistent = False
+        if not consistent:
+            errors.append('Achieved fio rates disagree with final read counters or active runtime')
     if record.get('duration_completed') is not True:errors.append('Duration completion not established')
     if context is not None:
         low,high=context['started_ns']/1e9,context['deadline_ns']/1e9

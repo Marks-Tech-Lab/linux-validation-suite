@@ -1,0 +1,90 @@
+# Stage 2B-5 calibration and qualification sequence
+
+The bounded integrated functional trial and earlier scoped physical milestones
+remain accepted. The later mounted-drive completed-work pair remains diagnostic.
+The representative reciprocal screen can run when a supported target and
+repeatable baselines are available. The strict heating pilot can proceed
+independently when its own prerequisites are met.
+
+## Report planned and measured rates separately
+
+The configured percentage selects a fraction of the provisional class ceilings
+after accounting for read size. The planner floors to whole IOPS. It rejects a
+positive sub-IOPS request without rounding it up. It applies explicit per-drive
+overrides and checks aggregate IOPS, bandwidth, memory and descriptor limits
+against the resolved plan. A percentage is an input to workload planning.
+It does not represent device utilization, achieved throughput or expected
+temperature rise.
+
+Use final completed fio reads and bytes divided by the recorded fio read
+runtime to calculate achieved IOPS and throughput. Process lifetime includes
+startup and shutdown. Whole-device counters also include unrelated storage
+activity and observe block-layer requests. Both are useful observations with
+different scopes. Reports now display the authorized planned rate and achieved
+fio rate separately. Terminal validation checks supplied achieved rates
+against the final counters and runtime. Historical records with only an active
+interval can still be read. Internally consistent results below the planned
+rate remain visible for calibration and investigation.
+
+At 64 KiB the current software policy resolves these illustrative inputs as
+follows. These values are planning references with no authorization for a run.
+
+| Media class | 25% IOPS / MiB/s | 50% IOPS / MiB/s |
+| --- | ---: | ---: |
+| HDD | 7 / 0.4375 | 15 / 0.9375 |
+| SATA/SAS SSD | 32 / 2 | 64 / 4 |
+| Supported NVMe | 64 / 4 | 128 / 8 |
+
+## Order of remaining physical work
+
+1. Qualify a controlled non-system internal data target on supported Linux
+   with checkout, build, results, observer output and protected runtime and
+   recovery on non-target storage. Record device location, identity, firmware,
+   airflow and sensor set. A spare partition on a busy namespace shares its
+   physical backing. Keep the established access and eligibility rules for
+   each media class, including the inactive-HDD restriction for exclusive
+   access and required monitoring for experimental shared read-only access.
+   The representative mounted-drive screen and the strict work may use
+   different targets. Record each scope independently.
+2. Compare an equal monitored-idle sham with one separately approved 8 IOPS
+   heating exposure using the existing observer and protected executor.
+   Retain stable pre-arm intervals, contemporaneous ambient readings, a
+   worker-aligned fixed terminal window, and cooling observations. Use
+   the strict background checks. Treat uncertain sensor coverage, a
+   continuing temperature rise, or missing recovery observations as open
+   evidence. Reuse the accepted guard and cleanup evidence. A longer
+   exposure still requires explicit approval.
+3. Add one independently approved percentage point at a time. For example,
+   the current NVMe policy resolves 6% at 64 KiB to 15 IOPS and 983,040 B/s.
+   Consider that point only after reviewing the 8 IOPS result and cooling.
+   Compare measured rate, matched temperature rise and recovery. Do not
+   extrapolate the response across media, airflow or the percentage scale.
+4. Qualify sustained operation at the lowest informative rate first.
+   Compare early, middle and terminal fixed windows for thermal drift,
+   authenticated final worker rate, monitor coverage, observer/SSE2/RAM
+   overhead where measured, resource growth and terminal cleanup. The
+   protected monitor continues its frequent checks during longer runs.
+   Persisted progress can be less frequent on long runs, so use the
+   independent observer when the acceptance analysis calls for denser
+   coverage. Observer device counters cannot establish per-worker pacing.
+   Increase duration in separately approved steps with declared stopping
+   conditions and cooling time.
+5. Repeat scoped single-target characterization for HDD, SATA SSD and
+   another supported NVMe before scaling to simultaneous devices.
+   Move from one target to two, then a heterogeneous set. Reconcile each
+   authorized rate and the aggregate, staggered start times, coverage
+   and worker budgets, resource pressure, independent temperature stops,
+   descriptor reaping and durable recovery. Software budget tests can
+   exercise large synthetic sets. They establish arithmetic and denials,
+   without establishing physical concurrency or thermal scaling.
+6. Keep transient system-drive qualification on a separately authorized
+   disposable system. Requalify the actual temporary-identity boundary,
+   target and co-location proof, root topology and any separately approved
+   swap case, the post-exec confidentiality witness, admission revocation,
+   cleanup and interruption-to-ARMED recovery. Reuse prior fixture evidence
+   for its original scope. It cannot authorize selected-root physical
+   access through the transient data provider.
+
+Retain ordinary startup authorization and one informed run confirmation for any
+future physical procedure. Preserve the original evidence and stop for review
+when the measured environment cannot support the requested comparison.
