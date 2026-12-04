@@ -6,6 +6,28 @@ The representative reciprocal screen can run when a supported target and
 repeatable baselines are available. The strict heating pilot can proceed
 independently when its own prerequisites are met.
 
+## Dedicated bench HDD functional qualification
+
+Accepted on December 4, 2026 at production checkpoint
+`ddf3b586d9beedf2adc9d4b0d068534b38d581c3`. The dedicated Bazzite bench
+completed one 90-second Thermal Assist-only stage on the unmounted
+WL2000GSA6472E-1, serial `B9G50G9F`, WWN `0x5000cca222c24796`. Shared
+read-only work used 25% of the provisional HDD rate policy, yielding 7 IOPS,
+458,752 B/s, 64 KiB reads and QD1 with matching aggregate caps. The worker
+completed its 87-second allocation after stage startup. Fio recorded
+609 reads and 39,911,424 bytes in 87.001 seconds. Independent whole-device
+counters agreed, with zero observed writes, discards or flushes. Required
+monitoring recorded 38°C throughout against the 40°C warning and 45°C stop.
+Admission revocation, worker reaping and canonical CLEAN recovery were
+confirmed. The shared access contract and reduced worker window account for
+the auxiliary `COMPLETED_WITH_WARNINGS` result.
+
+The bench-local supervisor completed the campaign across SSH status timeouts.
+This acceptance covers the selected HDD, bench, access mode and bounded
+rate. The earlier interrupted run remains `STOPPED` and retains its
+cancellation evidence. Heating effectiveness, completed-work interference,
+sustained operation, and storage integrity remain open.
+
 ## Report planned and measured rates separately
 
 The configured percentage selects a fraction of the provisional class ceilings
