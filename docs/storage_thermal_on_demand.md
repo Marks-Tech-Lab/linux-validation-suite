@@ -88,10 +88,13 @@ The normal screen contains:
   cannot manufacture private run-local system authorization.
 - **Temperature protection**: Required. Existing legacy unmonitored intent is
   displayed honestly; the guided workflow cannot grant unmonitored approval.
+- **Emergency stop temperature**: Set a finite positive Celsius value before
+  execution. It persists with the profile and appears in the run review. The
+  same value protects each selected drive. A firmware threshold remains evidence.
 - **Advanced…**: explicit provider, automatic/manual aggregate budgets, custom
-  per-drive IOPS and MiB/s, read size in KiB, temperatures in °C and individual
-  per-drive percentage overrides. Optional rates
-  accept `auto`, sensor-derived thresholds `device`, and overrides `default`.
+  per-drive IOPS and MiB/s, read size in KiB, optional temperature warning and
+  individual percentage overrides. Optional rates accept `auto`, temperature
+  settings accept `unset`, and percentage overrides accept `default`.
   Choose individual drives before adding overrides; saved overrides can be cleared.
   Switching to Manual prompts for both caps together. Automatic budgets and
   percentage mode hide inactive rate fields. Custom mode starts at 1 IOPS

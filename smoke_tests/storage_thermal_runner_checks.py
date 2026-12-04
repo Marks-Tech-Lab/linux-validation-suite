@@ -17,6 +17,10 @@ from Modules.lvs_profile_report_artifacts import atomic_preflight_json
 from smoke_tests.storage_thermal_foundation_checks import compile_guard, rejects
 
 
+def configured_fixture(**values):
+    return ThermalConfig(**(dict(temperature_limit_c=75, temperature_warning_c=70) | values))
+
+
 class TopologyFixture:
     def __init__(self,root):
         self.root=Path(root);self.sys=self.root/'class';self.sys.mkdir()
@@ -50,7 +54,7 @@ def run_thermal_target_discovery_checks():
             rows=f.resolver.discover();assert rows[0]['eligible'],rows
             assert rows[0]['device_id']=='serial:sata:SERIAL-A'
             for group in ('all_internal','sata_sas','hdd'):
-                assert selected(rows[0],ThermalConfig(selection=group))
+                assert selected(rows[0],configured_fixture(selection=group))
             expected=deepcopy(rows[0]);(node/'device/serial').write_text('REPLACED')
             rejects(lambda:f.resolver.revalidate(expected))
             (node/'device/serial').write_text('SERIAL-A')
@@ -68,7 +72,7 @@ def run_thermal_target_discovery_checks():
         monitor=device/'hwmon/hwmon0';monitor.mkdir(parents=True);(f.hwmon/'hwmon0').symlink_to(monitor)
         for name,value in {'name':'drivetemp','temp1_input':'30000','temp1_crit':'60000','temp1_max':'50000','temp1_lcrit':'-10000'}.items():
             (monitor/name).write_text(value)
-        with patch('Modules.lvs_storage_thermal_targets.read_temperature_path',side_effect=AssertionError('passive discovery read a temperature')):
+        with patch('Modules.lvs_storage_thermal_targets.read_storage_temperature_path',side_effect=AssertionError('passive discovery read a temperature')):
             sensors=f.resolver.sensors(node)
         reading=temperature({'sensors':sensors})
         assert reading['value_c']==30 and reading['critical_c']==60 and reading['low_critical_c']==-10 and reading['complete']
@@ -76,8 +80,8 @@ def run_thermal_target_discovery_checks():
         f=TopologyFixture(root);f.disk('sda',transport='usb');f.disk('sdb',serial='SSD',rotating=0)
         rows=f.resolver.discover()
         usb=next(r for r in rows if r['transport']=='usb')
-        assert all(not selected(usb,ThermalConfig(selection=g)) for g in ('all_internal','sata_sas','nvme','hdd','ssd'))
-        assert selected(usb,ThermalConfig(selection='individual',device_ids=(usb['device_id'],))) and not usb['eligible']
+        assert all(not selected(usb,configured_fixture(selection=g)) for g in ('all_internal','sata_sas','nvme','hdd','ssd'))
+        assert selected(usb,configured_fixture(selection='individual',device_ids=(usb['device_id'],))) and not usb['eligible']
 
 
 def run_thermal_exclusive_open_checks():
@@ -171,7 +175,7 @@ class RunnerFixture:
 
 def run_thermal_supervisor_completion_checks():
     with tempfile.TemporaryDirectory() as root:
-        f=RunnerFixture(root,3);config=ThermalConfig(duration_seconds=1)
+        f=RunnerFixture(root,3);config=configured_fixture(duration_seconds=1)
         directory,result=f.run(config)
         assert result['verdict']=='PASS',result
         assert len(result['executed_devices'])==3 and all(r['cleanup_confirmed'] and r['terminal_published'] for r in result['devices'])
@@ -183,16 +187,16 @@ def run_thermal_supervisor_completion_checks():
     with tempfile.TemporaryDirectory() as root:
         f=RunnerFixture(root,28)
         for r in f.rows[24:]:r.update(eligible=False,reasons=['SSD/NVMe not approved'],drive_class='ssd')
-        plan=f.plan(ThermalConfig(duration_seconds=2))
+        plan=f.plan(configured_fixture(duration_seconds=2))
         assert len(plan['runnable_devices'])==24 and len(plan['blocked_devices'])==4 and plan['partial_coverage']
-        rejects(lambda:f.run(ThermalConfig(duration_seconds=2)))
-        _,result=f.run(ThermalConfig(duration_seconds=2),allow_partial=True)
+        rejects(lambda:f.run(configured_fixture(duration_seconds=2)))
+        _,result=f.run(configured_fixture(duration_seconds=2),allow_partial=True)
         assert result['verdict']=='WARN' and len(result['executed_devices'])==24
 
 
 def run_thermal_monitoring_and_approval_checks():
     with tempfile.TemporaryDirectory() as root:
-        f=RunnerFixture(root);f.temp=None;c=ThermalConfig(duration_seconds=1)
+        f=RunnerFixture(root);f.temp=None;c=configured_fixture(duration_seconds=1)
         assert f.plan(c)['status']=='BLOCKED'
         c=replace(c,monitoring='approved_unmonitored',unmonitored_approval='pending')
         c=approve_unmonitored(c,[f.rows[0]['device_id']],'explicit synthetic test')
@@ -202,20 +206,22 @@ def run_thermal_monitoring_and_approval_checks():
         _,result=f.run(c);assert result['verdict']=='WARN' and result['devices'][0]['temperature_status']=='unmonitored'
     with tempfile.TemporaryDirectory() as root:
         f=RunnerFixture(root);f.temp=65
-        assert f.plan(ThermalConfig())['status']=='BLOCKED'
+        assert f.plan(configured_fixture())['status']=='READY'
+        f.temp=75
+        assert f.plan(configured_fixture())['status']=='BLOCKED'
     with tempfile.TemporaryDirectory() as root:
         f=RunnerFixture(root)
         def control(jobs):
             if jobs:f.temp=None
             return []
-        _,result=f.run(ThermalConfig(duration_seconds=3),control=control)
+        _,result=f.run(configured_fixture(duration_seconds=3),control=control)
         assert result['verdict']=='FAIL' and 'temperature provider' in result['devices'][0]['stop_reason']
 
 
 def run_thermal_cancellation_and_race_checks():
     with tempfile.TemporaryDirectory() as root:
         f=RunnerFixture(root,2)
-        _,result=f.run(ThermalConfig(duration_seconds=2),control=lambda jobs:['wwn:fixture-0'] if jobs else [])
+        _,result=f.run(configured_fixture(duration_seconds=2),control=lambda jobs:['wwn:fixture-0'] if jobs else [])
         assert result['verdict']=='INCOMPLETE'
         assert result['devices'][0]['state']=='cancelled' and result['devices'][1]['state']=='completed'
     with tempfile.TemporaryDirectory() as root:
@@ -223,11 +229,11 @@ def run_thermal_cancellation_and_race_checks():
         def control(jobs):
             if jobs:f.rows[0]['identity']['size_bytes']=1
             return []
-        _,result=f.run(ThermalConfig(duration_seconds=8),control=control)
+        _,result=f.run(configured_fixture(duration_seconds=8),control=control)
         assert result['verdict']=='FAIL' and result['devices'][0]['safety_stop']
     with tempfile.TemporaryDirectory() as root:
         f=RunnerFixture(root);f.targets.open=lambda row:(_ for _ in ()).throw(PermissionError('permission changed'))
-        rejects(lambda:f.run(ThermalConfig(duration_seconds=1)))
+        rejects(lambda:f.run(configured_fixture(duration_seconds=1)))
         assert f.runner.last_preflight['status']=='BLOCKED' and not f.children
 
 
@@ -239,14 +245,14 @@ def run_thermal_persistence_and_ui_checks():
             if path.parent.name=='worker_results' and calls[str(path)]==1:raise OSError('transient publish error')
             atomic_preflight_json(path,payload)
         f.runner.publish=publish
-        _,result=f.run(ThermalConfig(duration_seconds=1));assert result['verdict']=='PASS'
+        _,result=f.run(configured_fixture(duration_seconds=1));assert result['verdict']=='PASS'
     with tempfile.TemporaryDirectory() as root:
         f=RunnerFixture(root)
         def publish(path,payload):
             if path.name=='storage_thermal_manifest.json' and payload.get('parent_finalization_complete'):raise OSError('final commit failed')
             atomic_preflight_json(path,payload)
         f.runner.publish=publish
-        try:f.run(ThermalConfig(duration_seconds=1))
+        try:f.run(configured_fixture(duration_seconds=1))
         except OSError:pass
         else:raise AssertionError('failed final publication returned success')
         manifest=json.loads(next((Path(root)/'outputs').glob('*/storage_thermal_manifest.json')).read_text())
@@ -258,18 +264,17 @@ def run_thermal_persistence_and_ui_checks():
     from lvs_storage_thermal_assist import ThermalMenu
     from Modules.lvs_environment_ui import EnvironmentScreens
     choices=iter(['3','40','20','4','60','8']);output=[]
-    menu=ThermalMenu(None,ThermalConfig(),'/not-used',EnvironmentScreens(ask=lambda _:next(choices),output=output.append,stdin=io.StringIO(),stdout=io.StringIO()))
+    menu=ThermalMenu(None,configured_fixture(),'/not-used',EnvironmentScreens(ask=lambda _:next(choices),output=output.append,stdin=io.StringIO(),stdout=io.StringIO()))
     menu.run();assert menu.config.intensity_percent==40 and menu.config.system_intensity_percent==20 and menu.config.duration_seconds==60
     assert not any('\x1b' in v for v in output)
     script='''import os,signal,sys
-from smoke_tests.storage_thermal_runner_checks import RunnerFixture
-from Modules.lvs_storage_thermal import ThermalConfig
+from smoke_tests.storage_thermal_runner_checks import RunnerFixture, configured_fixture
 f=RunnerFixture(sys.argv[1]); sent=False
 def control(jobs):
  global sent
  if jobs and not sent:sent=True;os.kill(os.getpid(),signal.SIGHUP)
  return []
-_,result=f.run(ThermalConfig(duration_seconds=2),control=control)
+_,result=f.run(configured_fixture(duration_seconds=2),control=control)
 assert result['verdict']=='INCOMPLETE' and result['devices'][0]['cleanup_confirmed']
 '''
     with tempfile.TemporaryDirectory(prefix='lvs-hup-regression-') as directory:
@@ -278,7 +283,7 @@ assert result['verdict']=='INCOMPLETE' and result['devices'][0]['cleanup_confirm
     with tempfile.TemporaryDirectory() as directory:
         f=RunnerFixture(directory);prompts=[];outputs=[]
         def cancel(prompt):prompts.append(prompt);return ''
-        menu=ThermalMenu(f.runner,ThermalConfig(duration_seconds=1),Path(directory)/'ui',
+        menu=ThermalMenu(f.runner,configured_fixture(duration_seconds=1),Path(directory)/'ui',
                          EnvironmentScreens(ask=cancel,output=outputs.append,stdin=io.StringIO(),stdout=io.StringIO()),recovery_marker=Path(directory)/'recovery')
         with patch('Modules.lvs_storage_thermal_runner.capability',return_value=f.backend):menu.start()
         assert prompts==['Choose [2]: '] and not f.children
@@ -299,18 +304,18 @@ def run_thermal_io_and_cleanup_failure_checks():
             stream.write(json.dumps(dict(jobs=[dict(read=dict(total_ios=0,io_bytes=0,runtime=0),write=dict(total_ios=0),trim=dict(total_ios=0),error=5)])).encode());stream.flush()
             return p
         f.runner.popen=io_error
-        _,result=f.run(ThermalConfig(duration_seconds=2))
+        _,result=f.run(configured_fixture(duration_seconds=2))
         assert result['verdict']=='FAIL' and result['devices'][0]['errors']==5
     with tempfile.TemporaryDirectory() as root:
         f=RunnerFixture(root);original=f.popen
         def stuck(args,**kwargs):
             p=original(args,**kwargs);p.poll=lambda:None;return p
         f.runner.popen=stuck
-        _,result=f.run(ThermalConfig(duration_seconds=1))
+        _,result=f.run(configured_fixture(duration_seconds=1))
         r=result['devices'][0]
         assert result['verdict']=='INCOMPLETE' and r['forced_kill'] and not r['cleanup_confirmed'] and r['outstanding_descriptors']==1
         try:
-            try:f.run(ThermalConfig(duration_seconds=1))
+            try:f.run(configured_fixture(duration_seconds=1))
             except RuntimeError:pass
             else:raise AssertionError('unconfirmed ownership was silently reused')
         finally:
@@ -319,20 +324,20 @@ def run_thermal_io_and_cleanup_failure_checks():
 
 def run_thermal_reporting_and_resource_checks():
     with tempfile.TemporaryDirectory() as root:
-        f=RunnerFixture(root);f.temp=52
-        _,result=f.run(ThermalConfig(duration_seconds=1))
+        f=RunnerFixture(root);f.temp=71
+        _,result=f.run(configured_fixture(duration_seconds=1))
         assert result['verdict']=='WARN' and result['devices'][0]['temperature_warning']
-        assert result['devices'][0]['temperature_end_c']==52
+        assert result['devices'][0]['temperature_end_c']==71
     with tempfile.TemporaryDirectory() as root:
         f=RunnerFixture(root,24);f.runner.budget=lambda:dict(memory_budget=1024,memory_available=2048,fd_limit=1024)
-        assert f.plan(ThermalConfig())['status']=='BLOCKED'
+        assert f.plan(configured_fixture())['status']=='BLOCKED'
         f.runner.budget=lambda:dict(memory_budget=2**30,memory_available=2**30,fd_limit=36)
-        assert f.plan(ThermalConfig())['status']=='BLOCKED'
+        assert f.plan(configured_fixture())['status']=='BLOCKED'
     with tempfile.TemporaryDirectory() as root:
         f=RunnerFixture(root)
         def publish(path,payload):
             if path.parent.name=='worker_results':raise OSError('terminal persistence unavailable')
             atomic_preflight_json(path,payload)
         f.runner.publish=publish
-        _,result=f.run(ThermalConfig(duration_seconds=1))
+        _,result=f.run(configured_fixture(duration_seconds=1))
         assert result['verdict']=='INCOMPLETE' and not result['devices'][0]['terminal_published']

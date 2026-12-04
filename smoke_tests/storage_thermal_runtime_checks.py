@@ -116,7 +116,8 @@ def run_installed_runtime_final_observation_checks():
             assert f.children and all(p.returncode is not None for p in f.children.values())
             seen.append('temperature');return temperature(row)
         f.runner.final_revalidator=final;f.runner.final_temperature=final_temperature
-        _,result=f.run(ThermalConfig(duration_seconds=3),control=lambda jobs:['all'] if jobs and f.clock()>.3 else [])
+        _,result=f.run(ThermalConfig(duration_seconds=3,temperature_limit_c=75),
+                       control=lambda jobs:['all'] if jobs and f.clock()>.3 else [])
         d=result['devices'][0]
         assert seen==['identity','temperature']
         assert d['state']=='cancelled' and d['errors']==0 and d['identity_unchanged'] and d['provenance_confirmed']
@@ -133,7 +134,7 @@ def run_installed_runtime_final_observation_checks():
             return original(row)
         f.runner.temperature=live_temperature
         f.runner.final_temperature=lambda row:(seen.append('final') or original(row))
-        _,result=f.run(ThermalConfig(duration_seconds=3))
+        _,result=f.run(ThermalConfig(duration_seconds=3,temperature_limit_c=75))
         d=result['devices'][0]
         assert seen==['final'] and d['state']=='cancelled',result
         assert d['exit_code']==-15 and d['errors']==0 and d['cleanup_confirmed'],result

@@ -229,6 +229,6 @@ if __name__=='__main__':
     elif sys.argv[1]=='--blocked-client':
         from Modules.lvs_storage_thermal import ThermalConfig
         from Modules.lvs_storage_thermal_runtime import preview
-        result=preview(ThermalConfig(access_mode='shared_readonly_opt_in',selection='individual',device_ids=[sys.argv[2]],aggregate_iops_limit=128,aggregate_bps_limit=8388608))
+        result=preview(ThermalConfig(access_mode='shared_readonly_opt_in',selection='individual',device_ids=[sys.argv[2]],aggregate_iops_limit=128,aggregate_bps_limit=8388608,temperature_limit_c=60))
         assert result['status']=='BLOCKED',result
     else:raise ValueError('unknown sealed client operation')

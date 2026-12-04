@@ -58,11 +58,17 @@ def resources():
     except (OSError,ValueError,KeyError):return dict(memory_available=0,memory_budget=0,fd_limit=0)
 
 
-def limits(config, reading):
-    stop=[v for v in (config.temperature_limit_c,reading.get('critical_c')) if v is not None]
-    warning=[v for v in (config.temperature_warning_c,reading.get('warning_c')) if v is not None]
-    effective=min(stop) if stop else None
-    return effective,min(warning) if warning else effective-5 if effective is not None else None
+def temperature_fault(config, reading):
+    stop = config.temperature_limit_c
+    if stop is None:
+        return 'set an emergency stop temperature in Thermal Assist settings'
+    value = reading.get('value_c')
+    observed = type(value) in (int, float) and math.isfinite(value)
+    if observed and value >= stop:
+        return 'temperature stop limit reached'
+    if config.monitoring == 'required' and (not observed or not reading.get('complete')):
+        return 'temperature provider unavailable'
+    return ''
 
 
 def disk_activity(proc=Path('/proc')):
@@ -148,12 +154,10 @@ class ThermalRunner:
                     if config.block_size % row['identity']['logical_sector']:why.append('read size not aligned to the device')
                 except (ValueError,ZeroDivisionError):why.append('unknown class, alignment or unsupported rate')
                 if row['eligible']:
-                    reading=self.temperature(row);stop,_=limits(config,reading)
-                    if reading.get('value_c') is not None and (stop is not None and reading['value_c']>=stop
-                            or reading.get('low_critical_c') is not None and reading['value_c']<=reading['low_critical_c']):
-                        why.append('temperature already at/above stop limit')
-                    if config.monitoring=='required' and (not reading.get('complete') or stop is None):
-                        why.append('reliable temperature and stop threshold required')
+                    reading = self.temperature(row)
+                    fault = temperature_fault(config, reading)
+                    if fault:
+                        why.append(fault)
                     if config.monitoring=='approved_unmonitored' and not approved:
                         why.append('exact target/configuration/duration unmonitored approval required')
             state='discovered' if not chosen else 'blocked' if why else 'skipped' if rate.get('effective_iops')==0 else 'ready'
@@ -250,6 +254,7 @@ class ThermalRunner:
         except BaseException:
             for fd in claims.values():os.close(fd)
             raise
+        temperature_warning = config.temperature_warning_c
         jobs=[];pending=[r for r in plan['targets'] if r['state']=='ready'];failure=''
         started=self.clock();cpu_start=time.process_time();children_start=resource.getrusage(resource.RUSAGE_CHILDREN)
         next_launch=started;next_monitor=started;next_identity=started;next_progress=started
@@ -320,11 +325,14 @@ class ThermalRunner:
                     try:
                         if config.monitoring=='approved_unmonitored' and not approval_valid(config,plan['selected_devices']):
                             raise ValueError('unmonitored approval expired')
-                        before=self.temperature(row);bound,_=limits(config,before)
-                        if (before.get('value_c') is not None and (bound is not None and before['value_c']>=bound
-                                or before.get('low_critical_c') is not None and before['value_c']<=before['low_critical_c'])
-                                or config.monitoring=='required' and (not before.get('complete') or bound is None)):
-                            raise ValueError('temperature safety changed before launch')
+                        before = self.temperature(row)
+                        fault = temperature_fault(config, before)
+                        if fault:
+                            job['thermal_fault'] = fault
+                            result.safety_stop = True
+                            result.temperature_status = 'unavailable' if not before.get('complete') else 'monitored'
+                            job['last_snapshot'] = dict(monotonic=now, device_id=row['device_id'], temperature=before)
+                            raise ValueError(fault + ' before launch')
                         fd=claims.pop(row['device_id']);job['fd']=fd
                         self.targets.revalidate(row)
                         exe=os.open(plan['backend']['fio']['path'],os.O_RDONLY|os.O_CLOEXEC)
@@ -353,7 +361,7 @@ class ThermalRunner:
                             if fd is not None:os.close(fd);job.pop('fd',None)
                             for handle in (out,err):
                                 if handle:handle.close()
-                        emergency=True;stop_all=True
+                        if not job.get('thermal_fault'):emergency=True;stop_all=True
                     finally:
                         if exe is not None:os.close(exe)
                     next_launch=self.clock()+(1 if config.access_mode!='exclusive' else .1)
@@ -369,14 +377,18 @@ class ThermalRunner:
                     for job in jobs:
                         if job.get('done') or job.get('stopping') is not None:continue
                         row=job['row'];r=job['result'];p=job['process']
-                        reading=self.temperature(row);value=reading.get('value_c');limit,warning=limits(config,reading)
+                        reading=self.temperature(row);value=reading.get('value_c')
                         if value is not None:
                             job['initial']=value if job['initial'] is None else job['initial']
                             job['peak']=value if job['peak'] is None else max(value,job['peak'])
-                        if value is not None and (limit is not None and value>=limit or reading.get('low_critical_c') is not None and value<=reading['low_critical_c']):
-                            stop(job,'temperature stop limit reached',True);emergency=True;stop_all=True
-                        if config.monitoring=='required' and (not reading.get('complete') or limit is None):
-                            stop(job,'temperature provider unavailable',True)
+                        fault = temperature_fault(config, reading)
+                        if fault:
+                            job['thermal_fault'] = fault
+                            job['temperature_monitoring_lost'] = (
+                                config.monitoring == 'required' and
+                                (fault == 'temperature provider unavailable' or not reading.get('complete'))
+                            )
+                            stop(job, fault, True)
                         if current is not None and (row['device_id'] not in current or current[row['device_id']]['identity']!=row['identity'] or not current[row['device_id']]['eligible']):
                             stop(job,'device identity/topology changed',True);emergency=True;stop_all=True
                         counters=activity.get((row['identity']['major'],row['identity']['minor']))
@@ -388,7 +400,7 @@ class ThermalRunner:
                         if any(h.tell()>2*1024**2 for h in (job['stdout'],job['stderr'])):
                             stop(job,'worker log exceeded bound',True)
                         snapshot=dict(monotonic=now,device_id=row['device_id'],temperature=reading,
-                                      temperature_warning=value is not None and warning is not None and value>=warning,
+                                      temperature_warning=value is not None and temperature_warning is not None and value >= temperature_warning,
                                       block_counters=counters,process=process_observation(self._process_pid(p)))
                         if counters is not None and baseline is not None:
                             snapshot['device_read_ios_since_launch']=max(0,counters[0]-baseline[0])
@@ -420,7 +432,12 @@ class ThermalRunner:
                         job.setdefault('control_timing',{})['worker_exit_observed_monotonic']=r.ended_monotonic
                         if not job.get('evidence_finished'):
                             self._finish(job,config);job['evidence_finished']=True
-                            if r.state=='failed':emergency=True;stop_all=True
+                            isolated_thermal_stop = (
+                                job.get('thermal_fault') and r.guard_confirmed and r.provenance_confirmed
+                                and r.identity_unchanged and not (r.errors or r.write_ios or r.discard_ios or r.flush_ios)
+                                and self._clean_process(p)
+                            )
+                            if r.state=='failed' and not isolated_thermal_stop:emergency=True;stop_all=True
                         if self._clean_process(p):
                             os.close(job['fd']);job.pop('fd');r.cleanup_confirmed=True
                             job.setdefault('control_timing',{})['cleanup_confirmed_monotonic']=self.clock()
@@ -546,18 +563,25 @@ class ThermalRunner:
                                      achieved_bps=r.read_bytes*1000/milliseconds if milliseconds else 0)
             job['fio_cpu']=dict(user_percent=fio.get('usr_cpu'),system_percent=fio.get('sys_cpu'))
             (self.final_revalidator or self.targets.revalidate)(job['row']);r.identity_unchanged=True
-            final=(self.final_temperature or self.temperature)(job['row']);job['temperature_end']=final.get('value_c');bound,warning=limits(config,final)
+            final=(self.final_temperature or self.temperature)(job['row']);job['temperature_end']=final.get('value_c')
+            warning = config.temperature_warning_c
             if final.get('value_c') is not None:
                 job['peak']=final['value_c'] if job['peak'] is None else max(job['peak'],final['value_c'])
                 job['temperature_warning']=job.get('temperature_warning',False) or warning is not None and final['value_c']>=warning
-            if (config.monitoring=='required' and not final.get('complete')
-                    or final.get('value_c') is not None and (bound is not None and final['value_c']>=bound
-                        or final.get('low_critical_c') is not None and final['value_c']<=final['low_critical_c'])):
-                r.safety_stop=True;r.stop_reason=r.stop_reason or 'final temperature evidence failed safety policy'
+            fault = temperature_fault(config, final)
+            if fault:
+                job['thermal_fault'] = job.get('thermal_fault') or fault
+                r.safety_stop = True
+                r.stop_reason = r.stop_reason or 'final ' + fault
             r.provenance_confirmed=(executable_identity(self.fio)==r.executable_provenance['fio'] and executable_identity(self.guard)==r.executable_provenance['guard'])
             if job.get('confidential')or r.system_authorization.get('postexec_required'):
                 r.provenance_confirmed=bool(r.provenance_confirmed and executable_identity(str(Path(self.guard).resolve().with_name('storage_thermal_confidential.so')))==r.executable_provenance.get('postexec_confidentiality',{}).get('library'))
-            r.temperature_status='monitored' if config.monitoring=='required' and job['initial'] is not None else 'unmonitored'
+            if config.monitoring == 'required' and (
+                    job.get('temperature_monitoring_lost') or fault == 'temperature provider unavailable'
+                    or not final.get('complete')):
+                r.temperature_status = 'unavailable'
+            else:
+                r.temperature_status='monitored' if config.monitoring=='required' and job['initial'] is not None else 'unmonitored'
             r.heating_status='observed_temperature_only' if job['initial'] is not None else 'unmeasured'
         except (OSError,ValueError,KeyError,StopIteration,IndexError,TypeError) as error:
             r.errors+=1;r.stop_reason=r.stop_reason or f'worker evidence invalid: {error}'

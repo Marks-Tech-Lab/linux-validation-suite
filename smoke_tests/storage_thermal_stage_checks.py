@@ -35,7 +35,7 @@ PROFILES={'PL Validation.json':4,'PL Validation 4hr.json':4,'PL Validation 6hr.j
 
 
 def stage():
-    return StageConfig('s1','CPU',120,modules=StageModules(cpu=ModuleCpu(enabled=True),storage_thermal=ModuleStorageThermal(enabled=True)))
+    return StageConfig('s1','CPU',120,modules=StageModules(cpu=ModuleCpu(enabled=True),storage_thermal=ModuleStorageThermal(enabled=True,temperature_limit_c=75)))
 
 
 def blocked(stage_arg=None):
@@ -428,6 +428,8 @@ def run_thermal_stage_unmonitored_scope_checks():
         fresh['schedule_scope'] = plan.get('schedule_scope')
         assert decision_key(fresh)==decision_key(plan)
         fresh['targets'][0]['initial_temperature']['critical_c']=40
+        assert consent_valid(fresh,profile._thermal_consents)
+        fresh['targets'][0]['initial_temperature']['complete']=True
         assert not consent_valid(fresh,profile._thermal_consents)
 
 

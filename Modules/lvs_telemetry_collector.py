@@ -106,7 +106,7 @@ from .lvs_telemetry_sensor_io import (
     sensor_label,
     thermal_zone_thresholds,
 )
-from .lvs_telemetry_storage_sources import discover_storage_temp_sources, read_storage_temps
+from .lvs_telemetry_storage_sources import discover_storage_temp_sources, read_storage_temperature_path, read_storage_temps
 from .lvs_telemetry_sources import (
     build_gpu_telemetry_matrix,
     build_telemetry_capability_summary,
@@ -602,7 +602,10 @@ class TelemetryCollector:
         return values
 
     def _read_storage_temps(self) -> Dict[str, Optional[float]]:
-        return read_storage_temps(self._storage_temp_sources, self._read_temperature_path)
+        return read_storage_temps(
+            self._storage_temp_sources,
+            lambda path: read_storage_temperature_path(path, self._safe_read_text),
+        )
 
     def _read_device_temps(self) -> Dict[str, Optional[float]]:
         return read_device_temps(

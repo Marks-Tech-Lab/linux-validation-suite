@@ -100,18 +100,15 @@ terminal read counters/rates; unrelated traffic/merging prevents automatic
 attribution. Unexpected writes/discards/flushes, reset/missing activity, I/O errors,
 identity changes, lost monitoring and log limits stop activity as defined.
 
-Temperatures require exact sysfs device ancestry, never fuzzy name matching.
-Available upper/lower critical and warning limits are respected; configured stop
-limits cannot override a stricter hardware critical limit. No universal HDD
-temperature is invented. Monitored mode requires a reliable reading and stop
-threshold; configure one if hardware supplies none. Critical evidence triggers
-group emergency stop. No SMART subprocess is spawned in the polling loop.
+Thermal Assist requires exact sysfs device ancestry for temperature inputs.
+The polling loop reads sysfs without launching SMART subprocesses.
 Even drivetemp can affect standby behavior: [kernel documentation](https://docs.kernel.org/hwmon/drivetemp.html).
 
 Unmonitored operation needs explicit confirmation, bound to exact configuration,
 target set and duration with expiry. Changed settings invalidate it. Approval
-does not renew across stages or authorize a multi-hour profile. Available critical
-evidence still stops work. Missing telemetry cannot establish heating or margins.
+does not renew across stages or authorize a multi-hour profile. Observable
+readings still enforce the configured emergency stop. Missing telemetry cannot
+establish heating or margins.
 
 Each started process has a monotonic duration+5-second completion allowance.
 Cancellation broadcasts TERM, escalates after two seconds, then bounds reaping.
@@ -119,6 +116,37 @@ This cannot guarantee an uninterruptible kernel read returns. Unconfirmed cleanu
 retains descriptors, reports INCOMPLETE and blocks another run in that manager.
 Uncatchable supervisor death cannot guarantee cleanup; finite fio runtime is not
 proof of resource release. Do not reset controllers or infer cleanup from SIGKILL.
+
+### Emergency temperature protection
+
+Set a single emergency stop for the selected drives in the Thermal Assist
+settings. The value is saved with the profile and shown in Review and run.
+An unset value blocks Thermal Assist without prompting for another
+authorization. Independently runnable primary workloads remain available.
+The optional warning can be set below the emergency stop. A warning is
+reported without stopping a worker. The highest valid reading associated
+with each drive triggers that drive's emergency stop at or above the
+configured value. Required monitoring must remain available before, during,
+and after execution.
+
+There is no universal default or project-imposed upper temperature limit
+on finite positive settings. Choose a value suitable for the actual test
+environment and hardware. A software threshold is not an operating rating.
+Sampling and worker termination take time, and stopping Thermal Assist
+does not remove other loads on the drive. Existing profiles without a limit
+need an explicit emergency stop before Thermal Assist can run. Existing
+configured experimental limits continue to apply.
+
+Firmware limits remain diagnostic context and are recorded next to their
+sensor when associated by sysfs. A drive-wide maximum reading is never
+compared with another sensor's reported threshold. Linux hwmon exposes
+separate temperature inputs, limits and alarms. NVMe composite temperature
+is implementation-defined and may not represent the temperature of a
+physical point. Proven throttling remains validation evidence. A high reading
+or a reduced read rate alone does not establish throttling.
+
+References [Linux hwmon ABI](https://docs.kernel.org/hwmon/sysfs-interface.html),
+[NVMe base specification](https://nvmexpress.org/wp-content/uploads/NVM-Express-1_4c-2021.06.28-Ratified.pdf#page=121).
 
 ## Evidence and completion authority
 

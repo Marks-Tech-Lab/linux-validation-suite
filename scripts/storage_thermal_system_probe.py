@@ -293,7 +293,7 @@ def inside():
         # Existing standalone and integrated operations must share one scope.
         scope=RecoveryScope(marker).enter(evidence_directory=str(user))
         try:
-            code="import sys;sys.path.insert(0,'/lvs');from Modules.lvs_storage_thermal import ThermalConfig;from Modules.lvs_storage_thermal_runtime import preview;c=ThermalConfig(access_mode='shared_readonly_opt_in',selection='individual',device_ids=[sys.argv[1]],system_device_ids=[sys.argv[1]],control_plane_colocation=True,system_swap=True,aggregate_iops_limit=16,aggregate_bps_limit=1048576,rate_mode='advanced',iops=16,bandwidth_bytes_per_second=1048576);assert preview(c)['status']=='BLOCKED'"
+            code="import sys;sys.path.insert(0,'/lvs');from Modules.lvs_storage_thermal import ThermalConfig;from Modules.lvs_storage_thermal_runtime import preview;c=ThermalConfig(access_mode='shared_readonly_opt_in',selection='individual',device_ids=[sys.argv[1]],system_device_ids=[sys.argv[1]],control_plane_colocation=True,system_swap=True,aggregate_iops_limit=16,aggregate_bps_limit=1048576,rate_mode='advanced',iops=16,bandwidth_bytes_per_second=1048576,temperature_limit_c=60);assert preview(c)['status']=='BLOCKED'"
             subprocess.run(['/usr/bin/python3','-B','-c',code,identity],check=True,user=1000,group=1000,extra_groups=[])
             events['standalone_mutual_exclusion']=True
         finally:scope.resolve(cleanup_confirmed=True);scope.close()

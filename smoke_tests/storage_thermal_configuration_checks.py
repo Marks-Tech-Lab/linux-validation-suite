@@ -67,7 +67,10 @@ def run_thermal_guided_configuration_checks():
         assert m.enabled and m.access_mode=='shared_readonly_opt_in' and m.budget_mode=='automatic'
         assert m.monitoring=='required' and not stage_config(edit.profile.stages[0]).system_device_ids
         assert set(stage_config(edit.profile.stages[0]).to_dict())==set(ThermalConfig().to_dict())
-        assert [f.key for f in fields(edit.profile.stages[0])]==['thermal_ui_'+k for k in ('enabled','targets','intensity','system','protection','advanced')]
+        assert [f.key for f in fields(edit.profile.stages[0])]==['thermal_ui_'+k for k in ('enabled','targets','intensity','system','protection','advanced','stop')]
+        change('stop','115');change('warning','105')
+        c=stage_config(edit.profile.stages[0])
+        assert (c.temperature_limit_c, c.temperature_warning_c) == (115, 105)
         for section in ('thermal','thermal_advanced','thermal_drives','thermal_per_drive'):
             for f in fields(edit.profile.stages[0],section,rows()):
                 assert 'JSON' not in f.label
@@ -102,6 +105,8 @@ def run_thermal_guided_configuration_checks():
         assert 'automatic' in data and '_resolved' not in data and '_system_device_ids' not in data
         loaded=service.profile_loader.load_profile(saved.profile_path)
         assert stage_config(loaded.stages[0]).aggregate_iops_limit==1
+        restored = stage_config(loaded.stages[0])
+        assert (restored.temperature_limit_c, restored.temperature_warning_c) == (115, 105)
         assert source.read_bytes()==before and edit.profile.menu_description=='Operator-authored description'
         assert edit.profile.stages[0].display_label=='Custom stage label'
 
@@ -167,7 +172,7 @@ def run_thermal_guided_cli_checks():
 
 def run_thermal_automatic_budget_checks():
     # Deterministic low/high-resource, mixed-class, unknown and duplicate coverage.
-    config=ThermalConfig(access_mode='shared_readonly_opt_in',aggregate_iops_limit=1,aggregate_bps_limit=1)
+    config=ThermalConfig(access_mode='shared_readonly_opt_in',aggregate_iops_limit=1,aggregate_bps_limit=1,temperature_limit_c=75)
     def plan(config, devices):
         return dict(targets=[dict(r,rate=pilot_rate(config,r['device_id'],r['drive_class']))for r in devices])
     assert automatic_limits(config,plan(config,rows()))==(207,207*65536)
@@ -212,7 +217,7 @@ def run_thermal_automatic_runner_planning_checks():
     with TemporaryDirectory() as directory:
         f=RunnerFixture(directory,3)
         for r,kind in zip(f.rows,('hdd','ssd','nvme')):r['drive_class']=kind
-        config=ThermalConfig(access_mode='shared_readonly_opt_in',aggregate_iops_limit=1,aggregate_bps_limit=1)
+        config=ThermalConfig(access_mode='shared_readonly_opt_in',aggregate_iops_limit=1,aggregate_bps_limit=1,temperature_limit_c=75)
         probe=f.runner.plan(config,f.rows,f.backend)
         assert probe['status']!='READY'
         limits=automatic_limits(config,probe);assert limits==(207,13565952)

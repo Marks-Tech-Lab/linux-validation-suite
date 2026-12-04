@@ -43,6 +43,8 @@ def fields(stage, section='thermal', rows=()):
             elif d in m.device_ids or d in m.per_device_percent:
                 result.append(item('percent:'+d,label,m.per_device_percent.get(d,'default')))
         return result
+    emergency = item('stop', 'Emergency stop temperature °C',
+                     m.temperature_limit_c if m.temperature_limit_c is not None else 'Required before execution')
     if section=='thermal_advanced':
         settings = [item('provider','Access provider',m.access_mode,('exclusive','shared_readonly_opt_in'),('Exclusive inactive HDD','Experimental shared data')),
                 item('budget_mode','Aggregate budgets',m.budget_mode,('automatic','manual'),('Automatic from qualified rates','Manual caps')),
@@ -52,8 +54,8 @@ def fields(stage, section='thermal', rows=()):
                 item('iops','Custom per-drive IOPS',m.iops if m.iops is not None else 'auto'),
                 item('mib','Custom per-drive MiB/s',m.bandwidth_bytes_per_second/1024**2 if m.bandwidth_bytes_per_second is not None else 'auto'),
                 item('block_kib','Read size (KiB)',m.block_size//1024,('4','8','16','32','64','128','256','512','1024')),
-                item('warning','Warning temperature °C',m.temperature_warning_c if m.temperature_warning_c is not None else 'device'),
-                item('stop','Stop temperature °C',m.temperature_limit_c if m.temperature_limit_c is not None else 'device'),
+                item('warning','Warning temperature °C',m.temperature_warning_c if m.temperature_warning_c is not None else 'unset'),
+                emergency,
                 item('perdrive','Per-drive intensity…','Open')]
         hidden = set()
         if m.budget_mode == 'automatic':
@@ -68,18 +70,18 @@ def fields(stage, section='thermal', rows=()):
             item('intensity','Intensity (%)',m.intensity_percent),
             item('system','Include system drives',False,('false',),('Off — qualification required',)),
             item('protection','Temperature protection','required' if m.monitoring == 'required' else 'Legacy unmonitored request',('required',),('Required',)),
-            item('advanced','Advanced…','Open')]
+            item('advanced','Advanced…','Open'), emergency]
 
 
 def help_text(section='thermal'):
     if section=='thermal_advanced':
         return ('Advanced changes do not expand eligibility. Automatic budgets use authoritative physical-device rates; '
-                'To switch to manual, enter both caps as IOPS / MiB/s. Enter auto to clear optional rates, device for sensor-derived '
-                'temperature limits. Custom rate mode begins at 1 IOPS until edited. MiB/s means 1,048,576 bytes/s. '
+                'To switch to manual, enter both caps as IOPS / MiB/s. Enter auto to clear optional rates or unset to clear '
+                'a temperature setting. Execution requires a configured emergency stop. Custom rates start at 1 IOPS. '
                 'These caps do not bound OS, kernel or initialization I/O.')
     return ('Enabled → On selects the experimental shared read-only data provider and automatic aggregate budgets. '
             'It supports qualified internal HDD/SSD/NVMe data drives, mounted or unmounted; '
-            'execution requires informed foreground authorization and final readiness review. '
+            'execution requires a configured emergency stop, foreground authorization and final readiness review. '
             'Existing saved settings are preserved until edited. System drives stay excluded: the on-demand '
             'worker identity has not been qualified for system access. Required temperature monitoring cannot be disabled. '
             'Drive-picker information is passive and is not execution eligibility. Private authorization is never saved.')
@@ -152,10 +154,10 @@ def apply(edit, index, key, raw, validator, rows=()):
     elif name=='mib':m.bandwidth_bytes_per_second=mib(text)
     elif name=='block_kib':m.block_size=whole(text,4,1024)*1024
     elif name in ('warning','stop'):
-        if text.lower()=='device':v=None
+        if text.lower() in ('unset','default','device'):v=None
         else:
             try:v=float(text)
-            except ValueError:raise ValueError('Enter degrees C or device')from None
+            except ValueError:raise ValueError('Enter degrees C or unset')from None
         setattr(m,'temperature_warning_c'if name=='warning'else'temperature_limit_c',v)
     elif name=='system_intensity':m.system_intensity_percent=whole(text,0,100)
     elif name.startswith('percent:'):

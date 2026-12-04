@@ -177,8 +177,7 @@ def decision_key(plan):
                             for d in plan.get('devices',[]) if d.get('selected')],
                    backend=plan.get('backend'),source=(plan.get('source_provenance') or {}).get('source'), reasons=plan.get('reasons',[]),
                    monitoring=[dict(device_id=r['device_id'], sensors=r.get('sensors',[]),
-                      policy={k:r.get('initial_temperature',{}).get(k) for k in
-                              ('critical_c','warning_c','low_critical_c','complete')})
+                      complete=r.get('initial_temperature',{}).get('complete'))
                       for r in plan.get('targets',[])])
     return hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
 

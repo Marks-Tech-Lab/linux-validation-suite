@@ -74,6 +74,10 @@ def preparation_text(profile, plans):
     for identity, stages in groups.items():
         plan = plans.get(identity) or {}
         config = json.loads(identity)
+        stop = config['temperature_limit_c']
+        warning = config['temperature_warning_c']
+        stop_text = f"{stop:g} C" if stop is not None else "required, unset"
+        warning_text = f"{warning:g} C" if warning is not None else "unset"
         authoritative = plan.get('execution_ready') is True
         backend_available = plan.get('backend', {}).get('status') == 'available'
         global_blocker = plan.get('status') != 'READY' and (
@@ -93,7 +97,7 @@ def preparation_text(profile, plans):
                   ('  Authoritative readiness inspection completed.' if prepared else
                    '  Executable readiness unavailable; no hardware rejection is implied.'),
                   f"  {config['duration_seconds']}s per stage; monitoring={config['monitoring']}; "
-                  f"stop={config['temperature_limit_c'] if config['temperature_limit_c'] is not None else 'device-derived'} C; "
+                  f"warning={warning_text}; emergency stop={stop_text}; "
                   f"aggregate={config['aggregate_iops_limit'] if config['aggregate_iops_limit'] is not None else 'unset'} IOPS / "
                   f"{config['aggregate_bps_limit'] if config['aggregate_bps_limit'] is not None else 'unset'} B/s",
                   f"  Eligible ({len(ready)}): {named(ready)}",
@@ -191,6 +195,11 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
     for stage in profile.stages:
         if stage.enabled and getattr(stage.modules.storage_thermal, 'enabled', False):
             config = stage_config(stage)
+            if config.temperature_limit_c is None:
+                reason = 'Set an emergency stop temperature in Thermal Assist settings'
+                plans[key(stage)] = dict(blocked(dict(configuration=config.to_dict(), devices=[], targets=[]), reason),
+                                         operator_reason=reason, requires_consent=False)
+                continue
             if session_only and config.monitoring != 'required':
                 reason = 'This helper requires temperature monitoring'
                 plans[key(stage)] = dict(blocked(dict(configuration=config.to_dict()), reason),

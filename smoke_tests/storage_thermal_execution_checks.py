@@ -13,7 +13,7 @@ from Modules.lvs_run_launch import RunLaunchCoordinator, RunLaunchRequest
 
 
 def fixture():
-    stage=StageConfig('s1','CPU',60,modules=StageModules(cpu=ModuleCpu(enabled=True),storage_thermal=ModuleStorageThermal(enabled=True)))
+    stage=StageConfig('s1','CPU',60,modules=StageModules(cpu=ModuleCpu(enabled=True),storage_thermal=ModuleStorageThermal(enabled=True,temperature_limit_c=75)))
     return ValidationProfile('boundary',stages=[stage]),stage
 
 

@@ -62,7 +62,8 @@ def inside():
         atomic_preflight_json(path,payload)
     runner.publish=publish
     for name in ('normal','cancel','retry'):
-        config=ThermalConfig(duration_seconds=3 if name!='cancel' else 20,monitoring='approved_unmonitored',unmonitored_approval='pending')
+        config=ThermalConfig(duration_seconds=3 if name!='cancel' else 20,temperature_limit_c=60,
+                             monitoring='approved_unmonitored',unmonitored_approval='pending')
         config=approve_unmonitored(config,[f'fixture:{token}'],'explicit sealed synthetic fixture approval')
         plan=runner.inspect(config)
         if plan['status']!='READY':raise RuntimeError(json.dumps(plan))

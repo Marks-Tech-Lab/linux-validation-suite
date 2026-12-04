@@ -19,7 +19,7 @@ from smoke_tests.storage_thermal_foundation_checks import rejects
 
 def shared(**kwargs):
     return ThermalConfig(access_mode='shared_readonly_opt_in',aggregate_iops_limit=128,
-                         aggregate_bps_limit=8*1024**2,**kwargs)
+                         aggregate_bps_limit=8*1024**2,temperature_limit_c=75,**kwargs)
 
 
 def run_shared_contract_checks():
@@ -123,7 +123,7 @@ def run_shared_supervisor_checks():
                 for values in rows.values():values[4]=values[6]=int(f.clock.now*5)
                 return rows
             f.runner.activity=background
-            config=shared(duration_seconds=2) if mode!='exclusive' else ThermalConfig(duration_seconds=2)
+            config=shared(duration_seconds=2) if mode!='exclusive' else ThermalConfig(duration_seconds=2,temperature_limit_c=75)
             _,result=f.run(config)
             assert result['verdict']==('WARN' if mode!='exclusive' else 'FAIL'),result
             if mode!='exclusive':

@@ -293,7 +293,7 @@ def run_thermal_shared_entrypoint_scope_checks():
     with tempfile.TemporaryDirectory() as root:
         root=Path(root);fixture=RunnerFixture(root);marker=root/'intent'
         owner=RecoveryScope(marker).enter()
-        menu=ThermalMenu(fixture.runner,ThermalConfig(duration_seconds=1),root/'out',
+        menu=ThermalMenu(fixture.runner,ThermalConfig(duration_seconds=1,temperature_limit_c=75),root/'out',
             screens=SimpleNamespace(write=lambda *a:None,confirm=lambda *a:True),recovery_marker=marker)
         try:
             with patch('Modules.lvs_storage_thermal_runner.capability',return_value=fixture.backend):

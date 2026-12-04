@@ -8,7 +8,6 @@ from __future__ import annotations
 from collections import Counter
 import fcntl
 import hashlib
-import math
 import os
 from pathlib import Path
 import re
@@ -20,8 +19,11 @@ from .lvs_storage_thermal_mounts import overlay_layers, composefs_image
 
 from .lvs_storage_inventory import build_storage_device_entry, clean_storage_value
 from .lvs_storage_benchmark_target import parse_mountinfo, StorageTargetResolver
-from .lvs_telemetry_storage_sources import looks_like_storage_hwmon, sensor_label
-from .lvs_telemetry_cpu import read_temperature_path
+from .lvs_telemetry_storage_sources import (
+    looks_like_storage_hwmon,
+    read_storage_temperature_path,
+    sensor_label,
+)
 
 
 def text(path: Path, default: str = '') -> str:
@@ -390,21 +392,25 @@ def selected(record: dict, config) -> bool:
 
 
 def temperature(record: dict) -> dict:
-    readings=[];critical=[];warnings=[];low=[]
+    def reported_limit(sensor, field):
+        path = sensor.get(field)
+        return read_storage_temperature_path(Path(path)) if path else None
+
+    sensors = []
     for source in record['sensors']:
-        value=read_temperature_path(Path(source['path']))
-        if value is not None and math.isfinite(value) and -40<=value<200:
-            readings.append(value)
-        for field,values in (('critical_path',critical),('warning_path',warnings)):
-            try:
-                limit=float(text(Path(source[field])))/1000
-                if math.isfinite(limit) and 0<limit<200:values.append(limit)
-            except (KeyError,ValueError):pass
-        try:
-            lower=float(text(Path(source['low_critical_path'])))/1000
-            if math.isfinite(lower) and -40<=lower<100:low.append(lower)
-        except (KeyError,ValueError):pass
-    return dict(value_c=max(readings) if readings else None,
-                critical_c=min(critical) if critical else None, warning_c=min(warnings) if warnings else None,
-                low_critical_c=max(low) if low else None,
-                complete=bool(readings) and len(readings)==len(record['sensors']))
+        sensors.append(dict(
+            path=source['path'], label=source.get('label'),
+            value_c=read_storage_temperature_path(Path(source['path'])),
+            critical_c=reported_limit(source, 'critical_path'),
+            warning_c=reported_limit(source, 'warning_path'),
+            low_critical_c=reported_limit(source, 'low_critical_path'),
+        ))
+
+    def aggregate(key, reduce):
+        return reduce((s[key] for s in sensors if s[key] is not None), default=None)
+
+    return dict(value_c=aggregate('value_c', max),
+                critical_c=aggregate('critical_c', min), warning_c=aggregate('warning_c', min),
+                low_critical_c=aggregate('low_critical_c', max),
+                complete=bool(sensors) and all(s['value_c'] is not None for s in sensors),
+                sensor_readings=sensors)

@@ -19,6 +19,14 @@ STATES = ('discovered', 'selected', 'blocked', 'ready', 'running', 'completed',
 CEILINGS = {'hdd': (30, 2 * 1024**2), 'ssd': (128, 8 * 1024**2),
             'nvme': (256, 16 * 1024**2)}
 
+def valid_configured_temperature(value):
+    if type(value) not in (int, float):
+        return False
+    try:
+        return value > 0 and math.isfinite(value)
+    except OverflowError:
+        return False
+
 
 class ThermalAdmissionEnded(ValueError):
     """Authorization ended; stop owned work and reconcile its actual evidence."""
@@ -117,13 +125,12 @@ class ThermalConfig:
             raise ValueError('unsupported monitoring policy')
         if not isinstance(self.unmonitored_approval, str) or (self.monitoring == 'approved_unmonitored' and not self.unmonitored_approval.strip()):
             raise ValueError('unmonitored activity requires explicit approval evidence')
-        if self.temperature_limit_c is not None and (type(self.temperature_limit_c) not in (int, float)
-                or not math.isfinite(self.temperature_limit_c) or not 0 < self.temperature_limit_c < 200):
-            raise ValueError('invalid temperature limit; no default safety threshold is assumed')
-        if self.temperature_warning_c is not None and (type(self.temperature_warning_c) not in (int, float)
-                or not math.isfinite(self.temperature_warning_c) or not 0 < self.temperature_warning_c < 200
+        if self.temperature_limit_c is not None and not valid_configured_temperature(self.temperature_limit_c):
+            raise ValueError('Emergency stop temperature must be a finite positive Celsius value')
+        if self.temperature_warning_c is not None and (
+                not valid_configured_temperature(self.temperature_warning_c)
                 or self.temperature_limit_c is not None and self.temperature_warning_c >= self.temperature_limit_c):
-            raise ValueError('warning threshold must be finite and below the configured stop threshold')
+            raise ValueError('Warning temperature must be a finite positive Celsius value below the emergency stop')
 
     def to_dict(self):
         return asdict(self)

@@ -8,11 +8,22 @@ from typing import Any, Callable, Dict, List, Optional
 
 from Modules.lvs_storage_inventory import clean_storage_value, read_text_sysfs
 from Modules.lvs_pcie_link import pcie_link_info_for_path
-from Modules.lvs_telemetry_cpu import read_temperature_path
 
 
 ReadText = Callable[[Path], Optional[str]]
 ReadTemperature = Callable[[Path], Optional[float]]
+
+
+def read_storage_temperature_path(path: Path, read_text: ReadText = read_text_sysfs) -> Optional[float]:
+    """Decode the storage hwmon millidegree ABI without an operating ceiling."""
+    raw = (read_text(path) or "").strip()
+    if not re.fullmatch(r"[+-]?[0-9]+", raw):
+        return None
+    try:
+        value = int(raw) / 1000
+    except (ValueError, OverflowError):
+        return None
+    return value if value > -273.15 else None
 
 
 def sensor_label(data_path: Path, read_text: ReadText = read_text_sysfs) -> str:
@@ -179,7 +190,7 @@ def discover_storage_temp_sources(
 
 def read_storage_temps(
     storage_temp_sources: List[Dict[str, Any]],
-    read_temperature: ReadTemperature = read_temperature_path,
+    read_temperature: ReadTemperature = read_storage_temperature_path,
 ) -> Dict[str, Optional[float]]:
     values: Dict[str, Optional[float]] = {}
     for source in storage_temp_sources:
