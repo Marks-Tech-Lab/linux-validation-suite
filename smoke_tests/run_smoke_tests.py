@@ -53,6 +53,7 @@ from smoke_tests.storage_thermal_feasibility_checks import (
 )
 from smoke_tests.storage_thermal_foundation_checks import (
     run_storage_thermal_schema_checks, run_storage_thermal_pilot_policy_checks,
+    run_storage_thermal_fio_performance_checks,
     run_storage_thermal_terminal_checks, run_storage_thermal_capability_checks,
     run_storage_thermal_native_guard_checks, run_storage_thermal_descriptor_binding_checks,
 )
@@ -29898,6 +29899,7 @@ def main() -> int:
         run_file_research_native_checks,
         run_storage_fio_trace_audit_checks,
         run_storage_thermal_schema_checks,
+        run_storage_thermal_fio_performance_checks,
         run_storage_thermal_pilot_policy_checks,
         run_storage_thermal_terminal_checks,
         run_storage_thermal_capability_checks,

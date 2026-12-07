@@ -18,6 +18,285 @@ def client_seal():
         raise RuntimeError('outside sealed disposable VM client')
 
 
+def _integrated_client_stage(config, directory, *, temperature_stop=False):
+    from contextlib import ExitStack
+    from Modules.lvs_run_launch import RunLaunchCoordinator, RunLaunchRequest
+    from Modules.lvs_run_metadata import RunMetadata
+    from Modules.lvs_storage_thermal_execution import execution_scope
+    from scripts.storage_thermal_integrated_probe import primary
+
+    def prepare(profile):
+        setup = SimpleNamespace(profile=profile, profile_path=Path('/lvs/fixture.json'),
+                                metadata=RunMetadata(), heatsoak_minutes=0)
+        RunLaunchCoordinator(SimpleNamespace()).prepare_execution(RunLaunchRequest.from_setup(setup),
+            privilege_manager=SimpleNamespace(sudo_noninteractive_ready=lambda: True, start_keepalive=lambda: None),
+            authorize=lambda: False)
+        scopes.enter_context(execution_scope(profile))
+
+    directory.mkdir()
+    with ExitStack() as scopes:
+        return primary(None, config.to_dict(), directory, config.duration_seconds,
+                       prepare_execution=prepare, temperature_stop=temperature_stop)
+
+
+def selected_root_client(identity, candidate):
+    client_seal()
+    from dataclasses import replace
+    from Modules.lvs_storage_thermal import ThermalConfig
+    from Modules.lvs_storage_thermal_runtime import preview, rpc
+    from Modules.lvs_storage_thermal_system import postexec_witness_valid
+
+    approved = json.loads(Path(candidate).read_text())
+    health = rpc('health')
+    fio = Path(health['root'])/'runtime/build/fio'
+    assert os.access(fio, os.X_OK)
+    try:
+        fio.read_bytes()
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError('Unprivileged operator could read protected fio')
+    base = ThermalConfig(access_mode='shared_readonly_opt_in', selection='individual',
+                         device_ids=[identity], rate_mode='advanced', duration_seconds=35,
+                         iops=8, bandwidth_bytes_per_second=524288, aggregate_iops_limit=8,
+                         aggregate_bps_limit=524288, monitoring='required', temperature_limit_c=60)
+    denied = preview(base, expected_runtime=approved)
+    assert denied['status'] == 'BLOCKED' and not denied['runnable_devices'], denied
+    config = replace(base, system_device_ids=[identity], control_plane_colocation=True)
+    try:
+        preview(replace(config, system_swap=True), expected_runtime=approved)
+    except (OSError, ValueError) as error:
+        assert 'Out-of-scope sealed system access' in str(error), error
+    else:
+        raise AssertionError('Swap configuration exceeded the sealed approval')
+    plan = preview(config, expected_runtime=approved,
+                   generation=denied['installed_runtime']['generation'])
+    assert plan['status'] == 'READY' and plan['runnable_devices'] == [identity], plan
+    directory = Path('/var/tmp/lvs-root-operator/integrated')
+    result = _integrated_client_stage(config, directory)
+    auxiliary = result['auxiliary']
+    assert result['primary_verdict'] == 'pass' and auxiliary['cleanup_confirmed'], result
+    assert auxiliary['admission_revocation_confirmed'] and not auxiliary['primary_validation_gating'], auxiliary
+    assert auxiliary['executed_devices'] == [identity], auxiliary
+    device, = auxiliary['devices']
+    assert device['read_ios'] > 0 and device['read_bytes'] == 65536 * device['read_ios'], device
+    performance = device['fio_read_performance']
+    assert performance['completion_latency_ns']['samples'] == device['read_ios'], performance
+    assert performance['fio_depth_percent']['1'] == 100, performance
+    assert device['temperature_status'] == 'monitored' and all(device[key] == 0 for key in
+        ('write_ios', 'discard_ios', 'flush_ios', 'errors', 'outstanding_descriptors')), device
+    worker, = auxiliary['stage_launch_ownership']['workers']
+    assert worker['io_admission'] == 'committed' and worker['reaped'] is True, worker
+    target, = [row for row in plan['targets'] if row['device_id'] == identity]
+    authority = target['system_authorization']
+    assert postexec_witness_valid(device['guard_evidence']['postexec_confidentiality'],
+        authority['worker_uid'], authority['worker_gid'], device['pid'], target['identity']), device
+    from shutil import copytree
+    copytree(directory, '/control/user/integrated')
+    (Path('/control/user')/'selected-root.json').write_text(json.dumps(
+        dict(plan=plan, denied=denied, result=result), indent=2))
+
+
+def _run_selected_fixture(hook, command):
+    from __main__ import seal
+    from shutil import copytree
+    from Modules.lvs_storage_thermal_recovery import blocker, read_state
+    from Modules.lvs_storage_thermal_runtime import TRANSIENT_TOOLS
+    from Modules.lvs_storage_thermal_transient import ENV, ROOT_STAGER, digest, systemctl
+
+    seal()
+    passwd = Path('/etc/passwd')
+    group = Path('/etc/group')
+    passwd.write_text('root:x:0:0:root:/root:/bin/sh\noperator:x:1000:1000:operator:/control/user:/bin/sh\n')
+    group.write_text('root:x:0:\noperator:x:1000:\n')
+    static = {p: p.read_bytes() for p in (passwd, group)}
+    user = Path('/control/user')
+    user.mkdir()
+    os.chown(user, 1000, 1000)
+    result_dir = Path('/var/tmp/lvs-root-operator')
+    result_dir.mkdir(parents=True)
+    os.chown(result_dir, 1000, 1000)
+    assert result_dir.stat().st_dev == Path('/').stat().st_dev
+    bundle = Path('/control/user-source')
+    copytree('/opt/lvs-thermal-fixture', bundle)
+    launcher = bundle/'launch.py'
+    needle = 'if integrated_serve or integrated_client:\n'
+    source = launcher.read_text()
+    assert source.count(needle) == 1
+    launcher.write_text(source.replace(needle, hook + needle))
+    manifest_path = bundle/'manifest.json'
+    manifest = json.loads(manifest_path.read_text())
+    manifest['files']['launch.py'] = digest(launcher)
+    manifest_path.write_text(json.dumps(manifest))
+    for item in (bundle, *bundle.rglob('*')):
+        os.chown(item, 1000, 1000)
+    candidate = Path('/control/candidate.json')
+    candidate.write_text(json.dumps(dict(source=manifest['source'],
+        tools={name: manifest['files'][name] for name in TRANSIENT_TOOLS})))
+    staged = subprocess.run(['/usr/bin/python3', '-I', '-B', '-c', ROOT_STAGER,
+        str(bundle), digest(manifest_path), '1000'], env=dict(ENV, SUDO_UID='1000'),
+        capture_output=True, text=True, timeout=90, umask=0o077)
+    assert staged.returncode == 0, staged.stderr
+    startup = json.loads(staged.stdout)
+    root = Path(startup['root'])
+    installed = json.loads((root/'manifest.json').read_text())
+    assert installed['worker_uid'] != 1000 and installed['identity_invocation'], installed
+    assert (root/'runtime/build/fio').stat().st_mode & 0o777 == 0o711
+    socket = Path('/run/lvs-thermal/1000.sock')
+    end = time.monotonic() + 20
+    while not socket.exists() and time.monotonic() < end:
+        time.sleep(.1)
+    assert socket.exists(), systemctl('status', installed['unit'], check=False)
+    done = subprocess.run(['/usr/bin/python3', '-B', '/lvs/scripts/storage_thermal_transient_probe.py',
+        *command, str(candidate)], user=1000, group=1000, extra_groups=(),
+        capture_output=True, text=True, env=dict(PATH='/usr/bin:/bin', PYTHONPATH='/lvs'), timeout=180)
+    Path('/control/client.stdout').write_text(done.stdout)
+    Path('/control/client.stderr').write_text(done.stderr)
+    assert done.returncode == 0, done.stderr
+    end = time.monotonic() + 55
+    while root.exists() and time.monotonic() < end:
+        time.sleep(.2)
+    assert not root.exists() and not socket.exists()
+    assert systemctl('is-active', installed['identity_unit'], check=False) != 'active'
+    assert systemctl('is-active', installed['unit'], check=False) != 'active'
+    recovery = Path('/var/lib/lvs-thermal/storage_thermal_recovery_required.json')
+    state = read_state(recovery)
+    assert state['state'] == 'CLEAN' and state['cleanup_confirmed'] and not blocker(recovery), state
+    assert all(p.read_bytes() == data for p, data in static.items())
+    Path('/control/recovery-final.json').write_text(json.dumps(state, indent=2))
+    Path('/control/mountinfo.txt').write_text(Path('/proc/self/mountinfo').read_text())
+    return dict(source=manifest['source'], startup=startup, worker_uid=installed['worker_uid'],
+                invocation=installed['identity_invocation'], canonical_CLEAN=True, idle_cleanup=True,
+                identity_released=True, static_accounts_unchanged=True,
+                synthetic_temperature=True, synthetic_primary=True)
+
+
+def selected_root(path):
+    from __main__ import seal
+    from Modules.lvs_storage_thermal_targets import ThermalTargets
+
+    token = seal()
+    rows = ThermalTargets().discover(access_mode='shared_readonly_opt_in')
+    row, = [row for row in rows if row['identity']['path'] == path and row['system_drive'] is True]
+    identity = row['device_id']
+    assert not row['eligible'] and row['topology_complete'], row
+    # The fixture approves one sealed, selected root only. Production keeps
+    # blocking transient system-drive authorization.
+    hook = f'''
+if integrated_serve or integrated_client:
+ from Modules.lvs_storage_thermal_system import SystemAuthority
+ from Modules.lvs_storage_thermal_service import RuntimePolicy, verify_runtime_tools
+ from Modules.lvs_storage_thermal_transient import verify_identity
+ if ('lvs_fixture=' + {token!r} not in pathlib.Path('/proc/cmdline').read_text().split()
+         or 'QEMU' not in pathlib.Path('/sys/class/dmi/id/sys_vendor').read_text()
+         or os.geteuid() != 0):
+  raise SystemExit('Selected-root authorization is for the sealed guest only')
+ def temporary_worker(self, confidential=True):
+  verify_identity(self.manifest)
+  verify_runtime_tools(self.root, self.manifest)
+  self.verify_confidential_tools(confidential)
+  return self.manifest['worker_uid'], self.manifest['worker_gid']
+ original_approve = SystemAuthority.approve
+ def sealed_approve(self, config):
+  if config.system_device_ids and (list(config.system_device_ids) != [{identity!r}]
+         or list(config.device_ids) != [{identity!r}]
+         or not config.control_plane_colocation or config.system_swap):
+   raise ValueError('Out-of-scope sealed system access')
+  return original_approve(self, config)
+ original_runner = RuntimePolicy.runner
+ def fixture_runner(self):
+  runner = original_runner(self)
+  runner.temperature = lambda row: dict(value_c=30., complete=True, synthetic_VM_sensor=True)
+  return runner
+ SystemAuthority.worker = temporary_worker
+ SystemAuthority.approve = sealed_approve
+ RuntimePolicy.runner = fixture_runner
+'''
+    evidence = _run_selected_fixture(hook, ['--selected-root', identity])
+    return dict(evidence, contract='lvs.storage_thermal.transient_root_vm.v1', identity=identity,
+                guarded_execution=True, authorization_negative=True, authenticated_readiness=True)
+
+
+def selected_data_pair(hdd_path, nvme_path):
+    from __main__ import seal
+    from Modules.lvs_storage_thermal_targets import ThermalTargets
+
+    token = seal()
+    rows = ThermalTargets().discover(access_mode='shared_readonly_opt_in')
+    identities = []
+    for path, kind in ((hdd_path, 'hdd'), (nvme_path, 'nvme')):
+        row, = [row for row in rows if row['identity']['path'] == path]
+        assert row['eligible'] and row['system_drive'] is False and row['drive_class'] == kind, row
+        identities.append(row['device_id'])
+    hdd, nvme = identities
+    hook = f'''
+if integrated_serve or integrated_client:
+ from Modules.lvs_storage_thermal_service import RuntimePolicy
+ if ('lvs_fixture=' + {token!r} not in pathlib.Path('/proc/cmdline').read_text().split()
+         or 'QEMU' not in pathlib.Path('/sys/class/dmi/id/sys_vendor').read_text()
+         or os.geteuid() != 0):
+  raise SystemExit('Synthetic sensors are for the sealed guest only')
+ original_runner = RuntimePolicy.runner
+ def fixture_runner(self):
+  runner = original_runner(self)
+  def fixture_temperature(row):
+   hot = row['device_id'] == {nvme!r} and pathlib.Path('/control/user/sensor-hot').exists()
+   return dict(value_c=51. if hot else 30., complete=True, synthetic_VM_sensor=True)
+  runner.temperature = fixture_temperature
+  return runner
+ RuntimePolicy.runner = fixture_runner
+'''
+    evidence = _run_selected_fixture(hook, ['--selected-data-pair', hdd, nvme])
+    return dict(evidence, contract='lvs.storage_thermal.transient_data_pair_vm.v1', identities=identities,
+                guarded_execution=True, aggregate_veto=True, independent_stop=True)
+
+
+def selected_data_client(hdd, nvme, candidate):
+    client_seal()
+    from dataclasses import replace
+    from Modules.lvs_storage_thermal import ThermalConfig
+    from Modules.lvs_storage_thermal_runtime import preview
+
+    approved = json.loads(Path(candidate).read_text())
+    config = ThermalConfig(access_mode='shared_readonly_opt_in', selection='individual',
+        device_ids=[hdd, nvme], duration_seconds=45, intensity_percent=50, per_device_percent={nvme: 3},
+        aggregate_iops_limit=22, aggregate_bps_limit=1441792, temperature_warning_c=45,
+        temperature_limit_c=50, monitoring='required')
+    # Exercise both aggregate guards against the exact same independently
+    # resolved protected-runtime devices.
+    negative = {}
+    for name, limited in (('iops', replace(config, aggregate_iops_limit=21)),
+                          ('bandwidth', replace(config, aggregate_bps_limit=1441791))):
+        response = preview(limited, expected_runtime=approved)
+        assert response['status'] == 'BLOCKED' and not response['runnable_devices'], response
+        assert set(response['blocked_devices']) == {hdd, nvme}
+        assert all(any(f'aggregate {name}' in reason.lower() for reason in row['reasons'])
+                   for row in response['targets']), response
+        negative[name] = response
+    plan = preview(config, expected_runtime=approved)
+    assert plan['status'] == 'READY' and set(plan['runnable_devices']) == {hdd, nvme}, plan
+    assert {r['device_id']: r['rate']['effective_iops'] for r in plan['targets']} == {hdd: 15, nvme: 7}, plan
+    out = Path('/control/user')
+    normal = _integrated_client_stage(config, out/'both')
+    assert set(normal['auxiliary']['executed_devices']) == {hdd, nvme}, normal
+    fault = _integrated_client_stage(config, out/'independent-stop', temperature_stop=True)
+    packet = dict(plan=plan, negative=negative, normal=normal, independent_stop=fault)
+    (out/'data-pair.json').write_text(json.dumps(packet, indent=2))
+    for result in (normal, fault):
+        assert result['primary_verdict'] == 'pass'
+        storage = result['auxiliary']
+        assert storage['cleanup_confirmed'] and storage['admission_revocation_confirmed'], storage
+        assert not storage['primary_validation_gating'], storage
+        assert all(d['read_ios'] > 0 and all(d[k] == 0 for k in (
+            'write_ios', 'discard_ios', 'flush_ios', 'errors', 'outstanding_descriptors'))
+            for d in storage['devices']), storage
+    normal_workers = normal['auxiliary']['devices']
+    assert min(r['ended_monotonic'] for r in normal_workers) - max(r['started_monotonic'] for r in normal_workers) > 5
+    fault_workers = {row['device_id']: row for row in fault['auxiliary']['devices']}
+    assert fault_workers[nvme]['safety_stop'] and not fault_workers[hdd]['safety_stop'], fault_workers
+    assert fault_workers[nvme]['ended_monotonic'] + 5 < fault_workers[hdd]['ended_monotonic'], fault_workers
+
+
 def client(identity, death=False, concurrent=False):
     client_seal()
     from Modules.lvs_storage_thermal import ThermalConfig
@@ -226,4 +505,6 @@ def contender(identity):
 if __name__=='__main__':
     if len(sys.argv)in (3,4)and sys.argv[1]=='--client':client(sys.argv[2],len(sys.argv)==4 and sys.argv[3]=='--death',len(sys.argv)==4 and sys.argv[3]=='--concurrent')
     elif len(sys.argv)==3 and sys.argv[1]=='--inspect':contender(sys.argv[2])
+    elif len(sys.argv)==4 and sys.argv[1]=='--selected-root':selected_root_client(*sys.argv[2:])
+    elif len(sys.argv)==5 and sys.argv[1]=='--selected-data-pair':selected_data_client(*sys.argv[2:])
     else:raise SystemExit('sealed VM entry only')

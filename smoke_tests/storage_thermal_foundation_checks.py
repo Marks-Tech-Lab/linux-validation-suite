@@ -14,8 +14,39 @@ from Modules.lvs_native_helpers import find_c_compiler, native_helper_build_comm
 from Modules.lvs_storage_thermal import (ThermalConfig, ThermalDevice, ThermalResult,
                                         readiness, pilot_rate, result_successful)
 from Modules.lvs_storage_thermal_backend import capability, guard_command, executable_identity, guard_environment
+from Modules.lvs_storage_thermal_runner import fio_read_performance
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def run_storage_thermal_fio_performance_checks():
+    # fio 3.42's histogram rounded the 36,890 ns max up to the 37,120 ns bin.
+    fio = {'read': {'clat_ns': {'N': 64, 'max': 36890, 'mean': 2211.09375,
+                              'percentile': {'95.000000': 1688, '99.000000': 37120}}},
+           'iodepth_level': dict.fromkeys(('1', '2', '4', '8', '16', '32', '>=64'), 0.)}
+    fio['iodepth_level']['1'] = 100.
+    observed = fio_read_performance(fio, 64)
+    assert observed == dict(completion_latency_ns=dict(samples=64, mean=2211.09375, p95=1688, p99=37120),
+                            fio_depth_percent=fio['iodepth_level'])
+    assert fio_read_performance({}, 64) is None
+    for count in (True, 0, -1, None):
+        assert fio_read_performance(fio, count) is None
+    assert fio_read_performance(fio, 63) == dict(fio_depth_percent=fio['iodepth_level'])
+    for value in (True, '1', 0, -1, float('inf'), float('nan')):
+        packet = deepcopy(fio)
+        packet['read']['clat_ns']['mean'] = value
+        assert 'completion_latency_ns' not in fio_read_performance(packet, 64)
+    packet = deepcopy(fio)
+    packet['read']['clat_ns']['percentile']['95.000000'] = 40000
+    assert 'completion_latency_ns' not in fio_read_performance(packet, 64)
+    packet = deepcopy(fio)
+    packet['iodepth_level'].update({'1': 90., '2': 10.})
+    assert fio_read_performance(packet, 64)['fio_depth_percent']['2'] == 10.
+    for value in (True, 1., -1., 101., float('nan')):
+        packet = deepcopy(fio)
+        packet['iodepth_level']['1'] = value
+        assert 'fio_depth_percent' not in fio_read_performance(packet, 64)
+    assert 'fio_depth_percent' not in fio_read_performance(dict(fio, iodepth_level={'1': 100.}), 64)
 
 
 def rejects(call):

@@ -25,6 +25,12 @@ except ModuleNotFoundError:
 ROOT=Path(__file__).resolve().parent
 if ROOT.name=='scripts':ROOT=ROOT.parent
 KERNEL='7.2.9-200.fc44.x86_64'
+TRANSIENT_ROOT = ('ext4-transient-root', 'encrypted-transient-root')
+TRANSIENT_SELECTED = TRANSIENT_ROOT + ('two-target-transient-data',)
+TRANSIENT_KERNEL = '7.3.6-300.fc45.x86_64'
+TRANSIENT_KERNEL_SHA256 = '059f44db45d62faad631b435cf44aec490b0ffeb7d6d1850aa79b1072d22791a'
+SYSTEMD_CASES = ('encrypted-install-systemd','encrypted-on-demand-systemd','encrypted-install-migration-systemd','encrypted-ea60-migration-systemd') + TRANSIENT_SELECTED
+TRANSIENT_CASES = ('encrypted-on-demand-systemd','encrypted-install-migration-systemd','encrypted-ea60-migration-systemd') + TRANSIENT_SELECTED
 require=base.require
 
 
@@ -35,18 +41,21 @@ def build_fixture(bundle,root,token,args):
     copy_binary(root,'/usr/bin/umount','bin/umount')
     copy_binary(root,'/usr/bin/env','bin/env')
     copy_binary(root,'/usr/sbin/modprobe','bin/modprobe')
+    kernel = TRANSIENT_KERNEL if args.campaign in TRANSIENT_SELECTED else KERNEL
     modules=('nvme','dm-crypt','btrfs','xts') if args.campaign.startswith('encrypted') else ('nvme',)
-    dependencies='\n'.join(subprocess.check_output(['modprobe','--set-version',KERNEL,'--show-depends',m],text=True) for m in modules)
+    dependencies='\n'.join(subprocess.check_output(['modprobe','--set-version',kernel,'--show-depends',m],text=True) for m in modules)
     for line in dependencies.splitlines():
         if not line.strip() or line.startswith('builtin'):continue
         kind,path,*_=line.split();require(kind=='insmod','unexpected module dependency')
         source=Path(path).resolve(strict=True);require(source.is_file(),'regular module required')
-        dest=root/'lib/modules'/KERNEL/source.relative_to(Path('/usr/lib/modules')/KERNEL)
+        dest=root/'lib/modules'/kernel/source.relative_to(Path('/usr/lib/modules')/kernel)
         dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,dest)
     for name in ('modules.dep','modules.dep.bin','modules.builtin','modules.builtin.bin','modules.alias','modules.alias.bin'):
-        path=Path('/usr/lib/modules')/KERNEL/name
-        if path.exists():shutil.copy2(path,root/'lib/modules'/KERNEL/name)
+        path=Path('/usr/lib/modules')/kernel/name
+        if path.exists():shutil.copy2(path,root/'lib/modules'/kernel/name)
     for name in ('newroot','control','data-hdd','data-ssd','data-nvme'):(root/name).mkdir(exist_ok=True)
+    if args.campaign in TRANSIENT_SELECTED:
+        (root/'var/lib').mkdir(parents=True, exist_ok=True)
     if args.campaign.startswith('encrypted-install'):
         (root/'usr/sbin').mkdir(parents=True,exist_ok=True)
         for source in ('/usr/sbin/useradd','/usr/sbin/nologin'):
@@ -55,10 +64,10 @@ def build_fixture(bundle,root,token,args):
         for name in ('mkswap','swapon','swapoff'):copy_binary(root,'/usr/sbin/'+name,'bin/'+name)
     if args.campaign.startswith('encrypted'):
         for source,dest in [('/usr/sbin/cryptsetup','bin/cryptsetup'),('/usr/sbin/mkfs.btrfs','bin/mkfs.btrfs'),('/usr/sbin/mkfs.ext4','bin/mkfs.ext4'),('/usr/sbin/dmsetup','bin/dmsetup')]:copy_binary(root,source,dest)
-    if args.campaign in ('encrypted-install-systemd','encrypted-on-demand-systemd','encrypted-install-migration-systemd','encrypted-ea60-migration-systemd'):
+    if args.campaign in SYSTEMD_CASES:
         for source in ('/usr/lib/systemd/systemd','/usr/lib/systemd/systemd-executor','/usr/lib/systemd/systemd-shutdown','/usr/bin/systemctl','/usr/bin/systemd-run','/usr/bin/env'):
             dest=root/source.lstrip('/');dest.parent.mkdir(parents=True,exist_ok=True);copy_binary(root,source,source.lstrip('/'))
-        if args.campaign in ('encrypted-on-demand-systemd','encrypted-install-migration-systemd','encrypted-ea60-migration-systemd'):
+        if args.campaign in TRANSIENT_CASES:
             copy_binary(root,'/usr/lib64/libnss_systemd.so.2','usr/lib64/libnss_systemd.so.2')
             (root/'etc').mkdir(exist_ok=True)
             (root/'etc/nsswitch.conf').write_text('passwd: files systemd\ngroup: files systemd\nshadow: files\n')
@@ -81,14 +90,14 @@ def build_fixture(bundle,root,token,args):
     (root/'init').write_text('#!/bin/sh\n/bin/mount -t proc proc /proc\n/bin/mount -t sysfs sysfs /sys\n/bin/mount -t devtmpfs devtmpfs /dev\n/bin/modprobe nvme\nexec /usr/bin/python3 /foundation_probe.py --bootstrap\n')
     for p in root.rglob('*'):
         if p.is_file():p.chmod(p.stat().st_mode&~0o6000)
-    system=partition_image(bundle,'shared-system',(1024 if args.campaign.endswith('system') else 512)*1024**2,root)
+    system=partition_image(bundle,'shared-system',(1024 if args.campaign.endswith('system') or args.campaign in TRANSIENT_SELECTED else 512)*1024**2,root)
     control=partition_image(bundle,'shared-control',128*1024**2)
     corpus=bundle/'data-tree';corpus.mkdir();(corpus/'ordinary-data').write_bytes(b'fixture-data'*8192)
     images=[system,control]+[partition_image(bundle,'shared-'+name,64*1024**2,corpus) for name in ('hdd','ssd','nvme')]
     if args.campaign.startswith('encrypted'):
         import struct
         image=bundle/'encrypted-data.raw'
-        sectors=2097152 if args.campaign.endswith('system') else 524288
+        sectors=2097152 if args.campaign.endswith('system') or args.campaign in TRANSIENT_ROOT else 524288
         with image.open('wb') as f:f.truncate((2*sectors+4096)*512)
         mbr=bytearray(512)
         for i in range(2):
@@ -135,12 +144,16 @@ def bootstrap():
     subprocess.run(['/bin/mount','-t','ext4','-o','rw',fixture_device(0,True),'/newroot'],check=True)
     subprocess.run(['/bin/mount','-t','ext4','-o','rw',fixture_device(1,True),'/newroot/control'],check=True)
     newroot=Path('/newroot')
-    if Path('/shared-campaign').read_text()=='encrypted-system':
+    if Path('/shared-campaign').read_text() in ('encrypted-system','encrypted-transient-root'):
         sys.path.insert(0,'/lvs')
         from scripts.storage_thermal_system_probe import encrypted_root
         newroot=encrypted_root(newroot)
-    if Path('/shared-campaign').read_text() in ('encrypted-install-systemd','encrypted-on-demand-systemd','encrypted-install-migration-systemd','encrypted-ea60-migration-systemd'):
-        for name in ('bin','usr','lib','lib64','etc'):
+    if Path('/shared-campaign').read_text() in SYSTEMD_CASES:
+        names = ('bin','usr','lib','lib64','etc')
+        if Path('/shared-campaign').read_text() in TRANSIENT_SELECTED:
+            os.chown(newroot, 0, 0)
+            names += ('var',)
+        for name in names:
             directory=newroot/name
             if directory.exists():
                 for p in (directory,*directory.rglob('*')):os.chown(p,0,0,follow_symlinks=False)
@@ -206,10 +219,17 @@ def inside(case=None,identity=None):
         result=execute(case,identity,8)
         Path('/control/concurrent-result.json').write_text(json.dumps(result));return
     campaign=Path('/shared-campaign').read_text()
-    if campaign.endswith('system'):
+    if campaign in TRANSIENT_SELECTED or campaign.endswith('system'):
         try:
             from scripts.storage_thermal_system_probe import inside as system_inside
-            payload=system_inside()
+            if campaign in TRANSIENT_ROOT:
+                from scripts.storage_thermal_transient_probe import selected_root
+                payload=selected_root(fixture_device(4 if campaign.startswith('encrypted') else 0))
+            elif campaign in TRANSIENT_SELECTED:
+                from scripts.storage_thermal_transient_probe import selected_data_pair
+                payload=selected_data_pair(fixture_device(2), fixture_device(4))
+            else:
+                payload=system_inside()
         except BaseException as exc:
             import traceback
             payload=dict(contract='lvs.storage_thermal.system_vm.v1',error=traceback.format_exc())
@@ -523,6 +543,16 @@ def encrypted_inside():
 
 
 def verify(result):
+    if result.get('contract') == 'lvs.storage_thermal.transient_root_vm.v1':
+        for key in ('guarded_execution', 'authorization_negative', 'authenticated_readiness',
+                    'canonical_CLEAN', 'idle_cleanup', 'identity_released', 'static_accounts_unchanged'):
+            require(result.get(key), key)
+        return
+    if result.get('contract') == 'lvs.storage_thermal.transient_data_pair_vm.v1':
+        for key in ('canonical_CLEAN', 'idle_cleanup', 'identity_released', 'static_accounts_unchanged',
+                    'guarded_execution', 'aggregate_veto', 'independent_stop'):
+            require(result.get(key), key)
+        return
     if result.get('contract')=='lvs.storage_thermal.migration_lock_vm.v1':
         p=result['results'];require(p['concurrent_installer_lock_rejected']and p['concurrent_startup_lock_rejected']and p['legacy_tree_worker_and_recovery_preserved']and p['old_installer_and_rollback_blocked'],'concurrent migration lock proof missing')
         if p.get('historical_ea60'):require(p['known_legacy_stale_socket_created']and p['known_legacy_stale_socket_reconciled'],'historical stale endpoint reconciliation missing')
@@ -611,7 +641,10 @@ def host(args):
     from scripts.storage_thermal_file_probe import regular
     from Modules.lvs_native_helpers import find_c_compiler,native_helper_build_command
     from Modules.lvs_source_provenance import _source_snapshot
-    require_kernel_image(args.kernel)
+    if args.campaign in TRANSIENT_SELECTED:
+        require(base.digest(Path(args.kernel)) == TRANSIENT_KERNEL_SHA256, 'unapproved transient-root fixture kernel')
+    else:
+        require_kernel_image(args.kernel)
     for name in ('fio','old_fio','strace','kernel','python'):regular(getattr(args,name))
     tools=Path(tempfile.mkdtemp(prefix='lvs-shared-tools-'));compiler=find_c_compiler();require(compiler is not None,'compiler unavailable')
     args.guard=str(tools/'guard')
@@ -626,7 +659,7 @@ def host(args):
     files += [(ROOT/'scripts/storage_thermal_confidential_probe.py','/lvs/scripts/storage_thermal_confidential_probe.py')]
     files += [(ROOT/'scripts/storage_thermal_integrated_probe.py','/lvs/scripts/storage_thermal_integrated_probe.py'),(ROOT/'scripts/storage_thermal_system_probe.py','/lvs/scripts/storage_thermal_system_probe.py')]
     files += [(tools/'storage_thermal_launch.so','/bin/storage_thermal_launch.so'),(ROOT/'scripts/storage_thermal_acceptance.py','/lvs/scripts/storage_thermal_acceptance.py')]
-    if args.campaign.startswith('encrypted') or args.campaign.endswith('system'):
+    if args.campaign.startswith('encrypted') or args.campaign.endswith('system') or args.campaign in TRANSIENT_SELECTED:
         from scripts.storage_thermal_prepare import prepare as prepare_bundle
         deployment=tools/'deployment'
         prepare_bundle(deployment,Path(args.fio),**(dict(worker_uid=65533,worker_gid=65533) if args.campaign.endswith('system') else {}))
@@ -641,7 +674,7 @@ def host(args):
         runpy.run_path(str(old/'scripts/storage_thermal_prepare.py'))['prepare'](previous,Path(args.fio),root=old)
         files += [(p,'/opt/lvs-thermal-previous/'+str(p.relative_to(previous)))for p in previous.rglob('*')if p.is_file()]
         files += [(ROOT/'scripts/storage_thermal_install.py','/lvs/scripts/storage_thermal_install.py'),(ROOT/'scripts/storage_thermal_install_probe.py','/lvs/scripts/storage_thermal_install_probe.py')]
-    if args.campaign in ('encrypted-on-demand-systemd','encrypted-install-migration-systemd','encrypted-ea60-migration-systemd'):files += [(ROOT/'scripts/storage_thermal_transient_probe.py','/lvs/scripts/storage_thermal_transient_probe.py')]
+    if args.campaign in TRANSIENT_CASES:files += [(ROOT/'scripts/storage_thermal_transient_probe.py','/lvs/scripts/storage_thermal_transient_probe.py')]
     if args.campaign in ('encrypted-install-migration-systemd','encrypted-ea60-migration-systemd'):files += [(ROOT/'scripts/storage_thermal_migration_probe.py','/lvs/scripts/storage_thermal_migration_probe.py')]
     if args.campaign=='encrypted-ea60-migration-systemd':
         historical=Path('/opt/lvs-thermal/integrated-ea60eaa9')
@@ -657,7 +690,7 @@ def host(args):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--campaign',choices=('full','active-overlap','encrypted','encrypted-review','encrypted-integrated','ext4-system','encrypted-system','encrypted-install','encrypted-install-systemd','encrypted-on-demand-systemd','encrypted-install-migration-systemd','encrypted-ea60-migration-systemd'),default='full')
+    parser.add_argument('--campaign',choices=('full','active-overlap','encrypted','encrypted-review','encrypted-integrated','ext4-system','encrypted-system','encrypted-install','encrypted-install-systemd','encrypted-on-demand-systemd','encrypted-install-migration-systemd','encrypted-ea60-migration-systemd')+TRANSIENT_SELECTED,default='full')
     parser.add_argument('--proof-only',action='store_true')
     parser.add_argument('--vendor-dropin',action='store_true')
     parser.add_argument('--concurrent-only',action='store_true')
@@ -669,7 +702,7 @@ if __name__=='__main__':
     elif args.case:inside(args.case,args.identity)
     elif args.inside:
         inside()
-        if Path('/shared-campaign').read_text() in ('encrypted-install-systemd','encrypted-on-demand-systemd','encrypted-install-migration-systemd','encrypted-ea60-migration-systemd'):
+        if Path('/shared-campaign').read_text() in SYSTEMD_CASES:
             seal();os.sync()
             import ctypes
             ctypes.CDLL(None).reboot(0x4321fedc)  # disposable guest only: power off after evidence export

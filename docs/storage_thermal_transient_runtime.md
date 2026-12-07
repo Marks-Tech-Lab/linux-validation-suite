@@ -83,6 +83,11 @@ introduced. One physical target remains one worker/budget/temperature associatio
 Temporary identity is explicitly rejected by system-drive authorization, including
 requests carrying system/co-location/swap opt-in. The previous dedicated-identity
 system-drive qualification does not automatically qualify this alternative.
+
+The sealed selected-root fixtures exercised authenticated readiness, guarded
+root reads and clean release using the real temporary identity for ext4 and
+LUKS2/Btrfs. The trusted guest harness supplies the explicit root-only
+authorization under test. See the [test scope and remaining gates](storage_thermal_system_access.md#transient-selected-root-fixture).
 No global core-dump/security policy is changed.
 
 ## Lifetime, evidence and recovery

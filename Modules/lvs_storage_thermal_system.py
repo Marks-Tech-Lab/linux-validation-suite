@@ -110,6 +110,11 @@ class SystemAuthority:
         if (account.pw_name!='lvs-thermal-worker' or account.pw_gid!=gid or
                 account.pw_shell not in ('/sbin/nologin','/usr/sbin/nologin','/bin/false')):
             raise ValueError('System worker must be the dedicated non-login lvs-thermal-worker account')
+        self.verify_confidential_tools(confidential)
+        return uid,gid
+
+    def verify_confidential_tools(self, confidential=True):
+        m=self.manifest
         fio = owned_path(self.root/'runtime/build/fio')
         if fio.stat().st_mode & 0o044:
             raise ValueError('System worker requires unreadable trusted fio')
@@ -119,7 +124,6 @@ class SystemAuthority:
             proof=(m.get('backend')or{}).get('postexec_confidentiality')or{}
             if not expected or hashlib.sha256(hook.read_bytes()).hexdigest()!=expected or proof.get('status')!='verified':
                 raise ValueError('Verified final-exec nondumpable worker protection required')
-        return uid,gid
 
     def approve(self, config):
         if not config.system_device_ids:return None

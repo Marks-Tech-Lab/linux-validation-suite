@@ -28,6 +28,40 @@ rate. The earlier interrupted run remains `STOPPED` and retains its
 cancellation evidence. Heating effectiveness, completed-work interference,
 sustained operation, and storage integrity remain open.
 
+## Matched HDD heating screens
+
+Four preliminary screens on B9G50G9F at the pinned `ddf3b58` checkpoint
+established the achieved rate for each existing intensity. Each used 64 KiB
+random reads, QD1, matched monitored idle, worker-aligned analysis and cooling.
+The HDD reports in 1°C steps. Intake ambient was unavailable.
+
+| Intensity | Achieved IOPS | Fio time | Reads | Matched terminal-window rise |
+| --- | ---: | ---: | ---: | ---: |
+| 25% | 7.000 | 602.001 s | 4,214 | −0.32°C |
+| 50% | 15.000 | 602.001 s | 9,030 | +0.78°C |
+| 75% | 22.000 | 602.001 s | 13,244 | +1.32°C |
+| 100% | 30.000 | 602.001 s | 18,060 | +2.00°C |
+
+The December 7 combined 75% → 100% campaign passed both arms and completed
+with canonical CLEAN and confirmed cleanup. Both matched idle windows held
+40°C. The active arms peaked at 42°C, below the experimental 45°C warning
+and 50°C stop. At the end of 300 seconds of cooling the HDD was at 40°C
+after the 75% arm and 41°C after the 100% arm. Independent whole-device
+bytes agreed exactly with authenticated fio bytes in both arms. Observer
+replay confirmed the heating windows, and authenticated terminal replay
+confirmed committed admission, revocation, zero worker mutations or I/O
+errors, and no outstanding descriptors. The original evidence archive
+has SHA-256 `5caf00f49e78bb6ca5a1f9efa93a5f2fa160f6c8463da5b7d436e5c9f327e88c`.
+
+The 75% and 100% screens showed modest warming above one sensor step. Both
+fell short of the 3°C pilot usefulness floor. The difference between those
+arms is smaller than one sensor step, so repeatable separation by intensity
+remains open. Whole-device busy time over the respective worker intervals
+was approximately 30% and 41%, with a mean read request interval around
+13.7 ms in both. These support evaluating a bounded higher read rate or a
+transfer-oriented contrast after review. They do not establish heating
+effectiveness across media, negligible interference, or storage integrity.
+
 ## Report planned and measured rates separately
 
 The configured percentage selects a fraction of the provisional class ceilings
@@ -48,6 +82,13 @@ against the final counters and runtime. Historical records with only an active
 interval can still be read. Internally consistent results below the planned
 rate remain visible for calibration and investigation.
 
+The retained worker record can also include fio's completion latency mean,
+95th and 99th percentiles, and depth distribution. The latency sample count
+must agree with the completed reads. Fio's histogram values are approximate.
+Its depth distribution describes work at fio, while Linux block-layer time
+and backlog describe the whole device. Missing optional diagnostics stay
+unavailable and do not decide admission, a stop, or a primary verdict.
+
 At 64 KiB the current software policy resolves these illustrative inputs as
 follows. These values are planning references with no authorization for a run.
 
@@ -58,6 +99,24 @@ follows. These values are planning references with no authorization for a run.
 | Supported NVMe | 64 / 4 | 128 / 8 |
 
 ## Order of remaining physical work
+
+### Two-target software qualification
+
+The December 7 sealed native-systemd guest exercised an unmodified data-drive
+admission policy against private HDD and NVMe images. The resolved rates were
+15 and 7 IOPS with 64 KiB reads and one outstanding I/O per worker. Reducing
+either aggregate limit independently blocked both selected targets. The normal
+fixture arm recorded approximately 35 seconds of overlapping guarded I/O.
+In a second arm a synthetic 51°C NVMe reading triggered the configured 50°C
+stop. The HDD continued for more than 30 seconds after the NVMe exited and
+the primary fixture verdict stayed independent. Both arms confirmed revocation,
+worker and descriptor cleanup, and CLEAN recovery on transient systemd.
+This fixture used synthetic temperature and primary inputs. It establishes
+software behavior, while the bench must still demonstrate simultaneous
+physical activity, policy observations under measured conditions, and sustained
+workload interference.
+
+### Physical execution
 
 1. Qualify a controlled non-system internal data target on supported Linux
    with checkout, build, results, observer output and protected runtime and

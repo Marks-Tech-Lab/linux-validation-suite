@@ -26,6 +26,31 @@ from .lvs_source_provenance import collect_source_provenance
 from .lvs_system_memory_budget import system_memory_budget_bytes
 
 
+def fio_read_performance(fio, read_ios):
+    """Retain optional fio diagnostics without treating unavailable data as zero."""
+    if type(read_ios) is not int or read_ios <= 0:
+        return None
+    read = fio.get('read')
+    latency = read.get('clat_ns') if isinstance(read, dict) else None
+    depth = fio.get('iodepth_level')
+    evidence = {}
+    if isinstance(latency, dict) and type(latency.get('N')) is int and latency['N'] == read_ios:
+        percentiles = latency.get('percentile')
+        if isinstance(percentiles, dict):
+            mean, p95, p99 = latency.get('mean'), percentiles.get('95.000000'), percentiles.get('99.000000')
+            # fio reports histogram representatives, which can exceed the
+            # largest individual observation. Only compare percentile order.
+            if (type(mean) in (int, float) and 0 < mean <= 2**64 - 1
+                    and type(p95) is int and type(p99) is int and 0 < p95 <= p99 <= 2**64 - 1):
+                evidence['completion_latency_ns'] = dict(samples=read_ios, mean=mean, p95=p95, p99=p99)
+    bins = ('1', '2', '4', '8', '16', '32', '>=64')
+    if (isinstance(depth, dict) and set(depth) == set(bins)
+            and all(type(value) in (int, float) and 0 <= value <= 100 for value in depth.values())
+            and math.isclose(sum(depth.values()), 100, abs_tol=.1)):
+        evidence['fio_depth_percent'] = {key: depth[key] for key in bins}
+    return evidence or None
+
+
 def approval_digest(config):
     data=config.to_dict();data['unmonitored_approval']=''
     return hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()
@@ -503,7 +528,8 @@ class ThermalRunner:
                            temperature_start_c=job['initial'],temperature_peak_c=job['peak'],
                            temperature_end_c=job.get('temperature_end'),temperature_warning=job.get('temperature_warning',False),
                            last_observation=job.get('last_snapshot'),guard_evidence=job.get('guard'),command=job.get('command'),
-                           fio_cpu=job.get('fio_cpu'),fio_activity=job.get('fio_activity'),control_timing=job.get('control_timing',{}))
+                           fio_cpu=job.get('fio_cpu'),fio_activity=job.get('fio_activity'),
+                           fio_read_performance=job.get('fio_read_performance'),control_timing=job.get('control_timing',{}))
             try:
                 payload['terminal_published']=True;self._write(directory/'worker_results'/f'{job["index"]}.json',payload)
             except OSError as error:payload['terminal_published']=False;payload['state']='incomplete';failure=str(error)
@@ -562,6 +588,7 @@ class ThermalRunner:
             job['fio_activity']=dict(active_seconds=milliseconds/1000,achieved_iops=r.read_ios*1000/milliseconds if milliseconds else 0,
                                      achieved_bps=r.read_bytes*1000/milliseconds if milliseconds else 0)
             job['fio_cpu']=dict(user_percent=fio.get('usr_cpu'),system_percent=fio.get('sys_cpu'))
+            job['fio_read_performance'] = fio_read_performance(fio, r.read_ios)
             (self.final_revalidator or self.targets.revalidate)(job['row']);r.identity_unchanged=True
             final=(self.final_temperature or self.temperature)(job['row']);job['temperature_end']=final.get('value_c')
             warning = config.temperature_warning_c

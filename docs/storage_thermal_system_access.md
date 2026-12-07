@@ -102,6 +102,39 @@ CPU/RAM hardware failures from an auxiliary outcome.
 
 ## Qualification and next installation milestone
 
+### Transient selected-root fixture
+
+The sealed `ext4-transient-root` and `encrypted-transient-root` cases exercise
+the on-demand stager with current native systemd and a real `DynamicUser`
+reservation. They use an ordinary unprivileged operator process, authenticated
+RPC readiness, the protected executable, and genuine reads from the selected
+root's private QEMU image. The guest launcher allows just the sealed root
+identity, requires the co-location acknowledgement, and rejects swap intent.
+It executes the same tool and post-exec confidentiality checks as the
+qualified system path. This admission rule exists only in the guest fixture.
+
+On December 7, the final direct ext4 case completed 211 reads in 26.254 seconds.
+The LUKS2/Btrfs case completed 205 reads in 25.624 seconds. Both paced at
+approximately 8 IOPS with 64 KiB reads and reported zero worker writes,
+discards, flushes, I/O errors and outstanding descriptors. Both ended with
+the guard's `STOPPED` disposition at stage shutdown, with admission revoked,
+workers reaped, journal CLEAN, runtime removed and the temporary identity
+released. The primary verdict in these fixtures is synthetic. Temperature
+inputs are synthetic too. The fixtures verified execute-only access to fio
+as the separate operator and checked the authenticated post-exec witness
+against the actual transient UID/GID and root disk geometry. Control and
+recovery state and the exercise's primary result directory were on the
+selected root. A separate control image retained the exported evidence.
+
+The normal runtime still rejects transient selected-root admission. Before
+enabling it for users, qualify the reviewed run-local authorization with the
+unmodified production launcher, verify topology and reservation changes
+between consent and admission, and run the transient selected-root
+publication-failure and interrupted-owner cases. Earlier dedicated-account
+fault coverage and transient data-drive fault coverage retain their own scopes.
+
+### Historical dedicated-account fixtures
+
 Use only sealed, writable private-image QEMU fixtures in
 `scripts.storage_thermal_shared_probe.py` (`ext4-system`, `encrypted-system`).
 They boot the genuinely selected root disk; runtime, journal and provider output
