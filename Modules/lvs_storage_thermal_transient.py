@@ -350,6 +350,34 @@ def verify_legacy_units():
                     raise ValueError(LEGACY_BLOCK + ': ' + fields[0])
 
 
+def _reservation_state(unit):
+    if not re.fullmatch(r'lvs-ta-[a-f0-9]{16}\.service', unit):
+        raise ValueError('invalid temporary identity unit')
+    name = unit.removesuffix('.service')
+    expected = dict(Id=unit, Transient='yes', Type='oneshot', User=name, DynamicUser='yes',
+                    RemainAfterExit='yes', ActiveState='active', SubState='exited',
+                    MainPID='0', ControlPID='0')
+    fields = (*expected, 'ControlGroup', 'InvocationID')
+    reply = systemctl('show', unit, '--all', *('--property=' + key for key in fields))
+    state = dict(line.split('=', 1) for line in reply.splitlines() if '=' in line)
+    group = '/system.slice/' + unit
+    invocation = state.get('InvocationID', '')
+    if (any(state.get(key) != value for key, value in expected.items())
+            or state.get('ControlGroup') not in ('', group)
+            or not re.fullmatch('[0-9a-f]{32}', invocation) or invocation == '0' * 32):
+        raise ValueError('Temporary identity unit ownership is uncertain')
+    cgroup = Path('/sys/fs/cgroup') / group.lstrip('/')
+    try:
+        events = (cgroup / 'cgroup.events').read_text().splitlines()
+    except FileNotFoundError:
+        if cgroup.exists():
+            raise ValueError('Temporary identity group status is unavailable')
+    else:
+        if 'populated 0' not in events:
+            raise ValueError('Temporary identity group still contains processes')
+    return state
+
+
 def identity(root,manifest, *, reserved):
     """Reserve a dynamic UID with a process-free active transient identity unit.
 
@@ -378,16 +406,31 @@ def identity(root,manifest, *, reserved):
     if any(type(x)is not int or not 61184<=x<=65519 for x in (uid,gid))or uid==manifest['uid']:
         raise ValueError('invalid dynamic identity allocation')
     if any(p.pw_uid==uid and p.pw_name!=name for p in pwd.getpwall()):raise ValueError('dynamic UID collides with static account')
+    state = _reservation_state(unit)
+    try:
+        account = pwd.getpwnam(name)
+    except KeyError:
+        raise ValueError('Temporary identity cannot be resolved') from None
+    if (account.pw_uid, account.pw_gid) != (uid, gid) or _reservation_state(unit) != state:
+        raise ValueError('Temporary identity changed during allocation')
+    manifest['identity_invocation'] = state['InvocationID']
     return uid,gid
 
 
 def verify_identity(manifest):
     unit=manifest['identity_unit'];name=unit.removesuffix('.service')
-    if (systemctl('show',unit,'--property=ActiveState','--value')!='active' or
-        systemctl('show',unit,'--property=DynamicUser','--value')!='yes' or
-        systemctl('show',unit,'--property=User','--value')!=name):raise ValueError('dynamic identity reservation lost')
-    account=pwd.getpwnam(name)
-    if (account.pw_uid,account.pw_gid)!=(manifest['worker_uid'],manifest['worker_gid']):raise ValueError('dynamic identity changed')
+    state = _reservation_state(unit)
+    if manifest.get('identity_invocation') != state['InvocationID']:
+        raise ValueError('Temporary identity invocation changed')
+    try:
+        account = pwd.getpwnam(name)
+    except KeyError:
+        raise ValueError('Temporary identity cannot be resolved') from None
+    ids = manifest['worker_uid'], manifest['worker_gid']
+    if (not all(type(value) is int and 61184 <= value <= 65519 for value in ids)
+            or ids[0] == manifest['uid'] or (account.pw_uid, account.pw_gid) != ids
+            or _reservation_state(unit) != state):
+        raise ValueError('Temporary identity allocation changed')
 
 
 @contextmanager
@@ -516,19 +559,9 @@ def _release_before_supervisor(manifest):
         raise ValueError('Supervisor or endpoint ownership is uncertain')
     unit = manifest['identity_unit']
     name = unit.removesuffix('.service')
-    group = '/system.slice/' + unit
-    expected = dict(Id=unit, Transient='yes', Type='oneshot', User=name, DynamicUser='yes',
-                    RemainAfterExit='yes', ActiveState='active', SubState='exited',
-                    MainPID='0', ControlPID='0')
-    def properties():
-        fields = (*expected, 'ControlGroup', 'InvocationID')
-        reply = systemctl('show', unit, '--all', *('--property=' + key for key in fields))
-        return dict(line.split('=', 1) for line in reply.splitlines() if '=' in line)
-    observed = properties()
-    if (any(observed.get(key) != value for key, value in expected.items())
-            or observed.get('ControlGroup') not in ('', group)
-            or not re.fullmatch('[0-9a-f]{32}', observed.get('InvocationID', ''))):
-        raise ValueError('Temporary identity unit ownership is uncertain')
+    observed = _reservation_state(unit)
+    if 'identity_invocation' in manifest and manifest['identity_invocation'] != observed['InvocationID']:
+        raise ValueError('Temporary identity invocation changed')
     try:
         account = pwd.getpwnam(name)
     except KeyError as exc:
@@ -537,15 +570,6 @@ def _release_before_supervisor(manifest):
             'worker_uid' in manifest and (account.pw_uid, account.pw_gid) !=
             (manifest['worker_uid'], manifest['worker_gid'])):
         raise ValueError('Temporary identity allocation changed')
-    cgroup = Path('/sys/fs/cgroup') / group.lstrip('/')
-    try:
-        events = (cgroup / 'cgroup.events').read_text().splitlines()
-    except FileNotFoundError:
-        if cgroup.exists():
-            raise ValueError('Temporary identity group status is unavailable')
-    else:
-        if 'populated 0' not in events:
-            raise ValueError('Temporary identity group still contains processes')
     # A qualification child may have used this identity in the bootstrap's
     # cgroup, outside the reservation unit.
     for process in Path('/proc').iterdir():
@@ -561,7 +585,7 @@ def _release_before_supervisor(manifest):
             raise ValueError('Process credentials could not be verified')
         if (str(account.pw_uid) in ids['Uid'] or str(account.pw_gid) in ids['Gid'] + ids.get('Groups', [])):
             raise ValueError('A process still uses the reserved identity')
-    if properties() != observed:
+    if _reservation_state(unit) != observed:
         raise ValueError('Temporary identity changed during cleanup inspection')
     if (target.exists() or target.is_symlink()
             or systemctl('show',manifest['unit'],'--property=LoadState','--value',check=False) != 'not-found'):
@@ -655,6 +679,7 @@ def _cleanup_quiescent(root,manifest):
     if not group.startswith('/')or '..'in Path(group).parts:raise ValueError('unknown service group')
     procs={int(x)for x in (Path('/sys/fs/cgroup')/group.lstrip('/')/'cgroup.procs').read_text().split()}
     if procs-{os.getpid()}:raise ValueError('owned service processes remain; retain temporary runtime')
+    verify_identity(manifest)
     from .lvs_storage_thermal_runtime import endpoint
     target=endpoint(manifest['uid'])
     if target.exists():

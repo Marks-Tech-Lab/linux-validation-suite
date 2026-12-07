@@ -79,6 +79,17 @@ def guest_inspect():
         expected = {key: manifest['files'][key] for key in TRANSIENT_TOOLS}
         assert readiness['installed_runtime']['verified_tools'] == expected
         assert not readiness.get('runnable_devices')
+        assert not health['system_worker_ready'] and 'data drives only' in health['system_worker_reason']
+        system = ThermalConfig(access_mode='shared_readonly_opt_in', selection='individual',
+                               device_ids=['fixture-system'], system_device_ids=['fixture-system'],
+                               control_plane_colocation=True, temperature_limit_c=50,
+                               aggregate_iops_limit=8, aggregate_bps_limit=524288)
+        try:
+            denied = rpc('inspect', configuration=system.to_dict())
+        except OSError as error:
+            assert 'data drives only' in str(error), error
+        else:
+            assert denied['status'] == 'BLOCKED' and 'data drives only' in json.dumps(denied), denied
     print(health['generation'])
 
 
@@ -94,7 +105,7 @@ def wait(test, name, seconds):
 def guest_lifecycle():
     verify_seal(0)
     sys.path.insert(0, str(SOURCE / 'runtime'))
-    from Modules.lvs_storage_thermal_transient import ROOT_STAGER, digest, ENV, systemctl
+    from Modules.lvs_storage_thermal_transient import ROOT_STAGER, digest, ENV, systemctl, verify_identity
     from Modules.lvs_storage_thermal_recovery import RecoveryScope, read_state, blocker
 
     def invoke(source=SOURCE):
@@ -126,6 +137,14 @@ def guest_lifecycle():
         identity = manifest['identity_unit'].removesuffix('.service')
         wait(endpoint.is_socket, 'authenticated endpoint', 15)
         assert lookup(identity).pw_uid == started['worker_uid']
+        verify_identity(manifest)
+        replacement = 'f' * 32 if manifest['identity_invocation'] != 'f' * 32 else 'e' * 32
+        try:
+            verify_identity(dict(manifest, identity_invocation=replacement))
+        except ValueError as error:
+            assert 'invocation' in str(error), error
+        else:
+            raise AssertionError('Substituted reservation invocation was accepted')
         return root, manifest['unit'], identity
 
     for entry in (SOURCE, *SOURCE.rglob('*')):

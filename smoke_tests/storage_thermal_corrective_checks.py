@@ -170,6 +170,35 @@ def run_thermal_reservation_fault_checks():
                 assert fault == 'none'
             assert any(call.args[0] == 'stop' for call in systemd.call_args_list) == (fault == 'none')
 
+    # Reallocation to the same numerical UID and name cannot substitute for
+    # the reservation invocation which the protected bootstrap qualified.
+    manifest['identity_invocation'] = props['InvocationID']
+    for fault in ('none', 'replacement', 'missing-invocation', 'missing-account', 'running', 'populated', 'changed'):
+        supplied = dict(manifest)
+        if fault == 'missing-invocation':
+            supplied.pop('identity_invocation')
+        observations = []
+
+        def state(*args, **kwargs):
+            observed = dict(props)
+            if fault == 'replacement' or fault == 'changed' and observations:
+                observed['InvocationID'] = '2' * 32
+            if fault == 'running':
+                observed['MainPID'] = '50'
+            observations.append(observed)
+            return '\n'.join(f'{key}={value}' for key, value in observed.items())
+
+        with patch.object(transient, 'systemctl', side_effect=state), \
+             patch.object(transient.pwd, 'getpwnam', return_value=SimpleNamespace(pw_uid=64001, pw_gid=64001),
+                          side_effect=KeyError if fault == 'missing-account' else None), \
+             patch.object(Path, 'read_text', return_value='populated 1' if fault == 'populated' else 'populated 0'):
+            try:
+                transient.verify_identity(supplied)
+            except ValueError:
+                assert fault != 'none'
+            else:
+                assert fault == 'none'
+
 
 def run_thermal_preparation_cancellation_checks():
     import socket

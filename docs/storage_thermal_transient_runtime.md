@@ -98,6 +98,12 @@ the supervisor, the bootstrap can release a confirmed temporary identity after
 checking its unit, cgroup, process credentials and the absence of a supervisor or
 endpoint. Uncertain submission or cleanup retains the reservation. After
 submission, cleanup belongs to ExecStopPost.
+The protected runtime manifest records the systemd invocation ID of the
+process-free DynamicUser reservation. Readiness, execution construction, and
+cleanup verify that invocation, the unit properties, and the resolved UID/GID.
+A re-created reservation with the same name and numbers cannot substitute for
+the original invocation. System-drive authorization remains blocked on this
+runtime pending qualification of that separate contract.
 Active handler/worker ownership prevents idle shutdown. After 30 idle seconds,
 with no owned handlers/groups and no canonical recovery blocker, the service exits.
 A mapped client bootstrap can be reused after recreation only when its bytes
