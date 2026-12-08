@@ -79,15 +79,14 @@ locked post-exec nondumpability before receiving the target. No arbitrary fio
 arguments, executable override, target-path fallback or writable workload is
 introduced. One physical target remains one worker/budget/temperature association.
 
-**Data drives only.** All existing topology/media/transport checks remain.
-Temporary identity is explicitly rejected by system-drive authorization, including
-requests carrying system/co-location/swap opt-in. The previous dedicated-identity
-system-drive qualification does not automatically qualify this alternative.
-
-The sealed selected-root fixtures exercised authenticated readiness, guarded
-root reads and clean release using the real temporary identity for ext4 and
-LUKS2/Btrfs. The trusted guest harness supplies the explicit root-only
-authorization under test. See the [test scope and remaining gates](storage_thermal_system_access.md#transient-selected-root-fixture).
+**Data drives are the default.** In the system-drive candidate, the existing
+run review can authorize one individually selected, supported internal system
+drive for shared read-only access. This requires explicit co-location consent,
+the current peer and readiness generation, a verified temporary identity and
+required temperature monitoring. Disk-backed swap on the selected drive remains
+blocked. All existing topology, media and transport checks continue to apply.
+The earlier dedicated-identity evidence and the sealed selected-root fixtures
+retain their recorded scopes. See the [test scope and remaining gates](storage_thermal_system_access.md#transient-selected-root-fixture).
 No global core-dump/security policy is changed.
 
 ## Lifetime, evidence and recovery

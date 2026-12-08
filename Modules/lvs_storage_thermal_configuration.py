@@ -20,12 +20,12 @@ def drive_choices():
 
 def drive_label(row):
     size = row.get('identity', {}).get('size_bytes', 0) / 1024**3
-    role = 'System — excluded' if row.get('system_drive') is True else 'Data' if row.get('system_drive') is False else 'System status unknown'
+    role = 'System' if row.get('system_drive') is True else 'Data' if row.get('system_drive') is False else 'System status unknown'
     node = str(row.get('identity', {}).get('path', '')).rsplit('/', 1)[-1]
     return (f'{node} · ' if node else '') + f"{str(row.get('model') or 'Unidentified drive')[:28]} · {size:.0f} GiB · {role}"
 
 
-def fields(stage, section='thermal', rows=()):
+def fields(stage, section='thermal', rows=(), *, run_only=False):
     from types import SimpleNamespace
     from .lvs_storage_thermal import GROUPS
     m = stage.modules.storage_thermal
@@ -39,7 +39,14 @@ def fields(stage, section='thermal', rows=()):
         for row in rows:
             d = row['device_id'];label = f'{drive_label(row)} · {d}'
             if section=='thermal_drives':
-                result.append(item('drive:'+d,label,d in m.device_ids,('false','true'),('Not selected','Selected')))
+                if row.get('system_drive') is True:
+                    options = ('false', 'system') if run_only and row.get('topology_complete') else ('false',)
+                    labels = ('Excluded', 'Allow shared reads and co-located LVS records for this run')[:len(options)]
+                    value = 'system' if d in getattr(m, '_system_device_ids', ()) else False
+                    result.append(item('drive:'+d, label, value, options, labels))
+                else:
+                    result.append(item('drive:'+d,label,m.selection == 'individual' and d in m.device_ids,
+                                       ('false','true'),('Not selected','Selected')))
             elif d in m.device_ids or d in m.per_device_percent:
                 result.append(item('percent:'+d,label,m.per_device_percent.get(d,'default')))
         return result
@@ -68,7 +75,9 @@ def fields(stage, section='thermal', rows=()):
     return [item('enabled','Enabled',m.enabled,('false','true'),('Off','On — recommended data setup')),
             item('targets','Drives',group,GROUPS,GROUP_LABELS),
             item('intensity','Intensity (%)',m.intensity_percent),
-            item('system','Include system drives',False,('false',),('Off — qualification required',)),
+            item('system','System drive access',
+                 'Allowed for this run' if getattr(m, '_system_device_ids', ()) else 'Excluded',
+                 ('false',), ('Exclude system drives',)),
             item('protection','Temperature protection','required' if m.monitoring == 'required' else 'Legacy unmonitored request',('required',),('Required',)),
             item('advanced','Advanced…','Open'), emergency]
 
@@ -82,16 +91,20 @@ def help_text(section='thermal'):
     return ('Enabled → On selects the experimental shared read-only data provider and automatic aggregate budgets. '
             'It supports qualified internal HDD/SSD/NVMe data drives, mounted or unmounted; '
             'execution requires a configured emergency stop, foreground authorization and final readiness review. '
-            'Existing saved settings are preserved until edited. System drives stay excluded: the on-demand '
-            'worker identity has not been qualified for system access. Required temperature monitoring cannot be disabled. '
+            'System drives are excluded by default. In run overrides, choose one system drive individually to allow '
+            'shared reads and co-location of LVS records. Disk-backed swap on the selected drive blocks readiness. '
+            'Required temperature monitoring cannot be disabled. '
             'Drive-picker information is passive and is not execution eligibility. Private authorization is never saved.')
 
 
-def apply(edit, index, key, raw, validator, rows=()):
+def apply(edit, index, key, raw, validator, rows=(), *, run_only=False):
     """One validated transaction; no frontend can partially mutate a profile."""
     from .lvs_storage_thermal import stage_config, GROUPS
     candidate = deepcopy(edit);stage=candidate.profile.stages[index];m=stage.modules.storage_thermal
     name=key.removeprefix('thermal_ui_');text=str(raw).strip()
+    def clear_system():
+        for key in ('_system_device_ids', '_control_plane_colocation', '_system_swap'):
+            m.__dict__.pop(key, None)
     def whole(value,low,high):
         if not value.isascii() or not value.isdecimal() or not low<=int(value)<=high:raise ValueError(f'Enter a whole number from {low} to {high}')
         return int(value)
@@ -106,24 +119,45 @@ def apply(edit, index, key, raw, validator, rows=()):
         m.enabled=text=='true'
         if m.enabled:
             m.access_mode='shared_readonly_opt_in';m.budget_mode='automatic';m.monitoring='required'
-            for k in ('_system_device_ids','_control_plane_colocation','_system_swap'):m.__dict__.pop(k,None)
+        clear_system()
     elif name=='targets':
         if text not in GROUPS or text=='individual'and not m.device_ids:raise ValueError('Choose physical drives using the picker')
         m.selection=text
+        if text != 'individual':
+            clear_system()
     elif name.startswith('drive:'):
         d=name[6:];row=next((r for r in rows if r['device_id']==d),None)
-        if text not in ('true','false'):raise ValueError('Choose Selected or Not selected')
+        if text not in ('true','false','system'):raise ValueError('Choose a drive selection')
         if text=='true' and (row is None or row.get('system_drive') is True):raise ValueError('This drive is unavailable or system access is not qualified')
-        ids=list(m.device_ids)
-        if text=='true'and d not in ids:ids.append(d)
+        ids=list(m.device_ids) if m.selection == 'individual' else []
+        if text == 'system':
+            if (not run_only or not m.enabled or m.access_mode != 'shared_readonly_opt_in'
+                    or row is None or row.get('system_drive') is not True or not row.get('topology_complete')
+                    or not row.get('internal') or not d.startswith(('wwn:', 'serial:'))):
+                raise ValueError('Use run-only overrides and shared access to select a confirmed internal system drive')
+            if tuple(getattr(m, '_system_device_ids', ())) not in ((), (d,)):
+                raise ValueError('Exclude the previous system drive before choosing another')
+            m._system_device_ids = [d]
+            m._control_plane_colocation = True
+            m._system_swap = False
+        if text in ('true', 'system') and d not in ids:ids.append(d)
         if text=='false'and d in ids:ids.remove(d)
+        if text == 'false' and d in getattr(m, '_system_device_ids', ()):
+            clear_system()
         if not ids:raise ValueError('Select another drive first, or disable Thermal Assist')
         m.selection='individual';m.device_ids=ids
     elif name=='intensity':
         m.intensity_percent=whole(text,0,100);m.rate_mode='percent';m.iops=None;m.bandwidth_bytes_per_second=None
     elif name=='system':
         if text!='false':raise ValueError('System inclusion requires separately qualified run-local authorization; unavailable here')
-        for k in ('_system_device_ids','_control_plane_colocation','_system_swap'):m.__dict__.pop(k,None)
+        system_ids = getattr(m, '_system_device_ids', ())
+        if system_ids:
+            remaining = [drive for drive in m.device_ids if drive not in system_ids]
+            if remaining:
+                m.device_ids = remaining
+            else:
+                m.enabled = False
+        clear_system()
     elif name=='protection':
         if text!='required':raise ValueError('Temperature monitoring is required')
         m.monitoring='required'
@@ -131,6 +165,7 @@ def apply(edit, index, key, raw, validator, rows=()):
         if text not in ('exclusive','shared_readonly_opt_in'):raise ValueError('Choose a supported provider')
         m.access_mode=text
         if text=='shared_readonly_opt_in':m.monitoring='required';m.budget_mode='automatic'
+        else:clear_system()
     elif name=='budget_mode':
         if text not in ('automatic','manual'):raise ValueError('Choose automatic or manual')
         m.budget_mode=text
@@ -175,7 +210,7 @@ def apply(edit, index, key, raw, validator, rows=()):
 
 
 def automatic_limits(config, plan):
-    """Sum established rates for authoritative eligible physical data devices.
+    """Sum established rates for authoritative eligible physical devices.
 
     No capacity/model proxies, new per-device ceilings or eligibility grants.
     The final ordinary readiness pass rechecks all admission constraints.
@@ -183,11 +218,16 @@ def automatic_limits(config, plan):
     from .lvs_storage_thermal import pilot_rate
     seen=set();iops=bps=0
     for row in plan.get('targets',[]):
-        if not row.get('eligible') or not row.get('internal') or row.get('system_drive') is not False:continue
-        if any(not reason.startswith(('aggregate IOPS budget exceeded','aggregate bandwidth budget exceeded')) for reason in row.get('reasons',[])):continue
+        if not row.get('eligible') or not row.get('internal'):continue
         d=row['device_id']
+        system = row.get('system_drive') is True
+        if system:
+            from .lvs_storage_thermal_system import valid_system_proof
+            if d not in config.system_device_ids or not valid_system_proof(row.get('system_authorization'), d):continue
+        elif row.get('system_drive') is not False:continue
+        if any(not reason.startswith(('aggregate IOPS budget exceeded','aggregate bandwidth budget exceeded')) for reason in row.get('reasons',[])):continue
         if d in seen:raise ValueError('Duplicate physical target in automatic budget')
-        seen.add(d);rate=pilot_rate(config,d,row['drive_class'],system=False)
+        seen.add(d);rate=pilot_rate(config,d,row['drive_class'],system=system)
         if any(row['rate'].get(k)!=rate[k]for k in ('effective_iops','effective_bps','block_size')):raise ValueError('Automatic budget rate evidence disagrees with authorized policy')
         iops+=rate['effective_iops'];bps+=rate['effective_bps']
     return (iops,bps)if iops and bps else None

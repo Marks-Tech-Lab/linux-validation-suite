@@ -26,7 +26,6 @@ ROOT=Path(__file__).resolve().parents[1]
 STATE=Path('/var/lib/lvs-thermal')
 SOCKET_ROOT=Path('/run/lvs-thermal')
 TRANSIENT_BASE=Path('/run/lvs-thermal-on-demand')
-TRANSIENT_MODE='lvs.thermal.transient.data.v1'
 TRANSIENT_TOOLS = frozenset('runtime/build/' + name for name in (
     'fio', 'storage_thermal_guard', 'storage_thermal_confidential.so',
     'storage_thermal_launch.so',
@@ -48,7 +47,7 @@ def configuration(value):
     return result
 
 
-from .lvs_storage_thermal_system import owned_path
+from .lvs_storage_thermal_system import TRANSIENT_MODE, owned_path
 
 
 def endpoint(uid=None):return SOCKET_ROOT/(str(os.getuid() if uid is None else uid)+'.sock')

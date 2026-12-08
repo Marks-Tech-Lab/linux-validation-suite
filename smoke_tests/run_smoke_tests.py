@@ -29526,13 +29526,14 @@ from smoke_tests.storage_thermal_migration_checks import (run_thermal_retirement
 
 from smoke_tests.storage_thermal_configuration_checks import (run_thermal_guided_configuration_checks,
     run_thermal_guided_cli_checks, run_thermal_guided_tui_checks, run_thermal_automatic_budget_checks,
-    run_thermal_automatic_runner_planning_checks)
+    run_thermal_automatic_runner_planning_checks, run_thermal_system_review_checks)
 
 def main() -> int:
     tests = [
         run_thermal_guided_configuration_checks,
         run_thermal_guided_cli_checks,
         run_thermal_guided_tui_checks,
+        run_thermal_system_review_checks,
         run_thermal_automatic_budget_checks,
         run_thermal_automatic_runner_planning_checks,
         run_thermal_access_presentation_checks,

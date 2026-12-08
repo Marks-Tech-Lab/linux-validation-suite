@@ -10,19 +10,22 @@ Use the normal repository-managed `.venv`, CLI/TUI and production run service.
 The privileged installed runtime remains root-owned and independently approved;
 the interface and primary workloads remain unprivileged.
 
-A run-local O / Stage Overrides setting named **Run-local system authorization**
-accepts a complete JSON object:
+In the system-drive development candidate, use ordinary startup authorization,
+then **Run Overrides → Stage Workloads → Thermal Assist → Drives → Choose
+physical drives**. Enable shared read-only access and choose one positively
+identified system drive. Its picker option acknowledges that LVS records can
+share that drive. The existing **Review and run** approves the exact prepared
+scope. Group selection and saved profiles continue to exclude system-drive
+authorization. Authoritative readiness resolves required sensors and automatic
+aggregate caps. The emergency temperature is an ordinary saved profile setting.
 
-```json
-{"device_ids": ["the-exact-system-physical-ID"], "colocated": true, "swap": false}
-```
-
-First configure individual selection, shared read-only opt-in, aggregate budgets
-and required monitoring. The system IDs must be a subset of the individually
-selected IDs. The setting is an ephemeral attribute, omitted from profile JSON.
-It is carried in the effective stage configuration, resolved readiness and current
-session/lease; topology generation and worker identity are checked on revalidation
-and terminal acceptance. Classification remains `system_drive=true`.
+The selected ID and co-location acknowledgment stay run-local. The current
+helper receipt binds the plan, source, tools and runtime generation. Changing
+the plan or losing the hold requires fresh review. The executor checks
+affirmative review before executing a system workload. Topology generation
+and worker identity are also checked at admission and terminal acceptance.
+Classification remains `system_drive=true`. This candidate still requires
+the scoped native physical verification before a release claims that support.
 
 The 25% system intensity remains provisional intent. It is not calibrated drive
 utilization or permission to execute. Advanced rates remain bounded by existing
@@ -36,7 +39,8 @@ ancestry remain authoritative. Ambiguous RAID, ZFS, LVM, integrity/cache/thin,
 multipath and multi-device filesystem stacks remain blocked. Unknown ancestry
 never becomes a confirmed non-system or runnable state.
 
-Disk-backed swap needs the additional `swap:true` live authorization. Regular swap
+The transient candidate blocks disk-backed swap on the selected target.
+The historical dedicated-worker contract has a separate `swap:true` case. Regular swap
 files resolve through their containing filesystem's physical ancestry. Zram is
 memory-only only when its authoritative `backing_dev` is `none`; unknown backing
 blocks discovery. Swap usage is volatile and is excluded from topology identity;
@@ -44,11 +48,11 @@ changing swap configuration still invalidates authorization.
 
 ## Confidentiality and trusted execution
 
-System operation requires a separately approved dedicated **lvs-thermal-worker**
-account with a non-login shell and a UID different from the operator. No UID is
-hardcoded in production. Preparation accepts `--worker-uid` and `--worker-gid`;
-it does not create accounts, elevate, install or change device permissions.
-Provisioning belongs to the reviewed installation workflow.
+The current candidate checks the active systemd temporary-worker reservation,
+its invocation and UID/GID, protected tool bytes and verified post-exec hook.
+The root service authenticates the peer before exposing readiness or receiving
+stage descriptors. The operator and worker UIDs are separate. The historical
+installed path used the provisioned non-login **lvs-thermal-worker** account.
 
 The qualified fio file is root-owned, mode 0711 after promotion, and supplied on
 its verified descriptor. The trusted post-exec hook establishes and verifies
@@ -74,6 +78,8 @@ A selected system disk may contain the installed runtime, dependencies, canonica
 recovery and evidence. This is explicit in the system contract; an independent
 physical disk is not a production requirement. Data-only/default/exclusive
 requests retain their previous output-location rules.
+In a mixed selection, only the explicitly authorized system drive can
+share output placement. A selected data drive still cannot hold the results.
 
 Keep the same `/var/lib/lvs-thermal` scope and anchor across deployments. Durable
 ARMED publication and read-back still precede admission. CLEAN requires confirmed
@@ -126,12 +132,16 @@ against the actual transient UID/GID and root disk geometry. Control and
 recovery state and the exercise's primary result directory were on the
 selected root. A separate control image retained the exported evidence.
 
-The normal runtime still rejects transient selected-root admission. Before
-enabling it for users, qualify the reviewed run-local authorization with the
-unmodified production launcher, verify topology and reservation changes
-between consent and admission, and run the transient selected-root
-publication-failure and interrupted-owner cases. Earlier dedicated-account
-fault coverage and transient data-drive fault coverage retain their own scopes.
+The follow-up production candidate uses the stock system-drive policy and
+keeps the same topology, reservation, native guard and recovery boundaries.
+The sealed ext4 and LUKS2/Btrfs cases exercised this policy with a distinct
+operator process and a synthetic startup-authentication fixture. Each rejected
+a foreign UID, required affirmative review of the prepared plan, and proved
+cancellation after actual guarded reads with CLEAN recovery. The ext4
+owner-loss control killed the supervisor after admission and retained ARMED
+and the temporary identity. A fresh bootstrap refused that obligation.
+Earlier dedicated-account fault coverage and transient data-drive fault
+coverage retain their own scopes.
 
 ### Historical dedicated-account fixtures
 

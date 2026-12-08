@@ -545,7 +545,8 @@ def encrypted_inside():
 def verify(result):
     if result.get('contract') == 'lvs.storage_thermal.transient_root_vm.v1':
         for key in ('guarded_execution', 'authorization_negative', 'authenticated_readiness',
-                    'canonical_CLEAN', 'idle_cleanup', 'identity_released', 'static_accounts_unchanged'):
+                    'canonical_CLEAN', 'idle_cleanup', 'identity_released', 'static_accounts_unchanged',
+                    'foreign_peer_rejected'):
             require(result.get(key), key)
         return
     if result.get('contract') == 'lvs.storage_thermal.transient_data_pair_vm.v1':

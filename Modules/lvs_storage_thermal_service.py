@@ -45,15 +45,23 @@ class RuntimePolicy:
             require(type(value) is int and 0<value<2**32-1,'invalid trusted worker identity')
         self.marker=STATE/'storage_thermal_recovery_required.json'
 
+    def system_authority(self):
+        from .lvs_storage_thermal_system import SystemAuthority
+        return SystemAuthority(self.root, self.manifest, verify_temporary=self._verify_system_worker)
+
+    def _verify_system_worker(self):
+        from .lvs_storage_thermal_transient import verify_identity
+        verify_identity(self.manifest)
+        verify_runtime_tools(self.root, self.manifest)
+
     def runner(self):
         from .lvs_storage_thermal_runner import ThermalRunner
-        from .lvs_storage_thermal_system import SystemAuthority
-        if self.manifest.get('runtime_mode') == 'lvs.thermal.transient.data.v1':
+        if self.manifest.get('runtime_mode') == TRANSIENT_MODE:
             from .lvs_storage_thermal_transient import verify_identity
             verify_identity(self.manifest)
         return ThermalRunner(self.root/'runtime/build/fio',self.root/'runtime/build/storage_thermal_guard',
             uid=self.manifest.get('worker_uid',self.uid),gid=self.manifest.get('worker_gid',self.gid),
-            system_authority=SystemAuthority(self.root,self.manifest))
+            system_authority=self.system_authority())
 
     def directory(self,session):return STATE/'integrated'/str(self.uid)/token(session)
 
@@ -103,8 +111,7 @@ class RuntimePolicy:
             import fcntl
             require(stat.S_ISFIFO(os.fstat(fd).st_mode) and fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_ACCMODE==mode,'stage pipe identity/type mismatch')
         if config.system_device_ids:
-            from .lvs_storage_thermal_system import SystemAuthority
-            self.control_budget=SystemAuthority(self.root,self.manifest).activate(config)
+            self.control_budget=self.system_authority().activate(config)
         result=dict(request,directory=str(self.directory(session)),recovery_marker=str(self.marker),
                     supervisor_parent_pid=os.getppid(),admission_fd=descriptors[2])
         # No child/caller path is ever a privileged publication destination.
@@ -136,8 +143,7 @@ def client(root,manifest,generation):
             if op=='health':
                 require(set(request)=={'operation'},'invalid health envelope')
                 from .lvs_storage_thermal_recovery import blocker
-                from .lvs_storage_thermal_system import SystemAuthority
-                try:SystemAuthority(root,manifest).worker();system_worker_ready=True;system_reason=''
+                try:policy.system_authority().worker();system_worker_ready=True;system_reason=''
                 except ValueError as exc:system_worker_ready=False;system_reason=str(exc)
                 send(conn,dict(status='AVAILABLE',system_worker_ready=system_worker_ready,system_worker_reason=system_reason,source=manifest['source'],generation=generation,
                     runtime_mode=manifest.get('runtime_mode'),

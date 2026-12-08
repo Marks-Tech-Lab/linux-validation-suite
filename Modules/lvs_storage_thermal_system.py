@@ -16,6 +16,7 @@ import pwd
 
 _BUDGET = ContextVar('thermal_control_budget', default=None)
 FILE_LIMIT = 8 * 1024**2
+TRANSIENT_MODE = 'lvs.thermal.transient.data.v1'
 
 
 def owned_path(path, directory=False):
@@ -94,17 +95,22 @@ class ControlBudget:
 
 class SystemAuthority:
     """Private server policy. No caller can supply this object or its tool paths."""
-    def __init__(self, root, manifest):
+    def __init__(self, root, manifest, *, verify_temporary=None):
         self.root, self.manifest = Path(root), manifest
+        self.verify_temporary = verify_temporary
 
     def worker(self, confidential=True):
         m = self.manifest
-        if m.get('runtime_mode') == 'lvs.thermal.transient.data.v1':
-            raise ValueError('Temporary identity is qualified for data drives only; system access remains blocked')
         uid, gid = m.get('worker_uid'), m.get('worker_gid')
         if (os.geteuid() != 0 or type(uid) is not int or type(gid) is not int or
-                not 0 < uid < 2**32-1 or not 0 < gid < 2**32-1 or uid == m['uid']):
+                not 0 < uid < 2**32-1 or not 0 < gid < 2**32-1 or uid == m.get('uid')):
             raise ValueError('System access requires a separately approved dedicated non-root worker identity')
+        if m.get('runtime_mode') == TRANSIENT_MODE:
+            if self.verify_temporary is None or not m.get('identity_unit') or not m.get('identity_invocation'):
+                raise ValueError('Authenticated temporary system worker reservation is missing')
+            self.verify_temporary()
+            self.verify_confidential_tools()
+            return uid, gid
         try:account=pwd.getpwuid(uid)
         except KeyError:raise ValueError('Dedicated lvs-thermal-worker account is not installed') from None
         if (account.pw_name!='lvs-thermal-worker' or account.pw_gid!=gid or
@@ -127,6 +133,9 @@ class SystemAuthority:
 
     def approve(self, config):
         if not config.system_device_ids:return None
+        if self.manifest.get('runtime_mode') == TRANSIENT_MODE:
+            if len(config.system_device_ids) != 1 or config.system_swap:
+                raise ValueError('Temporary system access requires one explicitly selected system drive and no disk-backed swap authorization')
         uid,gid=self.worker();m=self.manifest
         return dict(contract='shared_system_readonly_v1', device_ids=list(config.system_device_ids),
                     colocated=config.control_plane_colocation, swap=config.system_swap,

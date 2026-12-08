@@ -77,7 +77,9 @@ class RunLaunchCoordinator:
 
     def review_execution(self, request: RunLaunchRequest, plans, *, review: Callable[[str], bool]) -> bool:
         """Foreground final review. Returning to setup also serves readiness-only use."""
-        from .lvs_storage_thermal_execution import preparation_text, release_preparation, schedule
+        from .lvs_storage_thermal_execution import (
+            confirm_system_execution, preparation_text, release_preparation, schedule,
+        )
         if threading.current_thread() is not threading.main_thread():
             raise RuntimeError('Execution review requires the frontend thread')
         accepted = False
@@ -87,7 +89,7 @@ class RunLaunchCoordinator:
                 release_preparation(request.setup.profile)
                 plans = {}  # changed/missing preparation cannot appear eligible
             text = preparation_text(request.setup.profile, plans)
-            accepted = not text or review(text) is True
+            accepted = (not text or review(text) is True) and confirm_system_execution(request.setup.profile, plans)
             return accepted
         finally:
             if not accepted:release_preparation(request.setup.profile)

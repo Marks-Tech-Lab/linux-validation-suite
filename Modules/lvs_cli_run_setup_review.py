@@ -33,7 +33,7 @@ class RunSetupReviewLoopMixin:
         from .lvs_cli_preflight_summary import compact_cli_preflight_summary
         from .lvs_run_launch import RunLaunchRequest
         from .lvs_storage_thermal_execution import (
-            confirmation_summary, preparation_current, readiness_scope, release_preparation,
+            confirm_system_execution, confirmation_summary, preparation_current, readiness_scope, release_preparation,
         )
 
         reviewed = None
@@ -100,6 +100,9 @@ class RunSetupReviewLoopMixin:
                                         print(final.preflight_action.report_dir)
                                     return None
                             continue
+                        if not confirm_system_execution(profile, reviewed):
+                            print('System-drive readiness changed. Use Review and run again.')
+                            return None
                         setup._thermal_review_accepted = True
                     return finalized
             except BackRequested:

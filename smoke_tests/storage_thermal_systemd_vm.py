@@ -79,7 +79,7 @@ def guest_inspect():
         expected = {key: manifest['files'][key] for key in TRANSIENT_TOOLS}
         assert readiness['installed_runtime']['verified_tools'] == expected
         assert not readiness.get('runnable_devices')
-        assert not health['system_worker_ready'] and 'data drives only' in health['system_worker_reason']
+        assert health['system_worker_ready'] and not health['system_worker_reason']
         system = ThermalConfig(access_mode='shared_readonly_opt_in', selection='individual',
                                device_ids=['fixture-system'], system_device_ids=['fixture-system'],
                                control_plane_colocation=True, temperature_limit_c=50,
@@ -87,9 +87,9 @@ def guest_inspect():
         try:
             denied = rpc('inspect', configuration=system.to_dict())
         except OSError as error:
-            assert 'data drives only' in str(error), error
+            assert 'not authoritatively resolved' in str(error), error
         else:
-            assert denied['status'] == 'BLOCKED' and 'data drives only' in json.dumps(denied), denied
+            assert denied['status'] == 'BLOCKED' and not denied['runnable_devices'], denied
     print(health['generation'])
 
 

@@ -678,7 +678,7 @@ class ProfileCliEditor:
                     raise ValueError("Invalid setting number.")
                 field = fields[index]
                 if field.key == 'thermal_ui_open':
-                    self.configure_thermal(profile, stage_index, labels)
+                    self.configure_thermal(profile, stage_index, labels, run_only=run_only)
                     continue
                 if field.options:
                     for option_index, value in enumerate(field.options, 1):
@@ -707,13 +707,13 @@ class ProfileCliEditor:
             except BackRequested:
                 print("Setting cancelled; value unchanged.")
 
-    def configure_thermal(self, profile, stage_index, labels):
+    def configure_thermal(self, profile, stage_index, labels, *, run_only=False):
         """The same bounded fields and transactions as the normal TUI screen."""
         from .lvs_storage_thermal_configuration import fields, help_text, apply, drive_choices
         section = 'thermal';rows = []
         while True:
             stage = profile.stages[stage_index]
-            settings = fields(stage, section, rows)
+            settings = fields(stage, section, rows, run_only=run_only)
             print('\nStorage Thermal Assist — ' + section.replace('thermal', 'Configuration').replace('_', ' '))
             from .lvs_profile_report_text import storage_thermal_request_text
             print(storage_thermal_request_text(stage.modules.storage_thermal))
@@ -759,7 +759,7 @@ class ProfileCliEditor:
                         continue
                     key = 'thermal_ui_manual_caps'
                 edit = ProfileEditState(Path('<in-memory>'), profile, list(labels))
-                apply(edit, stage_index, key, value, self.host.profile_save.validator, rows)
+                apply(edit, stage_index, key, value, self.host.profile_save.validator, rows, run_only=run_only)
                 stage.modules = edit.profile.stages[stage_index].modules
                 print('Updated configuration; activity has not started.')
             except BackRequested:

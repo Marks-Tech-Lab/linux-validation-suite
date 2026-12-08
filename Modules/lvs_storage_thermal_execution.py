@@ -59,6 +59,27 @@ def preparation_current(profile, receipt):
     return receipt.get('stages') == schedule(profile) and (lease is None or lease.is_current())
 
 
+def _ready_system_plans(plans):
+    return {key: plan for key, plan in plans.items() if plan.get('status') == 'READY'
+            and set(plan.get('runnable_devices', ())) & set(plan.get('configuration', {}).get('system_device_ids', ()))}
+
+
+def confirm_system_execution(profile, plans):
+    """Record affirmative review of the exact prepared run-local system scope."""
+    system = _ready_system_plans(plans)
+    if not system:
+        return True
+    receipt = profile.__dict__.get('_thermal_execution_preparation', {})
+    if not preparation_current(profile, receipt) or receipt.get('plans') != plans:
+        return False
+    from .lvs_storage_thermal_runtime import TRANSIENT_MODE
+    if any(plan.get('installed_runtime', {}).get('runtime_mode') == TRANSIENT_MODE
+           for plan in system.values()) and receipt.get('lease') is None:
+        return False
+    receipt['reviewed_system_plans'] = deepcopy(system)
+    return True
+
+
 def preparation_text(profile, plans):
     """Pure presentation of final effective plans; no inspection or authorization."""
     from .lvs_storage_thermal_results import storage_thermal_access_text
@@ -102,6 +123,10 @@ def preparation_text(profile, plans):
                   f"{config['aggregate_bps_limit'] if config['aggregate_bps_limit'] is not None else 'unset'} B/s",
                   f"  Eligible ({len(ready)}): {named(ready)}",
                   f"  Excluded requested targets ({len(excluded)}): {named(excluded)}"]
+        system = [device for device in ready if device in config['system_device_ids']]
+        if system:
+            lines.append(f'  System drive for this run: {named(system)}. Shared read-only access. '
+                         'LVS logs and recovery records may share the drive.')
         lines.append(f"  Requested: {config['block_size']} byte reads, QD{config['queue_depth']}; "
                      f"{config['rate_mode']}, ordinary {config['intensity_percent']}% / system {config['system_intensity_percent']}%")
         for row in plan.get('targets', []):
@@ -121,7 +146,7 @@ def preparation_text(profile, plans):
     if diagnostics := getattr(profile, '_thermal_preparation_diagnostics', None):
         lines.append(f'Diagnostics: {diagnostics}')
     lines += ['Continue approves only the listed eligible subset, subject to existing coverage consent, '
-              'final admission and revalidation. No new system or unmonitored authorization is granted.',
+              'final admission and revalidation.',
               'Workload limits do not bound all initialization, kernel or other application I/O.',
               '1. Continue run (primary validation can continue with Thermal Assist unavailable)',
               '2. Return to setup — readiness only / cancel launch [default]; release runtime hold']
@@ -148,6 +173,13 @@ def confirmation_summary(profile, plans):
             if excluded:
                 detail += f' ({excluded} requested drive(s) unavailable)'
             lines.append(f'{label} — ready: {detail}')
+            for drive in ready:
+                if drive in json.loads(identity)['system_device_ids']:
+                    choice = targets[drive]
+                    rate = choice['rate']
+                    lines.append(f"  System drive {drive_label(choice)} ({drive}). "
+                                 f"Shared read-only at {rate['effective_iops']} IOPS / {rate['effective_bps']} B/s. "
+                                 "LVS logs and recovery records may share the drive. Required temperature monitoring.")
         else:
             reason = plan.get('operator_reason')
             if not reason:
@@ -345,7 +377,7 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
                     stage.modules.storage_thermal._resolved_aggregate_limits = limits
                     plan = execution_readiness(stage_config(stage), **options)
                 else:
-                    plan = blocked(plan, 'Automatic budgets unresolved: no qualified monitored nonzero-rate data targets')
+                    plan = blocked(plan, 'Automatic budgets unresolved: no qualified monitored nonzero-rate targets')
                     plan['operator_reason'] = 'Automatic safety limits could not be established'
                 identity = key(stage)
             plans[identity] = plan
@@ -374,9 +406,14 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
 
 
 @contextmanager
-def readiness_scope(profile, receipt):
+def readiness_scope(profile, receipt, *, execution=False):
     """Use a completed preparation for inspection without taking its hold."""
     plans = receipt.get('plans', {}) if preparation_current(profile, receipt) else {}
+    if execution:
+        system = _ready_system_plans(plans)
+        if system and system != receipt.get('reviewed_system_plans'):
+            plans = {key: blocked(plan, 'Review and confirm the selected system-drive plan before running')
+                     if key in system else plan for key, plan in plans.items()}
     token = _PLANS.set(plans)
     try:
         yield
@@ -389,7 +426,7 @@ def execution_scope(profile, preparation=None):
     # One execution only. Changes to effective configuration cannot reuse a plan.
     receipt = profile.__dict__.pop('_thermal_execution_preparation', {}) if preparation is None else preparation
     try:
-        with readiness_scope(profile, receipt):
+        with readiness_scope(profile, receipt, execution=True):
             yield
     finally:
         if receipt.get('lease') is not None:receipt['lease'].close()

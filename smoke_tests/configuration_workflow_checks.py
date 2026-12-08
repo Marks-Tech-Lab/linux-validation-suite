@@ -322,7 +322,7 @@ def run_tui_thermal_configuration_checks():
                         assert 'Updated:' in app.observed_detail
                         await app._show_stage_configuration()
                     assert 'Shared' not in '\n'.join(app.observed_rows) or app.stage_configuration_fields
-                    assert 'System drives stay excluded' in app.observed_detail
+                    assert 'System drives are excluded by default' in app.observed_detail
                     assert not any('JSON' in row or 'authorization (' in row for row in app.observed_rows)
                     advanced = next(i+1 for i,s in enumerate(app.stage_configuration_fields) if s.key == 'thermal_ui_advanced')
                     await app._activate_stage_configuration_item(advanced)

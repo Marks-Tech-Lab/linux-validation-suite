@@ -111,6 +111,61 @@ def run_thermal_guided_configuration_checks():
         assert edit.profile.stages[0].display_label=='Custom stage label'
 
 
+def run_thermal_system_review_checks():
+    from Modules.lvs_storage_thermal_execution import confirm_system_execution, readiness_scope, schedule
+    from Modules.lvs_storage_thermal_runtime import TRANSIENT_MODE
+
+    with TemporaryDirectory() as directory:
+        service = Service(Path(directory))
+        source = _source(service)
+        before = source.read_bytes()
+        edit = service.create_profile_edit(source)
+        system = dict(rows()[0], system_drive=True, topology_complete=True)
+        drive = system['device_id']
+        def change(name, value, *, run_only=True, record=system):
+            apply(edit, 0, 'thermal_ui_' + name, value, service.validator, (record,), run_only=run_only)
+        change('enabled', 'true')
+        change('stop', '45')
+        reject(lambda: change('drive:' + drive, 'system', run_only=False))
+        reject(lambda: change('drive:' + drive, 'system', record=dict(system, topology_complete=False)))
+        edit.profile.stages[0].modules.storage_thermal.device_ids = ['wwn:old-individual-selection']
+        change('drive:' + drive, 'system')
+        stage = edit.profile.stages[0]
+        cfg = stage_config(stage)
+        assert cfg.device_ids == cfg.system_device_ids == [drive] and cfg.control_plane_colocation and not cfg.system_swap
+        saved = service.profile_loader.profile_payload(edit.profile)
+        thermal = saved['stages'][0]['modules']['storage_thermal']
+        assert not {'system_device_ids', 'control_plane_colocation', 'system_swap'} & thermal.keys()
+        assert thermal['temperature_limit_c'] == 45 and source.read_bytes() == before
+        proof = dict(contract='shared_system_readonly_v1', physical_id=drive, device_ids=[drive],
+                     colocated=True, swap=False, worker_uid=64000, worker_gid=64000,
+                     operator_uid=1000, topology_generation='f' * 64)
+        resolved = pilot_rate(cfg, drive, 'hdd', system=True)
+        row = dict(system, rate=resolved, system_authorization=proof)
+        assert automatic_limits(cfg, {'targets': [row]}) == (7, 458752)
+        assert automatic_limits(cfg, {'targets': [dict(row, system_authorization={})]}) is None
+        plan = dict(status='READY', configuration=cfg.to_dict(), runnable_devices=[drive],
+                    installed_runtime=dict(runtime_mode=TRANSIENT_MODE, generation='generation'))
+        plans = {key(stage): plan}
+        lease = Mock()
+        lease.is_current.return_value = True
+        profile = edit.profile
+        receipt = dict(stages=schedule(profile), plans=deepcopy(plans), lease=lease)
+        profile._thermal_execution_preparation = receipt
+        with readiness_scope(profile, receipt):
+            assert execution_plan(stage)['status'] == 'READY'
+        with readiness_scope(profile, receipt, execution=True):
+            assert execution_plan(stage)['status'] == 'BLOCKED'
+        assert confirm_system_execution(profile, plans)
+        with readiness_scope(profile, receipt, execution=True):
+            assert execution_plan(stage)['status'] == 'READY'
+        receipt['plans'][key(stage)]['installed_runtime']['generation'] = 'replacement'
+        with readiness_scope(profile, receipt, execution=True):
+            assert execution_plan(stage)['status'] == 'BLOCKED'
+        lease.is_current.return_value = False
+        assert not confirm_system_execution(profile, receipt['plans'])
+
+
 def run_thermal_guided_cli_checks():
     from Modules.lvs_cli_compat import BackRequested
     from Modules.lvs_cli_run_setup_prompts import RunSetupPromptMixin
@@ -139,6 +194,13 @@ def run_thermal_guided_cli_checks():
         assert 'Example nvme' in output.getvalue() and 'MiB/s' in output.getvalue()
         assert 'wwn:private-2' in output.getvalue() and 'JSON' not in output.getvalue()
         assert source.read_bytes()==before
+        answers = iter([str(folder), '2', '6', '4', '2', 'b', 'b', 'b'])
+        with (patch('Modules.lvs_storage_thermal_targets.ThermalTargets', return_value=targets),
+              patch.object(targets, 'topology', return_value=(set(), {'nvme0n3'}, [])),
+              redirect_stdout(output)):
+            ProfileCliEditor(host).configure_stage_workloads(p, 0, ['fixture'], run_only=True)
+        assert stage_config(p.stages[0]).system_device_ids == ['wwn:system']
+        assert source.read_bytes() == before
         answers = iter([str(folder), '2', '6', 'b', 'b'])
         with patch('Modules.lvs_storage_thermal_targets.ThermalTargets', return_value=targets), \
              patch.object(targets, 'topology', side_effect=OSError('private inventory detail')), \
@@ -305,9 +367,11 @@ def run_thermal_guided_tui_checks():
                     await activate('thermal_ui_targets');await choose('individual')
                     topology.assert_called_once()
                     assert 'Example nvme' in '\n'.join(app.labels) and 'wwn:private-2' in '\n'.join(app.labels)
-                    await activate('thermal_ui_drive:wwn:system');await choose('true')
-                    assert 'Setting unchanged' in app.detail
+                    await activate('thermal_ui_drive:wwn:system');await choose('system')
+                    assert stage_config(app.run_setup.profile.stages[0]).system_device_ids == ['wwn:system']
                     await activate('thermal_ui_drive:wwn:private-2');await choose('true')
+                    await activate('thermal_ui_drive:wwn:system');await choose('false')
+                    assert not stage_config(app.run_setup.profile.stages[0]).system_device_ids
                     assert app.run_setup.profile.stages[0].modules.storage_thermal.device_ids==['wwn:private-2']
                     await app._leave_stage_configuration();await activate('thermal_ui_advanced')
                     await activate('thermal_ui_block_kib');await choose('128')

@@ -135,11 +135,15 @@ workload interference.
    continuing temperature rise, or missing recovery observations as open
    evidence. Reuse the accepted guard and cleanup evidence. A longer
    exposure still requires explicit approval.
-3. Add one independently approved percentage point at a time. For example,
-   the current NVMe policy resolves 6% at 64 KiB to 15 IOPS and 983,040 B/s.
-   Consider that point only after reviewing the 8 IOPS result and cooling.
-   Compare measured rate, matched temperature rise and recovery. Do not
-   extrapolate the response across media, airflow or the percentage scale.
+3. Approve compatible characterization points together with explicit
+   conditional progression. For the next bench scope, review one private
+   40 IOPS HDD point and the 64 and 256 IOPS NVMe points within production
+   limits. Use 64 KiB and QD1 with matching budget caps, fresh idle/active
+   matching, required monitoring and confirmed cleanup between arms. Use
+   measured latency, achieved depth and read-only activity to decide
+   whether a separately qualified transfer-oriented contrast is worthwhile.
+   The 3°C pilot target helps prioritize heating work. It is not a release
+   threshold or a substitute for repeatability and ambient controls.
 4. Qualify sustained operation at the lowest informative rate first.
    Compare early, middle and terminal fixed windows for thermal drift,
    authenticated final worker rate, monitor coverage, observer/SSE2/RAM
@@ -150,9 +154,10 @@ workload interference.
    coverage. Observer device counters cannot establish per-worker pacing.
    Increase duration in separately approved steps with declared stopping
    conditions and cooling time.
-5. Repeat scoped single-target characterization for HDD, SATA SSD and
-   another supported NVMe before scaling to simultaneous devices.
-   Move from one target to two, then a heterogeneous set. Reconcile each
+5. The first sustained two-target check can combine resolved HDD and
+   low-rate NVMe activity with reciprocal native CPU/RAM arms. Its NVMe
+   point establishes simultaneous execution only. Broader media and
+   higher-rate characterization can proceed independently. Reconcile each
    authorized rate and the aggregate, staggered start times, coverage
    and worker budgets, resource pressure, independent temperature stops,
    descriptor reaping and durable recovery. Software budget tests can

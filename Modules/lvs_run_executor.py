@@ -215,7 +215,7 @@ class RunExecutor:
 
     def _require_runnable(self, profile_path, profile, labels, preparation):
         from .lvs_storage_thermal_execution import readiness_scope
-        with readiness_scope(profile, preparation):
+        with readiness_scope(profile, preparation, execution=True):
             if not self.orchestrator.dry_run(profile_path, profile, labels)['runnable']:
                 raise RuntimeError('No runnable validation plan. Review the run diagnostics.')
 

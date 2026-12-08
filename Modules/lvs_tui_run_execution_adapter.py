@@ -161,12 +161,13 @@ class TuiRunExecutionAdapterMixin:
         review = self.__dict__.pop('_thermal_review', None)
         self.confirm_run = False
         if review:
-            from Modules.lvs_storage_thermal_execution import preparation_current, release_preparation
+            from Modules.lvs_storage_thermal_execution import confirm_system_execution, preparation_current, release_preparation
             request, plans = review
             profile = request.setup.profile
             receipt = profile.__dict__.get('_thermal_execution_preparation', {})
             if (request.setup is not prepared_flow.launch_request.setup
-                    or not preparation_current(profile, receipt) or receipt.get('plans') != plans):
+                    or not preparation_current(profile, receipt) or receipt.get('plans') != plans
+                    or not confirm_system_execution(profile, plans)):
                 release_preparation(profile)
                 self._set_detail('Run readiness changed. Use Review and run again.')
                 return

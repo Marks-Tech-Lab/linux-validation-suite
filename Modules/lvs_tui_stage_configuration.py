@@ -68,12 +68,12 @@ class TuiStageConfigurationMixin:
                 'storage_thermal', 'enabled', 'On' if edit.profile.stages[index].modules.storage_thermal.enabled else 'Off'))
         else:
             self.stage_configuration_fields = self.service.thermal_configuration_settings(edit, index, section,
-                getattr(self, 'thermal_picker_rows', ()))
+                getattr(self, 'thermal_picker_rows', ()), run_only=self.stage_configuration_for_run)
         rows = ["Back"]
         original = getattr(self.run_setup, "original_profile", None) if self.stage_configuration_for_run else None
         from .lvs_stage_configuration import setting_value_text
         old_fields = self.service.thermal_configuration_settings(SimpleNamespace(profile=original), index, section,
-            getattr(self, 'thermal_picker_rows', ())) if original is not None and section != 'workloads' else ()
+            getattr(self, 'thermal_picker_rows', ()), run_only=True) if original is not None and section != 'workloads' else ()
         old_values = {f.key: f.value for f in old_fields}
         for setting in self.stage_configuration_fields:
             effective = setting.value if setting.key.startswith('thermal_ui_') else _stage_setting_value(edit.profile.stages[index], setting)
@@ -193,7 +193,8 @@ class TuiStageConfigurationMixin:
         try:
             edit = self._stage_configuration_edit()
             result = self.service.apply_stage_configuration(edit, self.stage_configuration_index,
-                                                            self.stage_configuration_key, value, **(dict(thermal_rows=getattr(self, 'thermal_picker_rows', ())) if self.stage_configuration_key.startswith('thermal_ui_') else {}))
+                                                            self.stage_configuration_key, value, **(dict(thermal_rows=getattr(self, 'thermal_picker_rows', ()),
+                                                                run_only=self.stage_configuration_for_run) if self.stage_configuration_key.startswith('thermal_ui_') else {}))
         except Exception as exc:
             detail = f"Setting unchanged: {exc}"
         else:

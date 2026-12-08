@@ -74,6 +74,21 @@ def run_system_budget_checks():
             try:b.space(name)
             except OSError:pass
             else:raise AssertionError('ENOSPC admission permitted')
+        fixture = TopologyFixture(name)
+        selected = config()
+        data_id = 'serial:sata:other'
+        fixture.resolver.system_config = replace(selected, device_ids=[*selected.device_ids, data_id])
+        fixture.resolver.system_approval = {'colocated': True}
+        (fixture.proc/'self/mountinfo').write_text(f'1 0 8:0 / {name} rw - ext4 /dev/sda rw\n')
+        root = dict(device_id=selected.device_ids[0], identity={'name':'sda'}, system_drive=True,
+                    eligible=True, system_authorization={'authorized': True})
+        data = dict(device_id=data_id, identity={'name':'sdb'}, system_drive=False, eligible=True)
+        resolver = 'Modules.lvs_storage_benchmark_target.StorageTargetResolver._mount_leaves_with_source'
+        with patch(resolver, return_value=({'sda'}, 'fixture')):
+            fixture.resolver.output_safe(Path(name), [root, data])
+        for leaves in ({'sdb'}, {'sda', 'sdb'}):
+            with patch(resolver, return_value=(leaves, 'fixture')):
+                rejects(lambda: fixture.resolver.output_safe(Path(name), [root, data]))
 
 
 def run_system_confidentiality_policy_checks():

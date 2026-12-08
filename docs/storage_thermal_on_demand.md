@@ -77,15 +77,17 @@ The normal screen contains:
   budgets and required monitoring. The current effective provider is displayed.
 - **Drives**: internal data groups or **Choose physical drives…**. The picker
   shows device node where known, model, capacity and system/data/unknown status.
-  It uses passive metadata, never sudo, RPC or temperature probing. Known system
-  targets cannot be selected; unknown classification is not eligibility.
+  It uses passive metadata, never sudo, RPC or temperature probing. In the
+  system-drive candidate, run overrides can explicitly choose one confirmed
+  system drive. A system drive cannot acquire authorization from saved settings.
 - **Intensity (%)**: the ordinary-drive percentage policy, 0–100. Changing this
   returns from custom rates to percentage mode. This is requested activity, not
   utilization or measured heating. Existing 50% ordinary / 25% system policy
   values and all class ceilings are unchanged.
-- **Include system drives**: Off; unavailable through the current on-demand
-  identity pending separate confidentiality/identity qualification. Configuration
-  cannot manufacture private run-local system authorization.
+- **System drive access**: excluded by default. In a pending run, the physical
+  picker can allow shared reads and co-location of LVS records on one system
+  drive. Review the exact target in **Review and run**. Disk-backed swap on
+  the selected drive blocks readiness.
 - **Temperature protection**: Required. Existing legacy unmonitored intent is
   displayed honestly; the guided workflow cannot grant unmonitored approval.
 - **Emergency stop temperature**: Set a finite positive Celsius value before

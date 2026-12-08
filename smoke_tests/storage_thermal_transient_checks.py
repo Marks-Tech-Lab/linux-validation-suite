@@ -222,7 +222,7 @@ def run_thermal_transient_approval_checks():
         assert not _candidate_unchanged(candidate, provenance, {'compiler': {'sha256': 'changed'}})
     from Modules.lvs_storage_thermal_system import SystemAuthority
     try:SystemAuthority('/unused',dict(runtime_mode=MODE)).worker()
-    except ValueError as e:assert 'data drives only'in str(e)
+    except ValueError as e:assert 'non-root worker identity' in str(e)
     else:raise AssertionError('temporary system access authorized')
 
 
