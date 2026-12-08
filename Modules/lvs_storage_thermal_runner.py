@@ -26,6 +26,13 @@ from .lvs_source_provenance import collect_source_provenance
 from .lvs_system_memory_budget import system_memory_budget_bytes
 
 
+def worker_launch_spacing(config):
+    return .1 if config.access_mode == 'exclusive' else 1.
+
+
+_ORDERLY_STOP_PREFIXES = ('operator cancelled', 'group emergency', 'stage authorization ended')
+
+
 def fio_read_performance(fio, read_ios):
     """Retain optional fio diagnostics without treating unavailable data as zero."""
     if type(read_ios) is not int or read_ios <= 0:
@@ -305,7 +312,7 @@ class ThermalRunner:
                 try:
                     # A request is not proof of interruption. Reap/check through
                     # stable authority before tagging an operator cancellation.
-                    if reason.startswith(('operator cancelled','group emergency')) and self._process(job['process']).poll() is not None:
+                    if reason.startswith(_ORDERLY_STOP_PREFIXES) and self._process(job['process']).poll() is not None:
                         timing['request_after_observed_exit']=True
                         event('late_stop_request',device_id=r.device_id,recognized_monotonic=recognized)
                         return
@@ -315,7 +322,7 @@ class ThermalRunner:
                     timing['signal_dispatched']=True
                 except ProcessLookupError:
                     timing['signal_dispatched']=False
-                    if reason.startswith('operator cancelled'):r.stop_reason=''
+                    if reason.startswith(('operator cancelled','stage authorization ended')):r.stop_reason=''
                 except OSError as exc:r.state='incomplete';r.stop_reason='Owned process authority lost: '+str(exc)
         try:
             while pending or any(not j.get('done') for j in jobs):
@@ -389,7 +396,7 @@ class ThermalRunner:
                         if not job.get('thermal_fault'):emergency=True;stop_all=True
                     finally:
                         if exe is not None:os.close(exe)
-                    next_launch=self.clock()+(1 if config.access_mode!='exclusive' else .1)
+                    next_launch=self.clock()+worker_launch_spacing(config)
                 if now>=next_monitor:
                     activity=self.activity()
                     # One shared snapshot for all identities, not N discovery processes.
@@ -478,10 +485,12 @@ class ThermalRunner:
         except BaseException as error:
             admission_ended=isinstance(error,ThermalAdmissionEnded)
             if not admission_ended:failure=f'{type(error).__name__}: {error}'
+            reason = f'stage authorization ended: {error}' if admission_ended else 'supervisor failure'
+            recognized = self.clock()
             # One broadcast, then bounded group reaping, even after UI/persistence failure.
             for j in jobs:
                 if j.get('process') and not j.get('done'):
-                    stop(j,'operator cancelled run: stage authorization ended' if admission_ended else 'supervisor failure',not admission_ended)
+                    stop(j,reason,not admission_ended,recognized)
             for j in jobs:
                 if j.get('process') and not j.get('done'):
                     try:self._process(j['process']).wait(timeout=2)
@@ -614,7 +623,7 @@ class ThermalRunner:
             r.errors+=1;r.stop_reason=r.stop_reason or f'worker evidence invalid: {error}'
         if r.safety_stop:r.state='failed'
         elif r.shutdown_timed_out or r.forced_kill:r.state='incomplete'
-        elif r.stop_reason.startswith(('operator cancelled','group emergency')):
+        elif r.stop_reason.startswith(_ORDERLY_STOP_PREFIXES):
             if r.duration_completed and r.exit_code==0 and not r.errors and not (r.write_ios or r.discard_ios or r.flush_ios) and r.guard_confirmed and r.provenance_confirmed:
                 # Completion won the signal/exit race; retain the request timing
                 # without retrospectively claiming interrupted execution.

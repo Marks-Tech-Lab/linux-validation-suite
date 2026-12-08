@@ -146,7 +146,7 @@ def run_thermal_stage_blocked_session_checks():
         session.start();assert session.finish()['auxiliary_outcome']=='NOT_RUN'
 
 
-def fixture_stage_worker(directory, fixture):
+def fixture_stage_worker(directory, fixture, *, deadline=100):
     """Mock only the OS admission transport in legacy supervisor unit fixtures.
 
     The real cross-process/native transport has dedicated regressions below.
@@ -165,7 +165,7 @@ def fixture_stage_worker(directory, fixture):
                 code=row['process'].poll();row.update(exit_code=code,reaped=code is not None,cleanup_confirmed=code is not None)
         def snapshot(self):return dict(protocol='lvs-storage-thermal-stage-admission-v2',test_fixture=True,workers=[{k:v for k,v in row.items() if k!='process'} for row in self.owned],cleanup_confirmed=True)
     with patch('Modules.lvs_storage_thermal_stage.StageLaunches',FixtureLaunches):
-        return worker(directory,gate=lambda:True,lease=StageLease(100,os.getppid(),clock=fixture.clock))
+        return worker(directory,gate=lambda:True,lease=StageLease(deadline,os.getppid(),clock=fixture.clock))
 
 
 def run_thermal_stage_worker_reuse_checks():
@@ -209,6 +209,54 @@ def run_thermal_stage_worker_reuse_checks():
         result=normalize(json.loads((directory/'completion.json').read_text()),readiness=plan)
         assert result['auxiliary_outcome']=='COMPLETED_WITH_WARNINGS' and len(result['coverage']['exercised'])==1
         assert len(result['coverage']['excluded'])==1
+
+    # Reproduce the mixed bench's 900-second lease, common duration, and
+    # sequential launch skew with the real Python runner and a fake clock.
+    for expired in (False, True):
+        with tempfile.TemporaryDirectory() as root:
+            f = RunnerFixture(root, 2)
+            f.clock.sleep(2.5)
+            f.targets.discover = lambda **_options: deepcopy(f.rows)
+            s = stage()
+            s.duration_seconds = 900
+            cfg = replace(stage_config(s), access_mode='shared_readonly_opt_in',
+                          aggregate_iops_limit=30, aggregate_bps_limit=1966080)
+            plan = f.plan(cfg)
+            plan['backend'] = dict(plan['backend'], stage_admission_protocol='v2', owned_launcher=owned_provenance())
+            plan.update(requires_consent=False, decision_key=decision_key(plan))
+            directory = Path(root)/'stage'
+            directory.mkdir()
+            (directory/'request.json').write_text(json.dumps(dict(
+                plan, supervisor_parent_pid=os.getppid(), recovery_marker=str(Path(root)/'recovery.json'))))
+            spawn = f.runner.popen
+
+            def staggered_spawn(*args, **kwargs):
+                f.clock.sleep(.65)
+                process = spawn(*args, **kwargs)
+                if expired:
+                    process.poll = lambda: process.returncode
+                    if len(f.children) == 2:
+                        f.clock.sleep(900 - f.clock())
+                return process
+
+            f.runner.popen = staggered_spawn
+            with patch('Modules.lvs_storage_thermal_stage.default_runner', return_value=f.runner), \
+                    patch('Modules.lvs_storage_thermal_runner.capability', return_value=f.backend), f.context():
+                code = fixture_stage_worker(directory, f, deadline=900)
+            payload = json.loads((directory/'completion.json').read_text())
+            assert code == int(expired), (expired, payload.get('reasons'), payload.get('failure'))
+            result = normalize(payload, readiness=plan)
+            assert result['configuration']['duration_seconds'] == 892
+            assert result['requested_stage_configuration']['duration_seconds'] == 900
+            assert result['stage_window_shortened'] and result['cleanup_confirmed']
+            assert len(result['devices']) == 2
+            if expired:
+                assert result['auxiliary_outcome'] == 'STOPPED', result
+                assert all(d['state'] == 'cancelled' and
+                           d['stop_reason'] == 'stage authorization ended: stage deadline reached' for d in result['devices'])
+            else:
+                assert result['auxiliary_outcome'] == 'COMPLETED_WITH_WARNINGS', result
+                assert all(d['state'] == 'completed' and d['ended_monotonic'] < 900 for d in result['devices'])
 
 
 def run_thermal_stage_session_cleanup_checks():

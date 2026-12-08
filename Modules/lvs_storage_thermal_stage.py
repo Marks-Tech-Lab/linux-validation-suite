@@ -27,7 +27,7 @@ import time
 from uuid import uuid4
 
 from .lvs_storage_thermal import ThermalConfig, GROUPS, canonical_lease_identity, ThermalAdmissionEnded, stage_config
-from .lvs_storage_thermal_runner import ThermalRunner, approve_unmonitored, group_gone
+from .lvs_storage_thermal_runner import ThermalRunner, approve_unmonitored, group_gone, worker_launch_spacing
 from .lvs_profile_report_artifacts import atomic_preflight_json
 from .lvs_storage_thermal_results import normalize, not_run, error_result
 
@@ -633,9 +633,35 @@ class StageLease:
         self.admission=admission
 
     def check(self, minimum_seconds=0):
-        if os.getppid()!=self.parent_pid or self.cancelled() or (self.admission is not None and self.admission.closed()) or self.deadline-self.clock()<=minimum_seconds:
-            if self.admission is not None:self.admission.revoke()
-            raise StageLeaseExpired('Stage lease expired/cancelled; no new storage admission')
+        remaining = self.deadline - self.clock()
+        if remaining <= 0:
+            reason = 'stage deadline reached'
+        elif os.getppid() != self.parent_pid:
+            reason = 'stage owner exited'
+        elif self.cancelled():
+            reason = 'stage authorization cancelled or disconnected'
+        elif self.admission is not None and self.admission.closed():
+            reason = 'stage admission revoked'
+        else:
+            remaining = self.deadline - self.clock()
+            if remaining > minimum_seconds:
+                return
+            reason = 'stage deadline reached' if remaining <= 0 else 'insufficient time remaining for storage admission'
+        if self.admission is not None:
+            self.admission.revoke()
+        raise StageLeaseExpired(reason)
+
+    def worker_runtime(self, config, ready_count):
+        # Budget one second for final preparation, one per guarded startup,
+        # the runner's sequential spacing, and one for exit before lease expiry.
+        # These are scheduling allowances. The native deadline still governs.
+        if ready_count < 1:
+            raise ValueError('No runnable storage workers')
+        reserve = 2 + ready_count + (ready_count - 1) * worker_launch_spacing(config)
+        available = math.floor(self.deadline - self.clock() - reserve)
+        if available < 1:
+            raise StageLeaseExpired('insufficient time remaining for storage worker runtime')
+        return min(config.duration_seconds, available)
 
 
 class LeaseTargets:
@@ -1012,7 +1038,7 @@ def worker(directory, *, gate=None, lease=None, snapshot=None, snapshot_stats=No
         if not gate():raise StageLeaseExpired('Stage permission absent/expired before execution')
         lease.check(1)
         requested_configuration=config.to_dict()
-        available=min(config.duration_seconds, int(lease.deadline-lease.clock()))
+        available=lease.worker_runtime(config, len(fresh['runnable_devices']))
         config=replace(config,duration_seconds=available)
         if config.monitoring=='approved_unmonitored':
             config=approve_unmonitored(config,plan['selected_devices'],'bounded to remaining approved stage window')
@@ -1057,8 +1083,13 @@ def worker(directory, *, gate=None, lease=None, snapshot=None, snapshot_stats=No
                     last_timeline[0]=now;timeline_count[0]+=1;safety_recorded[0]=safety
                 last_publish[0]=now
         attempted=True
+        def check_control(_jobs):
+            # Raise the actual authorization end reason into the runner's
+            # orderly shutdown path instead of issuing an operator command.
+            original_check()
+            return ()
         directory_used,result=runner.run(config,fresh,directory/'activity',allow_partial=True,observe=observe,
-            control=lambda jobs: ['all'] if os.getppid()!=parent_pid or lease.cancelled() or lease.clock()>=lease.deadline else [])
+            control=check_control)
         result['evidence_directory']=str(directory_used)
         result['requested_stage_configuration']=requested_configuration
         result['stage_window_shortened']=config.duration_seconds<requested_configuration['duration_seconds']
