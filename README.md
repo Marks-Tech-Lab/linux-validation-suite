@@ -34,14 +34,9 @@ available on each host.
 
 The public repository is
 [`Marks-Tech-Lab/linux-validation-suite`](https://github.com/Marks-Tech-Lab/linux-validation-suite),
-with `main` as the published branch. Version `v0.5.3-alpha` is prepared for final
-review as an alpha-stage corrective reliability release: verified CPU execution, fail-closed
-physical GPU targeting, protected GPU allocations, sampled readback integrity,
-bounded worker shutdown, truthful completion/reporting, automatic provenance,
-and coherent CLI/TUI configuration. See [the v0.5.3-alpha notes](docs/release_notes_v0.5.3-alpha.md)
-for the accepted hardware boundaries and limitations. Preparation does not
-create a tag or publish a GitHub prerelease; publication remains a maintainer action
-after final commit and annotated-tag review.
+with `main` as the published branch. Version `v0.5.4-alpha` adds scoped native
+system-drive Thermal Assist qualification on Bazzite and records the accepted
+data-drive and mixed-media results. See [the release scope and limitations](docs/release_notes_v0.5.4-alpha.md).
 
 The `v0.2.0-alpha` tag contains the Storage Health and Storage Benchmark
 baseline. The `v0.3.0-alpha` release builds on that historical boundary. See
@@ -260,11 +255,12 @@ Advanced per-drive settings are optional. On a host with the platform
 prerequisites above, users need no separate fio install for Thermal Assist.
 Setup option 9 checks prerequisites without preparing or starting the helper.
 
-Thermal Assist is auxiliary and non-gating for CPU/GPU/RAM verdicts. The
-transient runtime supports only qualified internal data-drive paths, including
-the scoped Samsung shared-data workflow. System drives and unsupported storage
-stacks remain blocked. Use the standalone development entrypoint only for the
-separately scoped research workflows. See [the on-demand workflow](docs/storage_thermal_on_demand.md)
+Thermal Assist is auxiliary and non-gating for CPU/GPU/RAM verdicts. Qualified
+internal data drives use shared read-only access. The scoped Bazzite system-drive
+path requires individual run-local selection, explicit acknowledgment of
+co-located records, and privileged readiness. NVMe defaults are 70°C warning
+and 90°C emergency stop, with configurable overrides and required monitoring
+of the hottest associated sensor. See [the on-demand workflow](docs/storage_thermal_on_demand.md)
 and [standalone research instructions](docs/storage_thermal_assist.md).
 
 ### Profile editing and one-off run configuration
@@ -443,10 +439,8 @@ Available workflows include:
   location. Results, archived profiles, sensor logs, and derived hardware state
   remain excluded.
 
-The prepared runtime version is `0.5.3-alpha`; its proposed new tag is `v0.5.3-alpha`.
-The published `v0.5.2-alpha` checkpoint remains unchanged. Passing smoke runs capture expected interactive output instead
-of dumping CLI/TUI setup screens; failures still retain their assertion
-diagnostics.
+The runtime version is `0.5.4-alpha`. Passing smoke runs capture expected
+interactive output. Failures retain their assertion diagnostics.
 
 Private migration export asks explicitly whether configured upload credentials
 should be included. A credential-bearing bundle contains secret authentication
@@ -472,16 +466,10 @@ The coordinated canonical `parsed_results.json` migration remains deferred;
 New feature fields must continue to follow the forward-only snake_case and
 semantic-unit policy in `OUTPUT_CONTRACT_INDEX.md`.
 
-## Release Notes — v0.5.3-alpha
+## Release Notes — v0.5.4-alpha
 
-See [the complete release notes and manual publication draft](docs/release_notes_v0.5.3-alpha.md)
-and [the proposed release inventory](docs/release_inventory_v0.5.3-alpha.md).
-The accepted October 29 cross-hardware campaign and October 30 MSI S2/S4
-confirmation close the current functional physical gates. Specialized CPU ISA
-families, wider SVE lengths, SVE2/SME and dynamic/transient stress remain future
-work. Sampled GPU readbacks do not establish exhaustive byte verification or
-physical memory residency. Existing safety reserves and 60%/85% allocation
-assessment bands are preserved.
+See [the scoped Thermal Assist release](docs/release_notes_v0.5.4-alpha.md)
+and [the historical v0.5.3-alpha qualification](docs/release_notes_v0.5.3-alpha.md).
 
 Normal direct project copying and execution require no provenance stamp,
 packaging step, Git metadata or network access. The recorded physical-source

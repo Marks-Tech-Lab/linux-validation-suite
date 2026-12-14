@@ -13,7 +13,7 @@ from uuid import uuid4
 def storage_thermal_access_text(mode: str) -> str:
     return {
         'exclusive': 'exclusive — inactive physical SATA/SAS HDDs only',
-        'shared_readonly_opt_in': 'experimental shared read-only — supported internal data HDD/SSD/NVMe, mounted or unmounted',
+        'shared_readonly_opt_in': 'experimental shared read-only — qualified internal HDD/SSD/NVMe; system access requires run-local approval',
     }.get(mode, f'unsupported access contract: {mode}')
 
 
@@ -22,8 +22,9 @@ def storage_thermal_access_help() -> str:
             'shared_readonly_opt_in: experimental read-only access to supported internal SATA/SAS HDDs/SSDs '
             'and qualified local PCIe NVMe data drives, mounted or unmounted.\n'
             'Recommended data setup derives aggregate budgets at authorized readiness; Advanced offers manual caps. Required monitoring and '
-            'authoritative topology/identity checks still apply. System, complex-stack and external access '
-            'are not authorized by selecting this mode. Configured activity is not executed activity.')
+            'authoritative topology and identity checks apply. System-drive access requires selecting one physical drive '
+            'in Stage Overrides and confirming privileged readiness in Review and run. Complex-stack and external access '
+            'remain outside this workflow. Configured activity is not executed activity.')
 
 
 _ACTIVE_RUN = ContextVar("thermal_evidence_run", default=None)

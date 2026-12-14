@@ -53,7 +53,7 @@ has been adopted here. This roadmap edit authorizes no implementation or campaig
    tests and 81/81 profiles valid. **Broader real-host deployment acceptance
    remains pending**, separate from these completed software gates. See the
    [Environment Manager contract and deployment procedure](docs/environment_manager.md).
-2. [ ] **Storage Thermal Assist — integrated on-demand data runtime and scoped qualification.**
+2. [x] **Storage Thermal Assist — scoped on-demand production milestone.**
    Wave 2A and Stage 2B-1 are committed, including guarded descriptor proofs.
    Stage 2B-2 standalone inactive-HDD execution is committed. Stage 2B-3 shared
    CLI/TUI configuration, concurrent timed-stage adapter and seven-profile/41-stage
@@ -62,14 +62,11 @@ has been adopted here. This roadmap edit authorizes no implementation or campaig
    its accepted baseline is 451/451 smoke checks and 81/81 valid profiles.
    Thermal Assist is auxiliary/non-gating: independent outcomes never determine
    CPU/GPU/RAM PASS/FAIL. Unavailable storage continues automatically; unsafe or
-   unapproved unmonitored execution stays blocked. Current priority order:
-   1. Explicit active internal system access/co-location is implemented and VM-qualified; physical system-drive acceptance remains pending.
-   2. On-demand preparation through the established environment and build lifecycle. A separate installed-runtime procedure is retained only for historical deployments.
-   3. Broader hardware qualification and calibration; retain 25% system intensity intent.
-   4. Complex RAID/ZFS/LVM/integrity/cache/multipath storage with authoritative mapping.
-      Conventional directly backed LUKS data mappings have experimental software qualification and scoped Samsung physical acceptance; broader hardware remains pending.
-      Initial physical qualification may use a separately reviewed deployment; routine use must integrate existing dependency/native-build/privilege and CLI/TUI lifecycles without manual deployment promotion.
-   5. Explicit operator-selected external drives; excluded from automatic groups.
+   unapproved unmonitored execution stays blocked. The native Bazzite Samsung
+   system-drive witness, bounded HDD/NVMe data-drive work and sustained
+   mixed-media operation meet the [v0.5.4-alpha scope](docs/release_notes_v0.5.4-alpha.md).
+   Broader hardware coverage, reciprocal interference measurements, complex and
+   external storage, and further thermal optimization remain deferred.
    The initial [shared read-only opt-in](docs/storage_thermal_shared_data.md) reuses
    guarded fio and the accepted lifecycle. Default exclusive HDD behavior and all
    seven profiles/41 stages remain unchanged. Shared execution is not automatic
@@ -1374,7 +1371,8 @@ inspection and approval. No physical acceptance or system-access scope is added.
 | Self-contained private fio integration | Software gate closed on the diskless x86-64 native-systemd fixture. Ordinary offline setup, a clean Git checkout with the exact execution source, real terminal-scoped sudo, and no system fio or legacy installation exercised both CLI and TUI review. Each used one password, built its own private candidate, reused it for a second authenticated review, and cancelled without admitting work. Protected runtime and temporary identities cleaned up automatically. |
 | Fresh native systemd lifecycle | The diskless fixture exercises real systemd, dynamic NSS identity, protected-tool permissions and peer verification, competing startup, rollback, orderly cleanup, a retained legacy mask and simulated ARMED. It uses an isolated source copy and fixture provenance for the uncommitted review tree. It does not test an interactive sudo prompt or a real block workload. Reproduction is documented in the [runtime contract](docs/storage_thermal_transient_runtime.md). |
 | Canonical workstation recovery | Unknown pending separately authorized read-only verification. Guest state and retained historical cleanup evidence cannot establish the current journal state. |
-| Physical acceptance remaining | The [bounded non-target integrated trial](docs/storage_thermal_stage2b5_functional_acceptance.md) is accepted for the Samsung 9100 PRO at the recorded shared read-only limits. Continue Stage 2B-5 with the [matched completed-work interference campaign](docs/primary_completed_work.md#stage-2b-5-matched-offon-campaign). The [calibration and qualification sequence](docs/storage_thermal_stage2b5_calibration.md) records the achieved-rate evidence checks and the separate heating, sustained, broader-media, multi-drive and temporary-identity system-drive gates. Preserve prior Samsung and standalone acceptance. |
+| Scoped physical acceptance | The [v0.5.4-alpha release](docs/release_notes_v0.5.4-alpha.md) records the native Bazzite Samsung witness, the accepted HDD and NVMe data-drive work, and sustained mixed-media operation with clean stage-deadline shutdown. The [bounded Samsung 9100 PRO data-drive trial](docs/storage_thermal_stage2b5_functional_acceptance.md) and [HDD calibration evidence](docs/storage_thermal_stage2b5_calibration.md) retain their original scopes. |
+| Deferred qualification | Reciprocal completed-work interference, broader physical topology and media, higher-rate Kioxia characterization and heating optimization are outside the completed release scope. |
 | Platform provisioning | Ordinary LVS setup handles Python. Native toolchain, Python, sudo, systemd/cgroup v2 and dynamic NSS are supported-host prerequisites. GNU make is needed for the bundled-source path. General OS dependency management remains deferred. |
 | Legacy retirement | A known retired record and quiescent persistent mask are compatible. Keep the historical records and artifacts. Active, unretired or inconsistent installations require separate administrative review. |
 

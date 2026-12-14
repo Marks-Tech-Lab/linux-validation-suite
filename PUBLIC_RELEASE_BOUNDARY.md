@@ -3,15 +3,12 @@
 The public repository is
 [`Marks-Tech-Lab/linux-validation-suite`](https://github.com/Marks-Tech-Lab/linux-validation-suite).
 The published branch is `main`, mirrored at `origin/main`. The MIT License is
-included. The prepared version is `v0.5.3-alpha`, an alpha-stage corrective reliability
-milestone following the published `v0.5.2-alpha` checkpoint. It preserves the
-hardware-scalability contract, first-class AArch64 and x86_64 support, safety,
-and established output-compatibility boundaries. Validation includes the full
-smoke suite and scoped x86-64/AArch64 physical campaigns, including Spark SVE at
-128-bit VL, mixed/identical GPU targeting, protected shared/dedicated GPU memory
-paths and final MSI Vulkan shutdown confirmation. Hardware coverage remains
-specific to tested configurations. See [release scope and limitations](docs/release_notes_v0.5.3-alpha.md)
-and [the proposed file inventory](docs/release_inventory_v0.5.3-alpha.md).
+included. Version `v0.5.4-alpha` covers scoped native Bazzite system-drive
+Thermal Assist and the accepted data-drive and mixed-media results. It preserves
+the hardware-scalability, safety and output-compatibility boundaries.
+Physical coverage is specific to tested configurations. See
+[current release scope](docs/release_notes_v0.5.4-alpha.md) and
+[historical x86-64 and AArch64 acceptance](docs/release_notes_v0.5.3-alpha.md).
 
 Release preparation commits and annotated Git tags are pushed to the public
 repository only after approval. The maintainer creates and publishes GitHub prereleases manually;

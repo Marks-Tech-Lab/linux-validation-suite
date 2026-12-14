@@ -77,9 +77,10 @@ The normal screen contains:
   budgets and required monitoring. The current effective provider is displayed.
 - **Drives**: internal data groups or **Choose physical drives…**. The picker
   shows device node where known, model, capacity and system/data/unknown status.
-  It uses passive metadata, never sudo, RPC or temperature probing. In the
-  system-drive candidate, run overrides can explicitly choose one confirmed
-  system drive. A system drive cannot acquire authorization from saved settings.
+  It uses passive metadata. Run overrides can request one positively identified
+  system drive, including when the passive picker cannot read PID 1's mount
+  namespace. Privileged readiness must confirm topology and identity. Saved
+  settings carry configuration only.
 - **Intensity (%)**: the ordinary-drive percentage policy, 0–100. Changing this
   returns from custom rates to percentage mode. This is requested activity, not
   utilization or measured heating. Existing 50% ordinary / 25% system policy
@@ -90,9 +91,11 @@ The normal screen contains:
   the selected drive blocks readiness.
 - **Temperature protection**: Required. Existing legacy unmonitored intent is
   displayed honestly; the guided workflow cannot grant unmonitored approval.
-- **Emergency stop temperature**: Set a finite positive Celsius value before
-  execution. It persists with the profile and appears in the run review. The
-  same value protects each selected drive. A firmware threshold remains evidence.
+- **Emergency stop temperature**: NVMe defaults to 90°C with a 70°C warning.
+  Operators can override either value. Other media require an explicit stop.
+  Review shows the effective per-drive policy. Admission and runtime use the
+  same stop and the hottest associated sensor. Firmware thresholds are
+  diagnostic and hardware-native protections remain active.
 - **Advanced…**: explicit provider, automatic/manual aggregate budgets, custom
   per-drive IOPS and MiB/s, read size in KiB, optional temperature warning and
   individual percentage overrides. Optional rates accept `auto`, temperature
@@ -168,8 +171,10 @@ The foreground boundary now supports the separately qualified temporary data-dri
 runtime described in [the transient runtime contract](storage_thermal_transient_runtime.md).
 Its explicit source approval, private dynamic identity reservation and transient
 supervision do not install or boot-enable a permanent service. Existing installations
-remain untouched and conflicting ownership is refused. System-drive execution through
-this alternative identity remains blocked pending separate qualification.
+remain untouched and conflicting ownership is refused. Native system-drive
+selection is qualified within the Bazzite Samsung scope in the
+[release notes](release_notes_v0.5.4-alpha.md). The transient provider requires
+one explicitly selected system drive and excludes disk-backed swap on it.
 
 The boundary itself performs no installation or automatic migration. Legacy-service
 handoff requires its separate explicit approval, preserving canonical recovery,
