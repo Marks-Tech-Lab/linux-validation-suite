@@ -22,6 +22,7 @@ def run_generic_emergency_policy_checks():
     from smoke_tests.storage_thermal_execution_checks import fixture as mixed_profile
     profile, stage = mixed_profile()
     stage.modules.storage_thermal.temperature_limit_c = None
+    stage.modules.storage_thermal.selection = 'hdd'
     with patch('Modules.lvs_storage_thermal_runtime.inspect', side_effect=AssertionError('runtime inspected without a stop')):
         plan, = prepare(profile, None, None, session_only=True).values()
     assert plan['status'] == 'BLOCKED' and 'Set an emergency stop' in plan['operator_reason']
@@ -64,6 +65,35 @@ def run_generic_emergency_policy_checks():
         assert fixture.plan(ThermalConfig(temperature_limit_c=200))['status'] == 'READY'
         second.unlink()
         assert fixture.plan(ThermalConfig(temperature_limit_c=200))['status'] == 'BLOCKED'
+
+    with tempfile.TemporaryDirectory() as root:
+        fixture = RunnerFixture(root, 2)
+        fixture.rows[0].update(transport='nvme', drive_class='nvme')
+        config = ThermalConfig(access_mode='shared_readonly_opt_in', aggregate_iops_limit=8,
+                               aggregate_bps_limit=8 * 65536, duration_seconds=3,
+                               rate_mode='advanced', iops=8)
+        fixture.temp = 89
+        plan = fixture.plan(config)
+        nvme, hdd = plan['targets']
+        assert nvme['state'] == 'ready' and nvme['temperature_policy'] == dict(warning_c=70, stop_c=90)
+        assert hdd['state'] == 'blocked' and hdd['temperature_policy']['stop_c'] is None
+        assert nvme['initial_temperature']['critical_c'] == 60
+        fixture.temp = None
+        assert fixture.plan(config)['status'] == 'BLOCKED'
+        fixture.temp = 90
+        assert fixture.plan(config)['status'] == 'BLOCKED'
+        fixture.temp = 91
+        override = ThermalConfig(**(config.to_dict() | dict(selection='nvme', temperature_warning_c=75, temperature_limit_c=95)))
+        assert fixture.plan(override)['targets'][0]['temperature_policy'] == dict(warning_c=75, stop_c=95)
+        assert fixture.plan(override)['status'] == 'READY'
+        fixture.runner.temperature = lambda row: dict(value_c=90 if fixture.children else 89,
+                                                       complete=True, critical_c=60)
+        nvme_only = ThermalConfig(**(config.to_dict() | dict(selection='nvme')))
+        with patch.object(fixture.targets, 'discover', side_effect=lambda **_: fixture.rows):
+            _, evidence = fixture.run(nvme_only)
+        stopped, = evidence['devices']
+        assert stopped['safety_stop'] and stopped['stop_reason'] == 'temperature stop limit reached'
+        assert stopped['temperature_policy'] == dict(warning_c=70, stop_c=90)
 
     for value in (110, None):
         with tempfile.TemporaryDirectory() as root:

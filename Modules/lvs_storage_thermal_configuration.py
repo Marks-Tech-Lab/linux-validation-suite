@@ -2,6 +2,8 @@
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 
+from .lvs_storage_thermal import NVME_STOP_C, NVME_WARNING_C
+
 GROUP_LABELS = ('All eligible internal data drives', 'SATA/SAS data drives', 'NVMe data drives',
                 'Hard disks', 'Solid-state drives', 'Choose physical drives…')
 
@@ -57,7 +59,7 @@ def fields(stage, section='thermal', rows=(), *, run_only=False):
                 result.append(item('percent:'+d,label,m.per_device_percent.get(d,'default')))
         return result
     emergency = item('stop', 'Emergency stop temperature °C',
-                     m.temperature_limit_c if m.temperature_limit_c is not None else 'Required before execution')
+                     m.temperature_limit_c if m.temperature_limit_c is not None else f'NVMe default {NVME_STOP_C} °C')
     if section=='thermal_advanced':
         settings = [item('provider','Access provider',m.access_mode,('exclusive','shared_readonly_opt_in'),('Exclusive inactive HDD','Experimental shared data')),
                 item('budget_mode','Aggregate budgets',m.budget_mode,('automatic','manual'),('Automatic from qualified rates','Manual caps')),
@@ -67,7 +69,7 @@ def fields(stage, section='thermal', rows=(), *, run_only=False):
                 item('iops','Custom per-drive IOPS',m.iops if m.iops is not None else 'auto'),
                 item('mib','Custom per-drive MiB/s',m.bandwidth_bytes_per_second/1024**2 if m.bandwidth_bytes_per_second is not None else 'auto'),
                 item('block_kib','Read size (KiB)',m.block_size//1024,('4','8','16','32','64','128','256','512','1024')),
-                item('warning','Warning temperature °C',m.temperature_warning_c if m.temperature_warning_c is not None else 'unset'),
+                item('warning','Warning temperature °C',m.temperature_warning_c if m.temperature_warning_c is not None else f'NVMe default {NVME_WARNING_C} °C'),
                 emergency,
                 item('perdrive','Per-drive intensity…','Open')]
         hidden = set()
@@ -92,11 +94,11 @@ def help_text(section='thermal'):
     if section=='thermal_advanced':
         return ('Advanced changes do not expand eligibility. Automatic budgets use authoritative physical-device rates; '
                 'To switch to manual, enter both caps as IOPS / MiB/s. Enter auto to clear optional rates or unset to clear '
-                'a temperature setting. Execution requires a configured emergency stop. Custom rates start at 1 IOPS. '
+                'a temperature override. NVMe uses the displayed defaults when applicable. Other drives require an explicit emergency stop. Custom rates start at 1 IOPS. '
                 'These caps do not bound OS, kernel or initialization I/O.')
     return ('Enabled → On selects the experimental shared read-only data provider and automatic aggregate budgets. '
             'It supports qualified internal HDD/SSD/NVMe data drives, mounted or unmounted; '
-            'execution requires a configured emergency stop, foreground authorization and final readiness review. '
+            'execution requires an effective emergency stop, foreground authorization and final readiness review. '
             'System drives are excluded by default. In run overrides, choose one system drive individually to allow '
             'shared reads and co-location of LVS records. Disk-backed swap on the selected drive blocks readiness. '
             'Required temperature monitoring cannot be disabled. '

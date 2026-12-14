@@ -5,7 +5,7 @@ shared providers remain experimental and require explicit authorization.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import math
 from typing import Any
 
@@ -18,6 +18,8 @@ STATES = ('discovered', 'selected', 'blocked', 'ready', 'running', 'completed',
 # 64 KiB reference operations, deliberately low pilot ceilings; not rated IOPS.
 CEILINGS = {'hdd': (30, 2 * 1024**2), 'ssd': (128, 8 * 1024**2),
             'nvme': (256, 16 * 1024**2)}
+NVME_WARNING_C = 70
+NVME_STOP_C = 90
 
 def valid_configured_temperature(value):
     if type(value) not in (int, float):
@@ -134,6 +136,17 @@ class ThermalConfig:
 
     def to_dict(self):
         return asdict(self)
+
+
+def effective_temperature_config(config: ThermalConfig, drive_class: str) -> ThermalConfig:
+    """Resolve missing limits using discovered media class and operator settings."""
+    if drive_class != 'nvme':
+        return config
+    stop = config.temperature_limit_c if config.temperature_limit_c is not None else NVME_STOP_C
+    warning = config.temperature_warning_c
+    if warning is None and NVME_WARNING_C < stop:
+        warning = NVME_WARNING_C
+    return replace(config, temperature_limit_c=stop, temperature_warning_c=warning)
 
 
 def pilot_rate(config: ThermalConfig, device_id: str, drive_class: str, *, system: bool = False) -> dict:

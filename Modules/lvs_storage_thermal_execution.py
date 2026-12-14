@@ -97,8 +97,8 @@ def preparation_text(profile, plans):
         config = json.loads(identity)
         stop = config['temperature_limit_c']
         warning = config['temperature_warning_c']
-        stop_text = f"{stop:g} C" if stop is not None else "required, unset"
-        warning_text = f"{warning:g} C" if warning is not None else "unset"
+        stop_text = f"{stop:g} C" if stop is not None else "per drive"
+        warning_text = f"{warning:g} C" if warning is not None else "per drive"
         authoritative = plan.get('execution_ready') is True
         backend_available = plan.get('backend', {}).get('status') == 'available'
         global_blocker = plan.get('status') != 'READY' and (
@@ -132,8 +132,14 @@ def preparation_text(profile, plans):
         for row in plan.get('targets', []):
             if row['device_id'] in ready:
                 rate = row.get('rate') or {}
+                thermal = row.get('temperature_policy') or {}
+                stop = thermal.get('stop_c')
+                warning = thermal.get('warning_c')
                 lines.append(f"  {names.get(row['device_id'], row['device_id'])}: planned {rate.get('effective_iops', 'unavailable')} IOPS / "
                              f"{rate.get('effective_bps', 'unavailable')} B/s (not achieved activity)")
+                if stop is not None:
+                    warning_text = f"{warning:g} C" if warning is not None else "unset"
+                    lines.append(f"    Warning {warning_text}, emergency stop {stop:g} C.")
         if plan.get('operator_reason'):
             lines.append('  ' + plan['operator_reason'])
             continue
@@ -174,6 +180,11 @@ def confirmation_summary(profile, plans):
                 detail += f' ({excluded} requested drive(s) unavailable)'
             lines.append(f'{label} — ready: {detail}')
             for drive in ready:
+                policy = targets.get(drive, {}).get('temperature_policy') or {}
+                stop, warning = policy.get('stop_c'), policy.get('warning_c')
+                if stop is not None:
+                    warning_text = f'{warning:g} C' if warning is not None else 'unset'
+                    lines.append(f'  {drive}: warning {warning_text}, emergency stop {stop:g} C.')
                 if drive in json.loads(identity)['system_device_ids']:
                     choice = targets[drive]
                     rate = choice['rate']
@@ -227,7 +238,7 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
     for stage in profile.stages:
         if stage.enabled and getattr(stage.modules.storage_thermal, 'enabled', False):
             config = stage_config(stage)
-            if config.temperature_limit_c is None:
+            if config.temperature_limit_c is None and config.selection in {'hdd', 'sata_sas'}:
                 reason = 'Set an emergency stop temperature in Thermal Assist settings'
                 plans[key(stage)] = dict(blocked(dict(configuration=config.to_dict(), devices=[], targets=[]), reason),
                                          operator_reason=reason, requires_consent=False)

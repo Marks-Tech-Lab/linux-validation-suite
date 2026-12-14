@@ -43,11 +43,12 @@ def plan_lines(plan):
             f"{rate.get('requested_percent')}% -> {rate.get('effective_iops')} IOPS / {rate.get('effective_bps')} B/s; "
             + '; '.join(d['reasons']))
     lines.extend(plan['backend'].get('reasons',[]))
-    stop = plan['configuration'].get('temperature_limit_c')
-    warning = plan['configuration'].get('temperature_warning_c')
-    lines.append(f"Emergency stop: {stop:g} °C" if stop is not None else "Emergency stop: required before execution")
-    if warning is not None:
-        lines.append(f"Temperature warning: {warning:g} °C")
+    for row in plan.get('targets', ()):
+        policy = row.get('temperature_policy') or {}
+        stop, warning = policy.get('stop_c'), policy.get('warning_c')
+        stop_text = f'{stop:g} °C' if stop is not None else 'required before execution'
+        warning_text = f'{warning:g} °C' if warning is not None else 'unset'
+        lines.append(f"{row['device_id']}: warning {warning_text}, emergency stop {stop_text}")
     lines.append(f"Duration per started drive: {plan['configuration']['duration_seconds']} s; staggered startup, ordinary scheduling, no reserved cores.")
     return lines
 
@@ -109,9 +110,9 @@ class ThermalMenu:
             self.ui.write('1. Require reliable temperature monitoring\n2. Bounded unmonitored approval at start\n0. Back')
             mode=self.ui.ask('Choose [0]: ').strip()
             if mode in ('1','2'):
-                raw = self.ui.ask('Emergency stop temperature °C (required to run, Enter to retain): ').strip()
+                raw = self.ui.ask('Emergency stop temperature °C (Enter to retain; NVMe default 90): ').strip()
                 stop = float(raw) if raw else self.config.temperature_limit_c
-                raw = self.ui.ask('Warning temperature °C (optional, Enter to retain, unset to clear): ').strip()
+                raw = self.ui.ask('Warning temperature °C (Enter to retain, unset to clear the override): ').strip()
                 warning = None if raw.lower() == 'unset' else float(raw) if raw else self.config.temperature_warning_c
                 self.config=replace(self.config,monitoring='required' if mode=='1' else 'approved_unmonitored',
                                     unmonitored_approval='' if mode=='1' else 'pending explicit run confirmation',

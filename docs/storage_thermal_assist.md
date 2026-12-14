@@ -119,23 +119,19 @@ proof of resource release. Do not reset controllers or infer cleanup from SIGKIL
 
 ### Emergency temperature protection
 
-Set a single emergency stop for the selected drives in the Thermal Assist
-settings. The value is saved with the profile and shown in Review and run.
-An unset value blocks Thermal Assist without prompting for another
-authorization. Independently runnable primary workloads remain available.
-The optional warning can be set below the emergency stop. A warning is
-reported without stopping a worker. The highest valid reading associated
-with each drive triggers that drive's emergency stop at or above the
-configured value. Required monitoring must remain available before, during,
-and after execution.
+NVMe targets default to a 70°C warning and a 90°C emergency stop. Thermal
+Assist settings override these values. If an explicit stop is at or below
+70°C, LVS applies an optional warning only when one is explicitly configured
+below that stop. Other media require an explicit emergency stop. Review and
+run reports each target's effective limits.
 
-There is no universal default or project-imposed upper temperature limit
-on finite positive settings. Choose a value suitable for the actual test
-environment and hardware. A software threshold is not an operating rating.
-Sampling and worker termination take time, and stopping Thermal Assist
-does not remove other loads on the drive. Existing profiles without a limit
-need an explicit emergency stop before Thermal Assist can run. Existing
-configured experimental limits continue to apply.
+The hottest associated reading is checked against the same effective
+emergency stop before admission and during execution. A warning is reported
+without stopping a worker. Required monitoring must remain available before,
+during, and after execution. These are configurable software policy settings.
+Hardware-native thermal protection remains in effect. Sampling and worker
+termination take time, and stopping Thermal Assist does not remove other
+loads on the drive.
 
 Firmware limits remain diagnostic context and are recorded next to their
 sensor when associated by sysfs. A drive-wide maximum reading is never
