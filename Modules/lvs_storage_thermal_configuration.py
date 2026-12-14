@@ -25,6 +25,12 @@ def drive_label(row):
     return (f'{node} · ' if node else '') + f"{str(row.get('model') or 'Unidentified drive')[:28]} · {size:.0f} GiB · {role}"
 
 
+def can_request_system_drive(row):
+    return (row is not None and row.get('system_drive') is True and row.get('internal')
+            and row['device_id'].startswith(('wwn:', 'serial:'))
+            and (row.get('topology_complete') or row.get('mount_namespace_unverified_only')))
+
+
 def fields(stage, section='thermal', rows=(), *, run_only=False):
     from types import SimpleNamespace
     from .lvs_storage_thermal import GROUPS
@@ -40,7 +46,7 @@ def fields(stage, section='thermal', rows=(), *, run_only=False):
             d = row['device_id'];label = f'{drive_label(row)} · {d}'
             if section=='thermal_drives':
                 if row.get('system_drive') is True:
-                    options = ('false', 'system') if run_only and row.get('topology_complete') else ('false',)
+                    options = ('false', 'system') if run_only and can_request_system_drive(row) else ('false',)
                     labels = ('Excluded', 'Allow shared reads and co-located LVS records for this run')[:len(options)]
                     value = 'system' if d in getattr(m, '_system_device_ids', ()) else False
                     result.append(item('drive:'+d, label, value, options, labels))
@@ -94,7 +100,8 @@ def help_text(section='thermal'):
             'System drives are excluded by default. In run overrides, choose one system drive individually to allow '
             'shared reads and co-location of LVS records. Disk-backed swap on the selected drive blocks readiness. '
             'Required temperature monitoring cannot be disabled. '
-            'Drive-picker information is passive and is not execution eligibility. Private authorization is never saved.')
+            'Drive-picker selection requests access. Privileged readiness must verify system-drive eligibility before execution. '
+            'Private authorization is never saved.')
 
 
 def apply(edit, index, key, raw, validator, rows=(), *, run_only=False):
@@ -132,9 +139,8 @@ def apply(edit, index, key, raw, validator, rows=(), *, run_only=False):
         ids=list(m.device_ids) if m.selection == 'individual' else []
         if text == 'system':
             if (not run_only or not m.enabled or m.access_mode != 'shared_readonly_opt_in'
-                    or row is None or row.get('system_drive') is not True or not row.get('topology_complete')
-                    or not row.get('internal') or not d.startswith(('wwn:', 'serial:'))):
-                raise ValueError('Use run-only overrides and shared access to select a confirmed internal system drive')
+                    or not can_request_system_drive(row)):
+                raise ValueError('Use run-only overrides and shared access to request an identified internal system drive')
             if tuple(getattr(m, '_system_device_ids', ())) not in ((), (d,)):
                 raise ValueError('Exclude the previous system drive before choosing another')
             m._system_device_ids = [d]

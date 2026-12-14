@@ -129,7 +129,11 @@ def run_thermal_system_review_checks():
         reject(lambda: change('drive:' + drive, 'system', run_only=False))
         reject(lambda: change('drive:' + drive, 'system', record=dict(system, topology_complete=False)))
         edit.profile.stages[0].modules.storage_thermal.device_ids = ['wwn:old-individual-selection']
-        change('drive:' + drive, 'system')
+        passive = dict(system, topology_complete=False, mount_namespace_unverified_only=True)
+        assert fields(edit.profile.stages[0], 'thermal_drives', (passive,), run_only=True)[0].options == ('false', 'system')
+        assert fields(edit.profile.stages[0], 'thermal_drives', (passive,))[0].options == ('false',)
+        reject(lambda: change('drive:' + drive, 'system', record=dict(passive, system_drive=None)))
+        change('drive:' + drive, 'system', record=passive)
         stage = edit.profile.stages[0]
         cfg = stage_config(stage)
         assert cfg.device_ids == cfg.system_device_ids == [drive] and cfg.control_plane_colocation and not cfg.system_swap

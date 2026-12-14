@@ -25,6 +25,8 @@ from .lvs_telemetry_storage_sources import (
     sensor_label,
 )
 
+MOUNT_NAMESPACE_UNVERIFIED = 'mount namespace proof unavailable; authorized native-host discovery required'
+
 
 def text(path: Path, default: str = '') -> str:
     try:
@@ -65,7 +67,7 @@ class ThermalTargets:
                 if (self.proc/'self/ns/mnt').stat().st_ino != (self.proc/'1/ns/mnt').stat().st_ino:
                     problems.append('mount namespace differs from PID 1')
             except OSError:
-                problems.append('mount namespace proof unavailable; authorized native-host discovery required')
+                problems.append(MOUNT_NAMESPACE_UNVERIFIED)
             raw_mounts=(self.proc/'self/mountinfo').read_text()
             mounts = parse_mountinfo(raw_mounts)
             pools=self.proc/'spl/kstat/zfs'
@@ -311,6 +313,7 @@ class ThermalTargets:
             records.append(dict(access_mode=access_mode,system_authorization=proof,mounted_or_active=True if name in active else False if self.topology_complete else None,device_id=identity['device_id'], identity=identity, model=entry['Model'],
                                 transport=transport, drive_class=drive_class, internal=removable=='0' and not usb and not virtual,
                                 excluded_automatic=usb or virtual, system_drive=True if name in system else False if self.topology_complete else None, topology_complete=self.topology_complete, classification_status='confirmed' if self.topology_complete else 'incomplete', holder_proofs=holder_proofs,
+                                mount_namespace_unverified_only=topology_problems == [MOUNT_NAMESPACE_UNVERIFIED],
                                 eligible=not reasons, reasons=reasons, sensors=self.sensors(node)))
         duplicates = Counter(r['device_id'] for r in records)
         for row in records:
