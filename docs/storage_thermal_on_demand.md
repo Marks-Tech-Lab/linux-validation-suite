@@ -92,8 +92,9 @@ The normal screen contains:
 - **Temperature protection**: Required. Existing legacy unmonitored intent is
   displayed honestly; the guided workflow cannot grant unmonitored approval.
 - **Emergency stop temperature**: NVMe defaults to 90°C with a 70°C warning.
-  Shared HDDs default to 45°C warning and 50°C stop. Shared SATA/SAS SSDs
-  default to 55°C warning and 60°C stop. Operators can override either value.
+  Shared HDDs default to 50°C warning and 55°C stop. Shared SATA/SAS SSDs
+  default to 60°C warning and 65°C stop. These are configurable LVS policy
+  defaults. Device manufacturers specify operating ratings.
   Exclusive HDD access still requires an explicit stop. Review shows the
   effective per-drive policy. Admission and runtime use the same stop and
   the hottest associated sensor. Firmware thresholds are diagnostic and

@@ -76,7 +76,7 @@ def run_generic_emergency_policy_checks():
         plan = fixture.plan(config)
         nvme, hdd = plan['targets']
         assert nvme['state'] == 'ready' and nvme['temperature_policy'] == dict(warning_c=70, stop_c=90)
-        assert hdd['state'] == 'blocked' and hdd['temperature_policy'] == dict(warning_c=45, stop_c=50)
+        assert hdd['state'] == 'blocked' and hdd['temperature_policy'] == dict(warning_c=50, stop_c=55)
         assert nvme['initial_temperature']['critical_c'] == 60
         fixture.temp = None
         assert fixture.plan(config)['status'] == 'BLOCKED'

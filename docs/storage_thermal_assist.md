@@ -122,15 +122,16 @@ proof of resource release. Do not reset controllers or infer cleanup from SIGKIL
 NVMe targets default to a 70°C warning and a 90°C emergency stop. Thermal
 Assist settings override these values. If an explicit stop is at or below
 70°C, LVS applies an optional warning only when one is explicitly configured
-below that stop. Shared HDDs default to 45°C warning and 50°C stop. Shared
-SATA/SAS SSDs default to 55°C warning and 60°C stop. Exclusive HDD access
+below that stop. Shared HDDs default to 50°C warning and 55°C stop. Shared
+SATA/SAS SSDs default to 60°C warning and 65°C stop. Exclusive HDD access
 requires an explicit stop. Review and run reports each target's effective limits.
 
 The hottest associated reading is checked against the same effective
 emergency stop before admission and during execution. A warning is reported
 without stopping a worker. Required monitoring must remain available before,
-during, and after execution. These are configurable software policy settings.
-Hardware-native thermal protection remains in effect. Sampling and worker
+during, and after execution. These are configurable LVS policy defaults.
+Device manufacturers specify operating ratings. Hardware-native thermal
+protection remains in effect. Sampling and worker
 termination take time, and stopping Thermal Assist does not remove other
 loads on the drive.
 
