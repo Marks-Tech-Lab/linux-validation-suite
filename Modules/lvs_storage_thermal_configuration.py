@@ -2,10 +2,12 @@
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 
-from .lvs_storage_thermal import NVME_STOP_C, NVME_WARNING_C
+from .lvs_storage_thermal import NVME_STOP_C, NVME_WARNING_C, SHARED_DATA_TEMPERATURE_DEFAULTS
 
 GROUP_LABELS = ('All eligible internal data drives', 'SATA/SAS data drives', 'NVMe data drives',
                 'Hard disks', 'Solid-state drives', 'Choose physical drives…')
+RUN_SYSTEM_DRIVE_LABEL = 'Thermal Assist system drive for all enabled shared stages'
+EXCLUDE_RUN_SYSTEM_DRIVE = 'Exclude system drives for this run'
 
 
 def drive_choices():
@@ -31,6 +33,55 @@ def can_request_system_drive(row):
     return (row is not None and row.get('system_drive') is True and row.get('internal')
             and row['device_id'].startswith(('wwn:', 'serial:'))
             and (row.get('topology_complete') or row.get('mount_namespace_unverified_only')))
+
+
+def shared_run_stages(profile):
+    return [stage for stage in profile.stages if stage.enabled and stage.modules.storage_thermal.enabled
+            and stage.modules.storage_thermal.access_mode == 'shared_readonly_opt_in']
+
+
+def run_system_drive_choices(rows):
+    return {EXCLUDE_RUN_SYSTEM_DRIVE: None, **{
+        f'Allow shared reads and co-located LVS records for this run · {drive_label(row)} · {row["device_id"]}': row['device_id']
+        for row in rows if can_request_system_drive(row)
+    }}
+
+
+def set_run_system_drive(profile, device_id, rows):
+    """Apply one explicit run-local choice without replacing data selection."""
+    from .lvs_storage_thermal import stage_config
+
+    shared = shared_run_stages(profile)
+    if device_id is not None:
+        matches = [row for row in rows if row['device_id'] == device_id and can_request_system_drive(row)]
+        if len(matches) != 1 or not shared:
+            raise ValueError('Select one identified internal system drive for enabled shared stages')
+
+    active = {id(stage) for stage in shared}
+    updates = []
+    for stage in profile.stages:
+        original = stage.modules.storage_thermal
+        previous = getattr(original, '_system_device_ids', ())
+        selected = device_id if id(stage) in active else None
+        if selected is None and not previous:
+            continue
+        candidate = deepcopy(stage)
+        module = candidate.modules.storage_thermal
+        if module.selection == 'individual':
+            ids = [d for d in module.device_ids if d not in previous]
+            if selected is not None and selected not in ids:
+                ids.append(selected)
+            if ids:
+                module.device_ids = ids
+        module.__dict__.pop('_resolved_aggregate_limits', None)
+        module._system_device_ids = [selected] if selected else []
+        module._control_plane_colocation = bool(selected)
+        module._system_swap = False
+        stage_config(candidate)
+        updates.append((stage, module))
+    for stage, module in updates:
+        stage.modules.storage_thermal = module
+    return len(shared)
 
 
 def fields(stage, section='thermal', rows=(), *, run_only=False):
@@ -59,7 +110,7 @@ def fields(stage, section='thermal', rows=(), *, run_only=False):
                 result.append(item('percent:'+d,label,m.per_device_percent.get(d,'default')))
         return result
     emergency = item('stop', 'Emergency stop temperature °C',
-                     m.temperature_limit_c if m.temperature_limit_c is not None else f'NVMe default {NVME_STOP_C} °C')
+                     m.temperature_limit_c if m.temperature_limit_c is not None else 'Media default where available')
     if section=='thermal_advanced':
         settings = [item('provider','Access provider',m.access_mode,('exclusive','shared_readonly_opt_in'),('Exclusive inactive HDD','Experimental shared data')),
                 item('budget_mode','Aggregate budgets',m.budget_mode,('automatic','manual'),('Automatic from qualified rates','Manual caps')),
@@ -69,7 +120,7 @@ def fields(stage, section='thermal', rows=(), *, run_only=False):
                 item('iops','Custom per-drive IOPS',m.iops if m.iops is not None else 'auto'),
                 item('mib','Custom per-drive MiB/s',m.bandwidth_bytes_per_second/1024**2 if m.bandwidth_bytes_per_second is not None else 'auto'),
                 item('block_kib','Read size (KiB)',m.block_size//1024,('4','8','16','32','64','128','256','512','1024')),
-                item('warning','Warning temperature °C',m.temperature_warning_c if m.temperature_warning_c is not None else f'NVMe default {NVME_WARNING_C} °C'),
+                item('warning','Warning temperature °C',m.temperature_warning_c if m.temperature_warning_c is not None else 'Media default where available'),
                 emergency,
                 item('perdrive','Per-drive intensity…','Open')]
         hidden = set()
@@ -92,9 +143,12 @@ def fields(stage, section='thermal', rows=(), *, run_only=False):
 
 def help_text(section='thermal'):
     if section=='thermal_advanced':
+        hdd = '/'.join(map(str, SHARED_DATA_TEMPERATURE_DEFAULTS['hdd']))
+        ssd = '/'.join(map(str, SHARED_DATA_TEMPERATURE_DEFAULTS['ssd']))
         return ('Advanced changes do not expand eligibility. Automatic budgets use authoritative physical-device rates; '
                 'To switch to manual, enter both caps as IOPS / MiB/s. Enter auto to clear optional rates or unset to clear '
-                'a temperature override. NVMe uses the displayed defaults when applicable. Other drives require an explicit emergency stop. Custom rates start at 1 IOPS. '
+                f'a temperature override. Warning/stop defaults in °C are NVMe {NVME_WARNING_C}/{NVME_STOP_C}, '
+                f'shared HDD {hdd}, and shared SATA/SAS SSD {ssd}. Exclusive HDD requires an explicit stop. Custom rates start at 1 IOPS. '
                 'These caps do not bound OS, kernel or initialization I/O.')
     return ('Enabled → On selects the experimental shared read-only data provider and automatic aggregate budgets. '
             'It supports qualified internal HDD/SSD/NVMe data drives, mounted or unmounted; '
@@ -159,7 +213,7 @@ def apply(edit, index, key, raw, validator, rows=(), *, run_only=False):
     elif name=='system':
         if text!='false':raise ValueError('System inclusion requires separately qualified run-local authorization; unavailable here')
         system_ids = getattr(m, '_system_device_ids', ())
-        if system_ids:
+        if system_ids and m.selection == 'individual':
             remaining = [drive for drive in m.device_ids if drive not in system_ids]
             if remaining:
                 m.device_ids = remaining

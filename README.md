@@ -256,11 +256,12 @@ prerequisites above, users need no separate fio install for Thermal Assist.
 Setup option 9 checks prerequisites without preparing or starting the helper.
 
 Thermal Assist is auxiliary and non-gating for CPU/GPU/RAM verdicts. Qualified
-internal data drives use shared read-only access. The scoped Bazzite system-drive
-path requires individual run-local selection, explicit acknowledgment of
-co-located records, and privileged readiness. NVMe defaults are 70°C warning
-and 90°C emergency stop, with configurable overrides and required monitoring
-of the hottest associated sensor. See [the on-demand workflow](docs/storage_thermal_on_demand.md)
+internal data drives use shared read-only access. The seven production profiles
+enable automatic budgets and required monitoring. In Stage Overrides, one
+run-local system-drive choice can cover all enabled shared stages and preserves
+automatic data selection. Privileged readiness and final confirmation still
+apply. Shared HDD, SATA/SAS SSD and NVMe have configurable media defaults.
+NVMe uses a 70°C warning and 90°C stop. See [the on-demand workflow](docs/storage_thermal_on_demand.md)
 and [standalone research instructions](docs/storage_thermal_assist.md).
 
 ### Profile editing and one-off run configuration

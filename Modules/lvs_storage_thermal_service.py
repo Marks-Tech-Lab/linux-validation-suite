@@ -111,7 +111,14 @@ class RuntimePolicy:
             import fcntl
             require(stat.S_ISFIFO(os.fstat(fd).st_mode) and fcntl.fcntl(fd,fcntl.F_GETFL)&os.O_ACCMODE==mode,'stage pipe identity/type mismatch')
         if config.system_device_ids:
-            self.control_budget=self.system_authority().activate(config)
+            device_count = None
+            if config.selection != 'individual':
+                from .lvs_storage_thermal_targets import selected
+                # Derive the bound from native discovery. The stage still
+                # revalidates the exact reviewed plan before opening anything.
+                device_count = sum(row['eligible'] and selected(row, config)
+                                   for row in self.runner().discover(config))
+            self.control_budget=self.system_authority().activate(config, device_count=device_count)
         result=dict(request,directory=str(self.directory(session)),recovery_marker=str(self.marker),
                     supervisor_parent_pid=os.getppid(),admission_fd=descriptors[2])
         # No child/caller path is ever a privileged publication destination.

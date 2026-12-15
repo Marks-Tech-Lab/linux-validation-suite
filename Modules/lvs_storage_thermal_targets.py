@@ -345,9 +345,10 @@ class ThermalTargets:
             approval=getattr(self,'system_approval',None)
             config=getattr(self,'system_config',None)
             authorized_system = {r['identity']['name'] for r in records if r.get('system_drive') is True
-                                 and r.get('system_authorization') and r.get('eligible')}
+                                 and r.get('system_authorization') and r.get('eligible')
+                                 and config is not None and r['device_id'] in config.system_device_ids}
             if (approval and approval['colocated'] and config is not None
-                    and overlap <= authorized_system and {r['device_id'] for r in records} <= set(config.device_ids)):
+                    and overlap <= authorized_system and all(selected(r, config) for r in records)):
                 from .lvs_storage_thermal_system import ControlBudget
                 ControlBudget(len(records)).space(path)
                 return
@@ -386,10 +387,10 @@ class ThermalTargets:
 def selected(record: dict, config) -> bool:
     if config.selection=='individual':
         return record['device_id'] in config.device_ids
-    # Shared automatic groups express data-drive intent. Keep unknown ancestry
-    # in the requested set so its actual readiness blocker remains visible.
+    # Group selection adds only the separately identified system drive. Unknown
+    # ancestry remains visible so authoritative readiness can explain blockers.
     if config.access_mode == 'shared_readonly_opt_in' and record.get('system_drive') is True:
-        return False
+        return record['device_id'] in config.system_device_ids
     if record['excluded_automatic'] or not record['internal']:
         return False
     return (config.selection=='all_internal'

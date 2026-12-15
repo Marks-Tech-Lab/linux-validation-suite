@@ -17,6 +17,9 @@
       "modules": {
         "storage_thermal": {
           "enabled": true,
+          "access_mode": "shared_readonly_opt_in",
+          "budget_mode": "automatic",
+          "monitoring": "required",
           "selection": "all_internal",
           "intensity_percent": 50,
           "system_intensity_percent": 25

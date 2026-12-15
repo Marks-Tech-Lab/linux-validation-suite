@@ -1,6 +1,7 @@
 """Automatic profile summaries preserve authored metadata and execution semantics."""
 from copy import deepcopy
 from dataclasses import asdict
+import json
 from pathlib import Path
 import subprocess
 
@@ -42,16 +43,25 @@ def run_profile_thermal_summary_checks():
                 assert next(line.strip() for line in tui.splitlines() if 'Storage Thermal Assist' in line) in cli
             assert asdict(profile) == before
             examples.append(dict(modules=modules, enabled=enabled, stage_enabled=stage_enabled, tui=tui, cli=cli))
-    # Load real saved profiles and prove all 41 stages retain their committed content.
+    # Compare each complete production profile to the published pre-migration revision.
     from Modules.lvs_profile_loader import ProfileLoader
+    from Modules.lvs_storage_thermal import stage_config
+    from Modules.lvs_storage_thermal_configuration import set_run_system_drive
     root = Path(__file__).resolve().parents[1]
     loader = ProfileLoader(root/'profiles')
     stages = 0
+    system_id = 'wwn:profile-system-fixture'
+    system = dict(device_id=system_id, system_drive=True, internal=True, topology_complete=True)
     for name in ('PL Validation', 'PL Validation 4hr', 'PL Validation 6hr', 'PL Validation 12hr',
                  'PL Validation 24hr', 'QA System Test Short v2', 'Power Test 5hr'):
         path = root/'profiles'/(name+'.json')
         original = path.read_bytes()
-        assert original == subprocess.check_output(['git', 'show', 'HEAD:profiles/'+path.name], cwd=root)
+        baseline = json.loads(subprocess.check_output(
+            ['git', 'show', '3c807383413378e209be6af682e70a0bbfe2d2da:profiles/'+path.name], cwd=root))
+        for stage in baseline['stages']:
+            stage['modules']['storage_thermal'].update(
+                access_mode='shared_readonly_opt_in', budget_mode='automatic', monitoring='required')
+        assert json.loads(original) == baseline, path
         profile = loader.load_profile(path)
         labels = loader.load_segment_labels(path, profile)
         cli = profile_summary_text(path, profile, labels, loader.menu_group_label)
@@ -59,14 +69,27 @@ def run_profile_thermal_summary_checks():
             assert stage.modules.storage_thermal.enabled
             assert stage.modules.storage_thermal.intensity_percent == 50
             assert stage.modules.storage_thermal.system_intensity_percent == 25
+            assert stage.modules.storage_thermal.budget_mode == 'automatic'
+            config = stage_config(stage)
+            assert config.access_mode == 'shared_readonly_opt_in' and config.monitoring == 'required'
+            assert config.selection == 'all_internal' and not config.system_device_ids
             assert any('Storage Thermal Assist requested' in line for line in profile_stage_summary_lines(stage, labels[index], index+1))
             stages += 1
         assert cli.count('Storage Thermal Assist requested') == len(profile.stages)
+        assert set_run_system_drive(profile, system_id, [system]) == len(profile.stages)
+        for stage in profile.stages:
+            config = stage_config(stage)
+            assert config.selection == 'all_internal' and config.system_device_ids == [system_id]
+            assert config.control_plane_colocation and not config.system_swap
+        assert all('system_device_ids' not in stage['modules']['storage_thermal']
+                   for stage in loader.profile_payload(profile)['stages'])
+        set_run_system_drive(profile, None, [])
+        assert all(not stage_config(stage).system_device_ids for stage in profile.stages)
         assert path.read_bytes() == original
     assert stages == 41
     plain_path = root/'profiles/Quick Test.json'
     plain = loader.load_profile(plain_path)
     assert not any(stage.modules.storage_thermal.enabled for stage in plain.stages)
     assert 'Storage Thermal Assist' not in profile_summary_text(plain_path, plain, loader.load_segment_labels(plain_path, plain), loader.menu_group_label)
-    print('  automatic summaries: 12 fixture combinations; CLI/TUI request parity; authored metadata and 7 profiles/41 stages preserved')
+    print('  7 production profiles, 41 stages: migrated defaults, preserved workloads, run-local consent and automatic data selection')
     return examples

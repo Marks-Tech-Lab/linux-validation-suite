@@ -20,6 +20,7 @@ CEILINGS = {'hdd': (30, 2 * 1024**2), 'ssd': (128, 8 * 1024**2),
             'nvme': (256, 16 * 1024**2)}
 NVME_WARNING_C = 70
 NVME_STOP_C = 90
+SHARED_DATA_TEMPERATURE_DEFAULTS = {'hdd': (45, 50), 'ssd': (55, 60)}
 
 def valid_configured_temperature(value):
     if type(value) not in (int, float):
@@ -88,9 +89,12 @@ class ThermalConfig:
                 len(set(self.system_device_ids))!=len(self.system_device_ids)):
             raise ValueError('explicit distinct system physical IDs required')
         if self.system_device_ids:
-            if (self.access_mode!='shared_readonly_opt_in' or self.selection!='individual' or
-                    not set(self.system_device_ids)<=set(self.device_ids) or not self.control_plane_colocation):
-                raise ValueError('system authorization requires individual shared selection and explicit co-location')
+            if self.access_mode != 'shared_readonly_opt_in' or not self.control_plane_colocation:
+                raise ValueError('system authorization requires shared access and explicit co-location')
+            if self.selection == 'individual' and not set(self.system_device_ids) <= set(self.device_ids):
+                raise ValueError('system authorization must identify an individually selected drive')
+            if self.selection != 'individual' and len(self.system_device_ids) != 1:
+                raise ValueError('a data group can include only one explicitly authorized system drive')
         elif self.control_plane_colocation or self.system_swap:
             raise ValueError('co-location/swap authorization requires explicit system IDs')
         for name,value in (('aggregate IOPS',self.aggregate_iops_limit),('aggregate bytes/s',self.aggregate_bps_limit)):
@@ -140,12 +144,16 @@ class ThermalConfig:
 
 def effective_temperature_config(config: ThermalConfig, drive_class: str) -> ThermalConfig:
     """Resolve missing limits using discovered media class and operator settings."""
-    if drive_class != 'nvme':
+    if drive_class == 'nvme':
+        default_warning, default_stop = NVME_WARNING_C, NVME_STOP_C
+    elif config.access_mode == 'shared_readonly_opt_in' and drive_class in SHARED_DATA_TEMPERATURE_DEFAULTS:
+        default_warning, default_stop = SHARED_DATA_TEMPERATURE_DEFAULTS[drive_class]
+    else:
         return config
-    stop = config.temperature_limit_c if config.temperature_limit_c is not None else NVME_STOP_C
+    stop = config.temperature_limit_c if config.temperature_limit_c is not None else default_stop
     warning = config.temperature_warning_c
-    if warning is None and NVME_WARNING_C < stop:
-        warning = NVME_WARNING_C
+    if warning is None and default_warning < stop:
+        warning = default_warning
     return replace(config, temperature_limit_c=stop, temperature_warning_c=warning)
 
 

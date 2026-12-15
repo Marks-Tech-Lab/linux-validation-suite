@@ -11,6 +11,9 @@ from dataclasses import replace
 from typing import Optional
 
 from Modules.lvs_service_models import FrontendActionSpec, RunSetupHistoryEntry, SetupPickerSpec
+from Modules.lvs_storage_thermal_configuration import (
+    RUN_SYSTEM_DRIVE_LABEL, drive_choices, run_system_drive_choices, set_run_system_drive,
+)
 from Modules.lvs_tui_input_state import tui_input_state
 from Modules.lvs_tui_navigation_state import tui_navigation_reset
 from Modules.lvs_tui_picker_presentation import setup_picker_open_presentation
@@ -308,8 +311,8 @@ class TuiRunSetupAdapterMixin:
         if self.run_setup is None:
             return
         spec = self.service.setup_stage_override_picker_spec(self.run_setup)
-        options = [f'{key}. {label}' for key, label in zip('1235', spec.options)]
-        await self._open_custom_setup_picker(spec=replace(spec, options=options, current=options[index]))
+        options = [f'{key}. {label}' for key, label in zip('12356', spec.options)]
+        await self._open_custom_setup_picker(spec=replace(spec, options=options, current=options[min(index, len(options) - 1)]))
 
     async def _open_stage_rows(self, spec: SetupPickerSpec, index: int = 0) -> None:
         current = spec.options[index] if 0 <= index < len(spec.options) else ""
@@ -329,6 +332,16 @@ class TuiRunSetupAdapterMixin:
         if self.run_setup is None:
             return
         choice = str(selected or "").strip().lower()
+        if RUN_SYSTEM_DRIVE_LABEL.lower() in choice:
+            try:
+                options = list(run_system_drive_choices(drive_choices()))
+            except RuntimeError as exc:
+                self._set_status(str(exc))
+                return
+            await self._open_custom_setup_picker(
+                key="run_thermal_system_drive", title=RUN_SYSTEM_DRIVE_LABEL, options=options,
+            )
+            return
         if "workload" in choice:
             await self._open_stage_workload_picker()
             return
@@ -412,6 +425,18 @@ class TuiRunSetupAdapterMixin:
             return
         if key == "stage_override":
             await self._handle_stage_override_choice(selected)
+            return
+        if key == "run_thermal_system_drive":
+            try:
+                rows = drive_choices()
+                choices = run_system_drive_choices(rows)
+                if selected not in choices:
+                    raise ValueError("Drive inventory changed. Reopen the system drive picker.")
+                count = set_run_system_drive(self.run_setup.profile, choices[selected], rows)
+                self._set_status(f"Updated {count} enabled shared stages. Review and run verifies the effective scope.")
+                await self._open_stage_override_picker(4)
+            except (ValueError, RuntimeError) as exc:
+                self._set_status(f"System drive setting unchanged: {exc}")
             return
         if key == "stage_duration":
             await self._handle_stage_duration_choice(selected)

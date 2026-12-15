@@ -316,13 +316,15 @@ class TuiEventAdapterMixin:
             return
         if view_uses_escape_cancel(self.view_mode):
             key = event_key(event)
-            if self.view_mode == "setup_picker" and self.setup_picker_key == "stage_override" and key in {"1", "2", "3", "5"}:
-                await self._handle_stage_override_choice(self.setup_picker_options["1235".index(key)])
-                event.stop()
-                return
+            if self.view_mode == "setup_picker" and self.setup_picker_key == "stage_override":
+                override_keys = "12356"[:len(self.setup_picker_options)]
+                if key in tuple(override_keys):
+                    await self._handle_stage_override_choice(self.setup_picker_options[override_keys.index(key)])
+                    event.stop()
+                    return
             stage_back = key == "b" and not self.pending_input_field and (
                 self.view_mode == "stage_configuration" or self.setup_picker_key in {
-                    "stage_override", "stage_duration", "stage_toggle", "stage_configuration_select"
+                    "stage_override", "stage_duration", "stage_toggle", "stage_configuration_select", "run_thermal_system_drive"
                 }
             )
             if is_escape_key(event) or stage_back:
@@ -392,7 +394,7 @@ class TuiEventAdapterMixin:
                 await self._leave_stage_configuration()
             return
         if self.setup_picker_key:
-            parent_row = {"stage_duration": 0, "stage_toggle": 2, "stage_configuration_select": 3}
+            parent_row = {"stage_duration": 0, "stage_toggle": 2, "stage_configuration_select": 3, "run_thermal_system_drive": 4}
             if self.setup_picker_key in parent_row:
                 await self._open_stage_override_picker(parent_row[self.setup_picker_key])
             else:

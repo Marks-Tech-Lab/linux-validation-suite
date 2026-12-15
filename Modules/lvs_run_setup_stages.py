@@ -6,15 +6,19 @@ from __future__ import annotations
 from typing import List
 
 from .lvs_service_models import RunSetupState
+from .lvs_storage_thermal_configuration import RUN_SYSTEM_DRIVE_LABEL, shared_run_stages
 
 
 def stage_override_options(setup: RunSetupState) -> List[str]:
-    return [
+    options = [
         "Edit Stage Durations",
         "Edit Trim For All Stages",
         "Toggle Stage Enabled/Disabled",
         "Configure Stage Workloads (this run only)",
     ]
+    if shared_run_stages(setup.profile):
+        options.append(RUN_SYSTEM_DRIVE_LABEL)
+    return options
 
 
 def stage_option_values(setup: RunSetupState, mode: str) -> List[str]:

@@ -238,7 +238,7 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
     for stage in profile.stages:
         if stage.enabled and getattr(stage.modules.storage_thermal, 'enabled', False):
             config = stage_config(stage)
-            if config.temperature_limit_c is None and config.selection in {'hdd', 'sata_sas'}:
+            if config.temperature_limit_c is None and config.access_mode == 'exclusive' and config.selection in {'hdd', 'sata_sas'}:
                 reason = 'Set an emergency stop temperature in Thermal Assist settings'
                 plans[key(stage)] = dict(blocked(dict(configuration=config.to_dict(), devices=[], targets=[]), reason),
                                          operator_reason=reason, requires_consent=False)

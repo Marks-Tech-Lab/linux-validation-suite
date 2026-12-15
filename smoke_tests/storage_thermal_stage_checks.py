@@ -327,7 +327,8 @@ def run_thermal_stage_profile_inventory_checks():
         stripped=deepcopy(current)
         for s in stripped['stages']:
             thermal=s['modules'].pop('storage_thermal')
-            assert thermal==dict(enabled=True,selection='all_internal',intensity_percent=50,system_intensity_percent=25)
+            assert thermal==dict(enabled=True,selection='all_internal',intensity_percent=50,system_intensity_percent=25,
+                                 access_mode='shared_readonly_opt_in',budget_mode='automatic',monitoring='required')
             total+=1
         assert stripped==before,(name,'existing profile configuration changed')
         loader=ProfileLoader(ROOT/'profiles');profile=loader.load_profile(path)

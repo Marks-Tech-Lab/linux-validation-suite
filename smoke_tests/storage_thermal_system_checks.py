@@ -23,7 +23,9 @@ def config(**kw):
 
 def run_system_authorization_checks():
     c=config();assert pilot_rate(c,c.device_ids[0],'nvme',system=True)['effective_iops']==64
-    for kw in (dict(system_device_ids=True),dict(system_device_ids=['foreign']),dict(control_plane_colocation=1),dict(system_swap=1),dict(selection='all_internal'),dict(access_mode='exclusive'),dict(control_plane_colocation=False)):
+    group = replace(c, selection='all_internal', device_ids=[])
+    assert group.system_device_ids == c.system_device_ids
+    for kw in (dict(system_device_ids=True),dict(system_device_ids=['foreign']),dict(control_plane_colocation=1),dict(system_swap=1),dict(selection='all_internal', system_device_ids=[*c.system_device_ids, 'foreign']),dict(access_mode='exclusive'),dict(control_plane_colocation=False)):
         rejects(lambda:replace(c,**kw))
     from Modules.lvs_profile_models import StageConfig,ModuleStorageThermal
     s=StageConfig('x','x',60);s.modules.storage_thermal=ModuleStorageThermal(enabled=True,access_mode='shared_readonly_opt_in',selection='individual',device_ids=list(c.device_ids),aggregate_iops_limit=16,aggregate_bps_limit=1048576)
@@ -86,6 +88,11 @@ def run_system_budget_checks():
         resolver = 'Modules.lvs_storage_benchmark_target.StorageTargetResolver._mount_leaves_with_source'
         with patch(resolver, return_value=({'sda'}, 'fixture')):
             fixture.resolver.output_safe(Path(name), [root, data])
+            fixture.resolver.system_config = replace(selected, selection='all_internal', device_ids=[])
+            grouped_data = dict(data, internal=True, excluded_automatic=False)
+            fixture.resolver.output_safe(Path(name), [root, grouped_data])
+            rejects(lambda: fixture.resolver.output_safe(Path(name), [root, dict(grouped_data, system_drive=True)]))
+        fixture.resolver.system_config = replace(selected, device_ids=[*selected.device_ids, data_id])
         for leaves in ({'sdb'}, {'sda', 'sdb'}):
             with patch(resolver, return_value=(leaves, 'fixture')):
                 rejects(lambda: fixture.resolver.output_safe(Path(name), [root, data]))

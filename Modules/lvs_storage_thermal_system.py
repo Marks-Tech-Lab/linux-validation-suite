@@ -141,11 +141,11 @@ class SystemAuthority:
                     colocated=config.control_plane_colocation, swap=config.system_swap,
                     worker_uid=uid, worker_gid=gid, operator_uid=m['uid'],confidentiality='separate_uid_postexec_nondumpable_v1',postexec_required=True)
 
-    def activate(self, config):
+    def activate(self, config, *, device_count=None):
         proof = self.approve(config)
         if proof is None:
             return None
-        budget = ControlBudget(len(config.device_ids))
+        budget = ControlBudget(len(config.device_ids) if device_count is None else device_count)
         budget.space(self.root)
         budget.space('/var/lib/lvs-thermal')
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))

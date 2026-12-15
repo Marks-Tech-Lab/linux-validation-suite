@@ -4,6 +4,9 @@ from typing import List
 
 from .lvs_cli_compat import BackRequested
 from .lvs_profile_models import ValidationProfile
+from .lvs_storage_thermal_configuration import (
+    RUN_SYSTEM_DRIVE_LABEL, drive_choices, run_system_drive_choices, set_run_system_drive, shared_run_stages,
+)
 
 
 class RunSetupPromptMixin:
@@ -17,6 +20,9 @@ class RunSetupPromptMixin:
             print("3. Toggle stage enabled/disabled")
             print("4. Continue")
             print("5. Configure stage workloads (this run only)")
+            shared = shared_run_stages(profile)
+            if shared:
+                print(f"6. {RUN_SYSTEM_DRIVE_LABEL}")
             try:
                 choice = self._input("Select [4/B back]: ").strip().lower()
             except BackRequested:
@@ -72,6 +78,27 @@ class RunSetupPromptMixin:
                 while (index := self._choose_override_stage(profile, "Stage to configure")) is not None:
                     labels = [stage.display_label or stage.name for stage in profile.stages]
                     self.profile_cli.configure_stage_workloads(profile, index, labels, run_only=True)
+            elif choice == "6" and shared:
+                self._configure_run_system_drive(profile)
+
+    def _configure_run_system_drive(self, profile: ValidationProfile) -> None:
+        try:
+            rows = drive_choices()
+            choices = run_system_drive_choices(rows)
+            for index, label in enumerate(choices, 1):
+                print(f"{index}. {label}")
+            raw = self._input("System drive choice [Enter/B back]: ").strip().lower()
+            if raw in {"", "b"}:
+                return
+            if not raw.isascii() or not raw.isdecimal() or not 1 <= int(raw) <= len(choices):
+                raise ValueError("Invalid system drive choice")
+            device_id = list(choices.values())[int(raw) - 1]
+            count = set_run_system_drive(profile, device_id, rows)
+            print(f"Updated {count} enabled shared stages. Review and run verifies the effective scope.")
+        except BackRequested:
+            return
+        except (ValueError, RuntimeError) as exc:
+            print(f"System drive setting unchanged: {exc}")
 
     def _choose_override_stage(self, profile: ValidationProfile, prompt: str) -> int | None:
         while True:

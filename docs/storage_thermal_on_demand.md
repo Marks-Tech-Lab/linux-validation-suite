@@ -92,10 +92,12 @@ The normal screen contains:
 - **Temperature protection**: Required. Existing legacy unmonitored intent is
   displayed honestly; the guided workflow cannot grant unmonitored approval.
 - **Emergency stop temperature**: NVMe defaults to 90°C with a 70°C warning.
-  Operators can override either value. Other media require an explicit stop.
-  Review shows the effective per-drive policy. Admission and runtime use the
-  same stop and the hottest associated sensor. Firmware thresholds are
-  diagnostic and hardware-native protections remain active.
+  Shared HDDs default to 45°C warning and 50°C stop. Shared SATA/SAS SSDs
+  default to 55°C warning and 60°C stop. Operators can override either value.
+  Exclusive HDD access still requires an explicit stop. Review shows the
+  effective per-drive policy. Admission and runtime use the same stop and
+  the hottest associated sensor. Firmware thresholds are diagnostic and
+  hardware-native protections remain active.
 - **Advanced…**: explicit provider, automatic/manual aggregate budgets, custom
   per-drive IOPS and MiB/s, read size in KiB, optional temperature warning and
   individual percentage overrides. Optional rates accept `auto`, temperature
@@ -105,17 +107,32 @@ The normal screen contains:
   percentage mode hide inactive rate fields. Custom mode starts at 1 IOPS
   until edited. Every edit is validated transactionally, including threshold order.
 
-Existing profiles retain the legacy `exclusive` default: inactive physical SATA/SAS
-HDDs only, excluding mounted drives, SSDs and NVMe. Simply loading or running an
-old profile does not promote it to shared access. The guided On action explicitly
+Profiles without an access setting retain the legacy `exclusive` default:
+inactive physical SATA/SAS HDDs only, excluding mounted drives, SSDs and NVMe.
+The seven designated production profiles explicitly request shared read-only
+access, automatic aggregate budgets and required monitoring in all 41 stages.
+They retain automatic internal data selection, 50% data intensity and 25%
+system intensity. The guided On action explicitly
 selects `shared_readonly_opt_in`, supporting qualified internal data HDD/SSD/NVMe,
 mounted or unmounted. It does not add any eligibility or silently fall back to a
 weaker method. Filesystem names do not select a provider. Complex/ambiguous,
 external, unsupported and unqualified targets retain their existing blockers.
 Automatic mixed-provider selection/global legacy-default promotion is not implemented.
-Shared automatic groups intentionally omit positively classified system drives
-from requested coverage. Unknown system status and blocked requested data
-drives remain visible as coverage exclusions.
+Shared automatic groups request data drives by default. In **Stage Overrides →
+Thermal Assist system drive for all enabled shared stages**, choose one identified
+system drive and explicitly allow shared reads and co-located LVS records for
+this run. The request adds the named system drive to the existing data selection
+in every currently enabled shared Thermal Assist stage. For a stage enabled
+later, reapply the run-wide choice or configure that stage individually.
+**Review and run** still requires privileged eligibility and final confirmation
+of the effective scope. Unknown system status and blocked requested data drives
+remain visible as coverage exclusions. Saved profiles and setup history do not
+carry this authorization.
+
+The run-wide picker and combined system/data planning are software-verified.
+The accepted physical system-drive witness exercised one drive and kept the
+other connected drives unselected. The earlier mixed-media physical evidence
+covers data drives.
 
 `budget_mode=automatic` is saved profile intent, **not** a new privileged protocol
 field or an execution authorization. Before authorized preparation it uses

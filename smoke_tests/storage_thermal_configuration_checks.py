@@ -234,6 +234,19 @@ def run_thermal_guided_cli_checks():
         assert [s.duration_seconds for s in profile.stages[:2]] == [90, 91]
         assert [call.args[1] for call in prompts.profile_cli.configure_stage_workloads.call_args_list] == [0, 1]
         assert quick.read_bytes() == original
+        for stage in profile.stages[:3]:
+            stage.modules.storage_thermal.enabled = True
+            stage.modules.storage_thermal.access_mode = 'shared_readonly_opt_in'
+            stage.modules.storage_thermal.budget_mode = 'automatic'
+        profile.stages[1].enabled = True
+        answers = iter(['6', '2', '4'])
+        with patch('Modules.lvs_cli_run_setup_prompts.drive_choices',
+                   return_value=[dict(rows()[0], system_drive=True, topology_complete=True)]), redirect_stdout(output):
+            prompts._run_overrides_menu(profile)
+        assert [stage_config(s).system_device_ids for s in profile.stages[:3]] == [
+            ['wwn:private-0'], ['wwn:private-0'], (),
+        ]
+        assert quick.read_bytes() == original
 
 
 def run_thermal_automatic_budget_checks():
@@ -302,6 +315,23 @@ def run_thermal_automatic_runner_planning_checks():
         shared=f.runner.plan(replace(config,aggregate_iops_limit=limits[0],aggregate_bps_limit=limits[1]),f.rows,f.backend)
         assert shared['status']=='READY' and shared['partial_coverage']
         assert f.rows[0]['device_id'] in shared['blocked_devices']
+        system_id = f.rows[0]['device_id']
+        grouped = replace(config, system_device_ids=[system_id], control_plane_colocation=True,
+                          temperature_limit_c=None)
+        reject(lambda: f.runner.plan(grouped, f.rows, f.backend))
+        f.rows[0].update(system_drive=True, topology_complete=True, eligible=True, reasons=[], system_authorization=dict(
+            contract='shared_system_readonly_v1', physical_id=system_id, device_ids=[system_id],
+            colocated=True, swap=False, worker_uid=64000, worker_gid=64000,
+            operator_uid=1000, topology_generation='f' * 64))
+        probe = f.runner.plan(grouped, f.rows, f.backend)
+        limits = automatic_limits(grouped, probe)
+        assert limits == (199, 199 * 65536)  # HDD system 7, SSD data 64, NVMe data 128
+        ready = f.runner.plan(replace(grouped, aggregate_iops_limit=limits[0], aggregate_bps_limit=limits[1]),
+                              f.rows, f.backend)
+        assert ready['runnable_devices'] == [r['device_id'] for r in f.rows]
+        assert [r['temperature_policy'] for r in ready['targets']] == [
+            dict(warning_c=45, stop_c=50), dict(warning_c=55, stop_c=60), dict(warning_c=70, stop_c=90),
+        ]
         f.temp=None
         probe=f.runner.plan(config,f.rows,f.backend)
         assert automatic_limits(config,probe) is None # missing monitoring never supplies budgets
@@ -392,4 +422,20 @@ def run_thermal_guided_tui_checks():
                     await app._leave_stage_configuration();await app._leave_stage_configuration()
                     assert app.setup_picker_key == 'stage_configuration_select' and app.query_one('#items').index == 0
                     assert source.read_bytes()==before
+                    for stage in app.run_setup.profile.stages[:2]:
+                        stage.enabled = True
+                        stage.modules.storage_thermal.enabled = True
+                        stage.modules.storage_thermal.access_mode = 'shared_readonly_opt_in'
+                        stage.modules.storage_thermal.budget_mode = 'automatic'
+                        stage.modules.storage_thermal.selection = 'all_internal'
+                    await app._open_stage_override_picker()
+                    await pilot.press('6');await pilot.pause()
+                    assert app.setup_picker_key == 'run_thermal_system_drive'
+                    app.query_one('#items').index = 1
+                    await pilot.press('enter');await pilot.pause()
+                    assert app.setup_picker_key == 'stage_override'
+                    for stage in app.run_setup.profile.stages[:2]:
+                        config = stage_config(stage)
+                        assert config.selection == 'all_internal' and config.system_device_ids == ['wwn:system']
+                    assert source.read_bytes() == before
     asyncio.run(check())
