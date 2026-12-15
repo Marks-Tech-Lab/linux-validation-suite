@@ -330,7 +330,7 @@ def run_thermal_automatic_runner_planning_checks():
                               f.rows, f.backend)
         assert ready['runnable_devices'] == [r['device_id'] for r in f.rows]
         assert [r['temperature_policy'] for r in ready['targets']] == [
-            dict(warning_c=50, stop_c=55), dict(warning_c=60, stop_c=65), dict(warning_c=70, stop_c=90),
+            dict(warning_c=50, stop_c=70), dict(warning_c=60, stop_c=90), dict(warning_c=70, stop_c=90),
         ]
         f.temp=None
         probe=f.runner.plan(config,f.rows,f.backend)

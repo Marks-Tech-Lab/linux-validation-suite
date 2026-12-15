@@ -20,7 +20,7 @@ CEILINGS = {'hdd': (30, 2 * 1024**2), 'ssd': (128, 8 * 1024**2),
             'nvme': (256, 16 * 1024**2)}
 NVME_WARNING_C = 70
 NVME_STOP_C = 90
-SHARED_DATA_TEMPERATURE_DEFAULTS = {'hdd': (50, 55), 'ssd': (60, 65)}
+SHARED_DATA_TEMPERATURE_DEFAULTS = {'hdd': (50, 70), 'ssd': (60, 90)}
 
 def valid_configured_temperature(value):
     if type(value) not in (int, float):
