@@ -125,7 +125,8 @@ class RunnerFixture:
         self.backend=dict(status='available',fio=executable_identity(str(self.fio)),guard=executable_identity(str(self.guard)),reasons=[])
         self.source=dict(source=dict(status='complete',digest='fixture'))
         self.targets=type('Targets',(),{})()
-        self.targets.discover=lambda:deepcopy(self.rows)
+        self.targets.discover=lambda **_:deepcopy(self.rows)
+        self.targets.check_btrfs=lambda row:None  # private regular-file workload fixture
         def open_target(row):
             fd=os.open(self.data,os.O_RDONLY);self.fd_open.append(fd);return fd
         def revalidate(row):
@@ -216,6 +217,36 @@ def run_thermal_monitoring_and_approval_checks():
             return []
         _,result=f.run(configured_fixture(duration_seconds=3),control=control)
         assert result['verdict']=='FAIL' and 'temperature provider' in result['devices'][0]['stop_reason']
+    with tempfile.TemporaryDirectory() as root:
+        f=RunnerFixture(root, count=3)
+        unavailable, monitored, faulted = [r['device_id'] for r in f.rows]
+        readings = {unavailable: dict(status='unavailable', complete=False, value_c=None),
+                    monitored: dict(status='available', complete=True, value_c=40., source='hwmon'),
+                    faulted: dict(status='identity_mismatch', complete=False, value_c=None)}
+        f.runner.temperature = f.runner.temperature_poll = f.runner.temperature_fresh = lambda row: readings[row['device_id']]
+        c=configured_fixture(duration_seconds=3, access_mode='shared_readonly_opt_in',
+                             aggregate_iops_limit=1000, aggregate_bps_limit=64*1024**2)
+        assert f.plan(c)['unmonitored_candidates'] == [unavailable]
+        pending=replace(c, monitoring='approved_unmonitored', unmonitored_approval='pending')
+        assert f.plan(pending)['runnable_devices'] == [monitored]
+        c=approve_unmonitored(pending, [unavailable], 'Explicit fixture acknowledgement')
+        assert f.plan(c)['runnable_devices'] == [unavailable, monitored]
+        def control(jobs):
+            if f.clock.now >= 1.1:
+                readings[monitored] = dict(status='unavailable', complete=False, value_c=None)
+            return []
+        _, result=f.run(c, allow_partial=True, control=control)
+        by_id={row['device_id']: row for row in result['devices']}
+        assert by_id[unavailable]['temperature_status']=='unmonitored'
+        assert by_id[monitored]['safety_stop'] and 'during monitoring' in by_id[monitored]['stop_reason']
+        assert faulted not in by_id
+    with tempfile.TemporaryDirectory() as root:
+        f=RunnerFixture(root);f.temp=None
+        c=configured_fixture(duration_seconds=1)
+        c=approve_unmonitored(replace(c, monitoring='approved_unmonitored', unmonitored_approval='pending'),
+                              [f.rows[0]['device_id']], 'Explicit fixture acknowledgement')
+        f.runner.temperature=lambda row: dict(status='unavailable', complete=False, value_c=75.)
+        assert f.plan(c)['status']=='BLOCKED' and not f.plan(c)['unmonitored_candidates']
 
 
 def run_thermal_cancellation_and_race_checks():

@@ -17,7 +17,6 @@ from Modules.lvs_environment_ui import EnvironmentScreens
 from Modules.lvs_native_helpers import find_c_compiler, native_helper_build_command
 from Modules.lvs_storage_thermal import ThermalConfig, GROUPS
 from Modules.lvs_storage_thermal_runner import ThermalRunner, approve_unmonitored
-from Modules.lvs_storage_thermal_targets import selected
 
 ROOT=Path(__file__).resolve().parent
 
@@ -124,7 +123,7 @@ class ThermalMenu:
                 value=self.number('Override activity percent',0,100,50)
                 self.config=replace(self.config,per_device_percent={**self.config.per_device_percent,rows[index-1]['device_id']:value})
         elif choice=='6':
-            self.ui.write('1. Exclusive inactive-HDD contract (default)\n2. Experimental shared read-only internal data drives\nShared permits kernel/background writes and delayed kernel completion; fio budgets do not cap OS/startup I/O. Required monitoring; system/complex/external paths remain blocked.')
+            self.ui.write('1. Exclusive inactive-HDD contract (default)\n2. Experimental shared read-only internal data drives\nShared permits kernel/background writes and delayed kernel completion. Budgets apply to fio requests. Qualified md, linear LVM and imported ZFS members use the physical provider. System access requires the integrated run workflow.')
             mode=self.ui.ask('Access contract [0 returns]: ').strip()
             if mode=='1':self.config=replace(self.config,access_mode='exclusive')
             elif mode=='2':
@@ -192,10 +191,14 @@ class ThermalMenu:
 
     def _start(self):
         config=self.config
+        plan=self.runner.inspect(config)
+        missing=plan.get('unmonitored_candidates', [])
         if config.monitoring=='approved_unmonitored':
-            ids=[r['device_id'] for r in self.runner.discover(self.config) if selected(r,config)]
-            config=approve_unmonitored(config,ids,'pending operator confirmation')
-        plan=self.runner.inspect(config);self.ui.write('\n'.join(plan_lines(plan)))
+            config=approve_unmonitored(config,missing,'pending operator confirmation')
+            plan=self.runner.inspect(config)
+            if plan.get('unmonitored_candidates', []) != missing:
+                raise ValueError('temperature coverage changed during preview')
+        self.ui.write('\n'.join(plan_lines(plan)))
         if plan['status']!='READY':
             # Persist blocked attempts, with no worker or false execution PASS.
             from Modules.lvs_profile_report_artifacts import atomic_preflight_json
@@ -203,15 +206,17 @@ class ThermalMenu:
             path=self.output_root/f'Storage_Thermal_Assist_Blocked_{uuid4().hex[:8]}'/'effective_preflight.json'
             atomic_preflight_json(path,plan)
             self.results('No workload started',['Resolve the listed blockers, then preview again.',f'Readiness saved: {path}'],json.dumps(plan,indent=2));return
-        note=('Unmonitored operation: no verified thermal margins; approval is for this exact duration/selection only.\n'
-              if config.monitoring=='approved_unmonitored' else '')
+        note=(f"Unmonitored drives for {config.duration_seconds} seconds: {', '.join(missing)}. "
+              'LVS cannot enforce a temperature stop on these drives while telemetry is unavailable.\n'
+              if config.monitoring=='approved_unmonitored' and missing else '')
         if not self.ui.confirm(note+'Run only the listed eligible drives; blocked devices will not execute. No workload write requests or permission changes. Shared opt-in permits background/induced kernel writes and delayed read completion; fio limits do not bound initialization or OS traffic.',
                                'Start the displayed read-only workload'):
             return
         if config.monitoring=='approved_unmonitored':
-            config=approve_unmonitored(config,plan['selected_devices'],'operator explicitly approved this standalone run')
+            config=approve_unmonitored(config,missing,'operator explicitly approved this standalone run')
             updated=self.runner.inspect(config)
             if (updated['runnable_devices']!=plan['runnable_devices']
+                    or updated.get('unmonitored_candidates', []) != missing
                     or [r['identity'] for r in updated['targets']] != [r['identity'] for r in plan['targets']]):
                 raise ValueError('drive selection/identity changed during confirmation; preview again')
             plan=updated

@@ -42,9 +42,7 @@ def configuration(value):
     from .lvs_storage_thermal import ThermalConfig
     require(type(value) is dict,'configuration must be an object')
     require(set(value)=={f.name for f in fields(ThermalConfig)},'complete configuration with no extra fields required')
-    result=ThermalConfig(**value)
-    require(result.monitoring=='required','installed integration requires reliable temperature monitoring')
-    return result
+    return ThermalConfig(**value)
 
 
 from .lvs_storage_thermal_system import TRANSIENT_MODE, owned_path

@@ -43,6 +43,7 @@ def fixture(out,count,mode,scenario):
     rows=[dict(device_id='simulation-'+str(i+1),identity=dict(device_id='simulation-'+str(i+1),major=0,minor=i,size_bytes=65536,logical_sector=512,path=str(corpus)),model='SIMULATED PRIVATE FILE',transport='synthetic',drive_class='hdd',internal=True,excluded_automatic=False,system_drive=False,eligible=True,reasons=[],sensors=[]) for i in range(count)]
     class Targets:
      def discover(self,**kw):return deepcopy(rows)
+     def check_btrfs(self,row):pass  # private regular-file workload fixture
      def open(self,row):return os.open(corpus,os.O_RDONLY|os.O_CLOEXEC)
      def revalidate(self,row):return row
      def output_safe(self,path,records):Path(path).absolute().relative_to(out.absolute())

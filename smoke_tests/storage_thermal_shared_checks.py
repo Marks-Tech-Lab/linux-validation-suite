@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import stat
 import struct
 import subprocess
 import tempfile
@@ -25,7 +26,7 @@ def shared(**kwargs):
 def run_shared_contract_checks():
     assert ThermalConfig().access_mode=='exclusive'
     rejects(lambda:ThermalConfig(access_mode='shared_readonly_opt_in'))
-    rejects(lambda:shared(monitoring='approved_unmonitored',unmonitored_approval='not allowed'))
+    rejects(lambda:shared(monitoring='approved_unmonitored'))
     rejects(lambda:replace(shared(),aggregate_iops_limit=True))
     assert [pilot_rate(shared(),'one',c)['effective_iops'] for c in ('hdd','ssd','nvme')]==[15,64,128]
     assert pilot_rate(shared(),'one','hdd',system=True)['effective_iops']==7
@@ -75,6 +76,7 @@ def run_shared_topology_checks():
             (f.root/'btrfs/uuid/devices/sdb').mkdir()
             rows=f.resolver.discover(access_mode='shared_readonly_opt_in')
             assert not next(r for r in rows if r['identity']['name']=='sda')['eligible']
+            assert next(r for r in rows if r['identity']['name']=='sdc')['eligible']
             (f.root/'btrfs/uuid/devices/sdb').rmdir()
             (f.proc/'self/mountinfo').write_text('1 0 8:0 / / rw - ext4 /dev/sda rw\n')
             rows=f.resolver.discover(access_mode='shared_readonly_opt_in');assert not next(r for r in rows if r['identity']['name']=='sda')['eligible']
@@ -85,6 +87,118 @@ def run_shared_topology_checks():
             assert not next(r for r in f.resolver.discover(access_mode='shared_readonly_opt_in') if r['transport']=='nvme')['eligible']
             second.rmdir();(controller/'transport').write_text('tcp')
             assert not next(r for r in f.resolver.discover(access_mode='shared_readonly_opt_in') if r['transport']=='nvme')['eligible']
+            (controller/'transport').write_text('pcie')
+            iterdir = Path.iterdir
+            def disappearing(path):
+                if path == controller:
+                    raise FileNotFoundError(path)
+                return iterdir(path)
+            with patch.object(Path, 'iterdir', disappearing):
+                rows = {r['identity']['name']:r for r in f.resolver.discover(access_mode='shared_readonly_opt_in')}
+                assert rows['sda']['eligible'] and rows['sda']['topology_complete']
+                assert not rows['nvme0n1']['eligible']
+                assert 'NVMe controller enumeration failed for this target' in rows['nvme0n1']['reasons']
+                (f.proc/'self/mountinfo').write_text('1 0 0:12 / / rw - zfs pool/root rw\n')
+                rows = f.resolver.discover(access_mode='shared_readonly_opt_in')
+                assert all(not r['eligible'] and not r['topology_complete'] for r in rows)
+                assert any('physical ancestry' in reason for reason in rows[0]['reasons'])
+
+
+def run_offline_btrfs_membership_checks():
+    from Modules.lvs_storage_thermal_btrfs import (
+        MAGIC, SUPER_OFFSETS, SUPER_SIZE, _crc32c, probe_endpoint, verify_membership,
+    )
+
+    def superblock(count, offset=SUPER_OFFSETS[0]):
+        data = bytearray(SUPER_SIZE)
+        data[0x20:0x30] = bytes(range(16))
+        struct.pack_into('<Q', data, 0x30, offset)
+        data[0x40:0x48] = MAGIC
+        struct.pack_into('<Q', data, 0x88, count)
+        data[:4] = _crc32c(data[0x20:])
+        return data
+
+    assert _crc32c(b'123456789') == bytes.fromhex('839206e3')
+    first, mirror, _ = SUPER_OFFSETS
+    blank = bytes(SUPER_SIZE)
+    blocks = {first: superblock(1), mirror: superblock(1, mirror)}
+    verify_membership(blocks.__getitem__, (first, mirror), expected_btrfs=True)
+    blocks[mirror] = superblock(2, mirror)
+    rejects(lambda: verify_membership(blocks.__getitem__, (first, mirror)))
+    blocks[mirror] = blank
+    blocks[first] = superblock(2)
+    rejects(lambda: verify_membership(blocks.__getitem__, (first,), expected_btrfs=False))
+    blocks[first] = superblock(1)
+    blocks[first][0x88] = 0  # Corruption can never clear an otherwise known signature.
+    rejects(lambda: verify_membership(blocks.__getitem__, (first,), expected_btrfs=True))
+    blocks[first] = blank
+    verify_membership(blocks.__getitem__, (first,))
+    rejects(lambda: verify_membership(blocks.__getitem__, (first,), expected_btrfs=True))
+
+    with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as worker_dir:
+        f = TopologyFixture(directory)
+        disk = f.disk()
+        (disk/'wwid').write_text('BTRFS-FIXTURE')
+        (f.disk('sdb', serial='UNRELATED')/'wwid').write_text('UNRELATED')
+        part = disk/'sda1'
+        part.mkdir()
+        for key,value in {'partition':'1','start':'2048','size':'65536','dev':'8:9'}.items():
+            (part/key).write_text(value)
+        (part/'holders').mkdir()
+        (f.sys/'sda1').symlink_to(part)
+        worker = RunnerFixture(worker_dir)
+        worker.runner.targets = f.resolver
+        superblocks = {'sda1': superblock(2)}
+        def read_fixture(path, _device, _size, *, expected_btrfs):
+            verify_membership(lambda _: superblocks.get(path.name, blank), (first,),
+                              expected_btrfs=expected_btrfs)
+        config = shared()
+        with patch('Modules.lvs_storage_thermal_targets.Path.exists', autospec=True,
+                   side_effect=lambda p: False if str(p) in ('/.dockerenv','/run/.containerenv') else os.path.exists(p)), \
+             patch('Modules.lvs_storage_thermal_targets.block_signature', return_value={}), \
+             patch('Modules.lvs_storage_thermal_btrfs.probe_endpoint', side_effect=read_fixture) as probe:
+            rows = f.resolver.discover(access_mode=config.access_mode)
+            probe.assert_not_called()
+            plan = worker.runner.plan(config, rows, worker.backend)
+            assert plan['status'] == 'READY' and plan['partial_coverage']
+            assert plan['blocked_devices'] == ['wwn:btrfs-fixture']
+            assert plan['runnable_devices'] == ['wwn:unrelated']
+            assert 'multi-device Btrfs member' in ' '.join(plan['targets'][0]['reasons'])
+            assert [call.args[0].name for call in probe.call_args_list] == ['sda','sda1','sdb']
+            superblocks['sda1'] = superblock(1)
+            assert not worker.runner.plan(config, rows, worker.backend)['blocked_devices']
+            (f.udev/'b8:9').write_text('E:ID_FS_TYPE=btrfs\n')
+            superblocks['sda1'] = blank
+            assert worker.runner.plan(config, rows, worker.backend)['blocked_devices'] == ['wwn:btrfs-fixture']
+            # A member can span the whole disk as well as a visible partition.
+            superblocks = {'sdb': superblock(2), 'sda1': superblock(1)}
+            assert worker.runner.plan(config, rows, worker.backend)['blocked_devices'] == ['wwn:unrelated']
+            probe.reset_mock()
+            individual = replace(config, selection='individual', device_ids=['wwn:btrfs-fixture'])
+            assert worker.runner.plan(individual, rows, worker.backend)['runnable_devices'] == ['wwn:btrfs-fixture']
+            assert [call.args[0].name for call in probe.call_args_list] == ['sda','sda1']
+
+    # Real aligned reads on a private regular file through a synthetic block endpoint.
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory)/'private-member'
+        with path.open('wb') as stream:
+            stream.seek(first)
+            stream.write(superblock(1))
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECT)
+        original = os.fstat(fd)
+        device = os.makedev(8, 9)
+        endpoint = type('Block', (), dict(st_mode=stat.S_IFBLK, st_rdev=device,
+                                          st_dev=original.st_dev, st_ino=original.st_ino))()
+        ioctl = [struct.pack('Q', original.st_size), struct.pack('I', 512)]
+        with (patch.object(Path, 'lstat', return_value=endpoint),
+              patch('Modules.lvs_storage_thermal_btrfs.os.open', return_value=fd) as opener,
+              patch('Modules.lvs_storage_thermal_btrfs.os.fstat', return_value=endpoint),
+              patch('Modules.lvs_storage_thermal_btrfs.fcntl.ioctl', side_effect=ioctl)):
+            probe_endpoint(path, device, original.st_size, expected_btrfs=True)
+            flags = opener.call_args.args[1]
+            assert flags & os.O_ACCMODE == os.O_RDONLY
+            assert flags & os.O_DIRECT and flags & os.O_NOFOLLOW and flags & os.O_CLOEXEC
+        rejects(lambda: os.fstat(fd))
 
 
 def run_shared_descriptor_checks():

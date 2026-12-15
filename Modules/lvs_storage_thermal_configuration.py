@@ -32,7 +32,8 @@ def drive_label(row):
 def can_request_system_drive(row):
     return (row is not None and row.get('system_drive') is True and row.get('internal')
             and row['device_id'].startswith(('wwn:', 'serial:'))
-            and (row.get('topology_complete') or row.get('mount_namespace_unverified_only')))
+            and (row.get('topology_complete') or row.get('mount_namespace_unverified_only')
+                 or row.get('privileged_topology_pending')))
 
 
 def shared_run_stages(profile):
@@ -155,7 +156,8 @@ def help_text(section='thermal'):
             'execution requires an effective emergency stop, foreground authorization and final readiness review. '
             'System drives are excluded by default. In run overrides, choose one system drive individually to allow '
             'shared reads and co-location of LVS records. Disk-backed swap on the selected drive blocks readiness. '
-            'Required temperature monitoring cannot be disabled. '
+            'Monitoring is required whenever available. Review and run can authorize bounded activity on specifically listed drives '
+            'with unavailable telemetry. '
             'Drive-picker selection requests access. Privileged readiness must verify system-drive eligibility before execution. '
             'Private authorization is never saved.')
 

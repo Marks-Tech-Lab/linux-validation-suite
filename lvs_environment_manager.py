@@ -816,6 +816,9 @@ class EnvironmentManager:
             self.screens.write('Full approval and promotion instructions: build/thermal-runtime/approval.json')
         else:
             self.screens.write(value.get('reason', ''));self.screens.write(value.get('action', ''))
+            smartctl = value.get('dependencies', {}).get('smartctl', {})
+            if smartctl.get('detail'):
+                self.screens.write(smartctl['detail'])
         return value
 
     def diagnostics(self):

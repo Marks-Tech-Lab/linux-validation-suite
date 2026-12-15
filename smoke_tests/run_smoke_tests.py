@@ -36,7 +36,7 @@ from smoke_tests.environment_ui_checks import (
     run_environment_ui_details_upgrade_checks, run_environment_ui_real_terminal_checks,
 )
 from smoke_tests.storage_thermal_crypt_checks import (run_overlay_layer_syntax_checks, run_ostree_boot_record_checks, run_bazzite_composefs_topology_checks, run_crypt_system_submount_checks, run_crypt_kernel_status_checks, run_crypt_topology_checks, run_crypt_atomic_overlay_checks, run_thermal_deployment_checks)
-from smoke_tests.storage_thermal_shared_checks import (run_shared_contract_checks, run_shared_topology_checks, run_shared_descriptor_checks, run_shared_supervisor_checks, run_shared_owned_stage_checks, run_shared_interactive_checks, run_shared_vm_evidence_checks)
+from smoke_tests.storage_thermal_shared_checks import (run_offline_btrfs_membership_checks, run_shared_contract_checks, run_shared_topology_checks, run_shared_descriptor_checks, run_shared_supervisor_checks, run_shared_owned_stage_checks, run_shared_interactive_checks, run_shared_vm_evidence_checks)
 from smoke_tests.storage_thermal_installation_checks import run_thermal_install_transaction_checks,run_thermal_install_input_checks,run_thermal_install_readiness_checks,run_thermal_install_maintenance_checks
 from smoke_tests.storage_thermal_system_checks import run_system_authorization_checks, run_system_topology_checks, run_system_budget_checks, run_system_confidentiality_policy_checks, run_system_evidence_checks
 from smoke_tests.storage_thermal_only_checks import run_thermal_only_preflight_checks, run_thermal_only_lifecycle_checks, run_thermal_only_service_checks, run_thermal_only_verdict_checks
@@ -58,6 +58,8 @@ from smoke_tests.storage_thermal_foundation_checks import (
     run_storage_thermal_native_guard_checks, run_storage_thermal_descriptor_binding_checks,
 )
 from smoke_tests.storage_thermal_emergency_policy_checks import run_generic_emergency_policy_checks
+from smoke_tests.storage_thermal_smart_checks import run_thermal_smart_checks
+from smoke_tests.storage_thermal_stack_checks import run_thermal_stack_checks
 from smoke_tests.storage_thermal_runner_checks import (
     run_thermal_target_discovery_checks, run_thermal_exclusive_open_checks,
     run_thermal_supervisor_completion_checks, run_thermal_monitoring_and_approval_checks,
@@ -29878,6 +29880,7 @@ def main() -> int:
         run_shared_owned_stage_checks,
         run_shared_contract_checks,
         run_shared_topology_checks,
+        run_offline_btrfs_membership_checks,
         run_shared_descriptor_checks,
         run_shared_supervisor_checks,
         run_thermal_only_preflight_checks,
@@ -29910,6 +29913,8 @@ def main() -> int:
         run_thermal_exclusive_open_checks,
         run_thermal_supervisor_completion_checks,
         run_thermal_monitoring_and_approval_checks,
+        run_thermal_smart_checks,
+        run_thermal_stack_checks,
         run_generic_emergency_policy_checks,
         run_thermal_cancellation_and_race_checks,
         run_thermal_persistence_and_ui_checks,

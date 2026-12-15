@@ -1,20 +1,16 @@
-# Experimental shared read-only Thermal Assist for internal data drives
+# Shared read-only Thermal Assist for internal drives
 
-The operator's revised objective prioritizes ordinary internal non-system data
-HDDs and SSDs, mounted or unmounted, before physical screening, system drives,
-complex stacks and explicitly selected external devices. Default automatic
-production eligibility is **not** promoted by this implementation. The existing
-exclusive inactive-HDD path remains the default and retains its mutation stops.
-No seven-profile/41-stage JSON or primary workload/verdict setting is changed.
+Seven production profiles use shared read-only Thermal Assist across 41 stages.
+They select eligible internal data drives automatically and allow explicit
+run-local system-drive authorization. Other profiles keep their configured
+access provider. The legacy exclusive inactive-HDD path retains its mutation stops.
 
 ## Explicit contract and status
 
-`access_mode="shared_readonly_opt_in"` is a separately named experimental access
-contract. It is implemented in the existing resolver/supervisor; there is no new
-I/O engine, guard mode, filesystem worker, writable file or arbitrary fio command.
-Both standalone and profile-stage configuration use the same validated fields.
-Shared mode requires explicit aggregate IOPS and byte/s budgets and reliable
-monitoring. There is no unmonitored shared fallback in this first milestone.
+`access_mode="shared_readonly_opt_in"` uses the same fixed guarded physical reads
+in standalone and profile execution. Shared mode requires aggregate IOPS and
+byte/s budgets. Monitoring is the default. An operator can acknowledge genuinely
+unavailable telemetry for exact eligible drives and bounded stages at run review.
 
 The previous [raw-access NO-GO](storage_thermal_active_access_research.md) and
 [existing-file NO-GO](storage_thermal_file_access_research.md) remain historical
@@ -36,7 +32,8 @@ all device I/O, other applications, kernel writeback or initialization.** Startu
 is staggered by one second in shared mode. Resource/FD safety reserves remain
 independent from device-class rate ceilings. No CPU reservation is added.
 Shared completion is always WARN / COMPLETED_WITH_WARNINGS, even when all intended
-reads complete. Heating, hardware safety and physical acceptance remain unproven.
+reads complete. The scoped data and system-drive witnesses are archived with
+v0.5.4-alpha. The enterprise witness is tracked in the v0.5.5-alpha readiness notes.
 
 ## Implemented selection and remaining restrictions
 
@@ -46,12 +43,14 @@ reads complete. Heating, hardware safety and physical acceptance remain unproven
 | Mounted internal SATA/SAS HDD data drive | Blocked | Software path available |
 | Internal SATA/SAS SSD data drive, mounted/unmounted | Blocked | Software path available |
 | Local PCIe NVMe SSD, one namespace/controller, data-only | Blocked | Software path available |
-| Single-device conventional filesystem, including single-device Btrfs | Mounted excluded | Filesystem name alone does not exclude; physical mapping must resolve |
+| Single-device conventional filesystem, including single-device Btrfs | Mounted excluded | Filesystem name alone does not exclude; physical mapping and membership must resolve |
 | Root/boot/system/swap drive | Blocked | Explicit experimental system authorization and co-location qualification; see [system contract](storage_thermal_system_access.md) |
-| RAID/ZFS/LVM/multipath, multi-device filesystem | Blocked | Blocked or unresolved: separate ownership/mapping/controller qualification required |
+| Linux software RAID, linear LVM, and imported ZFS | Blocked | Qualified physical members are eligible when the kernel and ZFS prove complete local ancestry and ownership |
+| Multipath and multi-device Btrfs | Blocked | Excluded pending separate ownership and admission support |
 | NVMe fabrics, multiple namespaces, virtual/controller RAID volume | Blocked | Blocked: local independent physical-drive budgeting not established |
 | External/USB | Excluded | Still blocked; future explicit external opt-in is a roadmap requirement |
-| Missing identity, permissions, sensor/threshold, direct-I/O capability or backend | Blocked | Blocked with exact reasons; no weaker access fallback |
+| Missing identity, permissions, direct-I/O capability or backend | Blocked | Blocked with exact reasons |
+| Genuinely unavailable temperature telemetry | Explicit bounded acknowledgment | Explicit run-local acknowledgment after privileged discovery |
 
 Conventional directly backed LUKS mappings are covered by the [encrypted-data qualification and deployment workflow](storage_thermal_encrypted_deployment.md).
 
@@ -67,6 +66,75 @@ traffic is never presented as proven physical-member activity. The resolver uses
 existing mount/Btrfs/sysfs topology; it does not scan personal files or write
 workload data. Reading a selected physical device still requires operator
 permission to read its contents; contents are not retained in reports.
+
+### Filesystem and attachment compatibility
+
+The fixture-verified path accepts an eligible blank or initialized device,
+partitioned or unpartitioned, and formatted or unformatted. The guarded
+workload addresses the whole block endpoint with direct read-only I/O. No
+partition table, filesystem creation, mount, or filesystem writes on the
+target are required. An uninitialized device still needs an addressable block
+endpoint with valid geometry. Shared mode supports mounted conventional
+single-device filesystems, including ext4, XFS, NTFS3 and single-device Btrfs,
+and qualified one-to-one LUKS mappings. LVS logs and recovery records use a
+separate control filesystem or the explicitly authorized system-drive
+co-location path.
+
+Classification follows the kernel's transport and media evidence. M.2 SATA,
+PCIe AHCI SSDs and drives on PCIe SATA controllers qualify through direct
+ATA ancestry. SAS HBAs must expose a direct addressed end device. Local PCIe
+NVMe uses the single-namespace controller path across supported M.2, U.2 and
+add-in-card devices. These are fixture and software-path findings. Actual
+eligibility also requires stable identity and direct I/O. A connector, adapter label or SSD form factor does
+not select the temperature policy.
+
+Before readiness accepts a selected endpoint, LVS reads only the standard
+conventional Btrfs superblock locations from that disk, its exposed
+partitions, and qualified open LUKS, md and LVM endpoints. These bounded read-only
+metadata probes can wake a drive and do not contribute to the guarded
+workload counts. The passive drive picker performs no such reads. A
+superblock that declares additional members blocks that physical drive
+even if its peers are absent and the filesystem has never been mounted.
+Unavailable, damaged or conflicting membership evidence is also
+ineligible. Zoned layouts and recognized unopened LUKS containers lack
+membership proof. The check does not mount a filesystem, register a
+Btrfs device, or retain superblock contents. [Btrfs on-disk format](https://btrfs.readthedocs.io/en/stable/dev/On-disk-format.html)
+
+### Linux software RAID, LVM and ZFS
+
+- Linux md uses reciprocal kernel membership, known native metadata and complete
+  member roles. Redundant arrays must be healthy and idle. Unmounted assembled
+  arrays use the same proof. Recognized inactive members and external metadata
+  formats are excluded. [Linux md sysfs](https://docs.kernel.org/admin-guide/md.html)
+- LVM uses reciprocal kernel ancestry and live, key-free device-mapper status
+  for active linear mappings. Unmounted active mappings use the same proof.
+  Inactive signatures, thin, cache, snapshot and device-mapper RAID targets are
+  excluded. Linear segments and supported nested holders contribute to the same
+  ancestry proof.
+- OpenZFS uses structured status, imported pool names from the running kernel,
+  and matching device label GUIDs. Mounted and unmounted imported datasets use
+  the same pool ownership proof. Exported signatures and members of unhealthy
+  pools or pools undergoing maintenance are excluded. An imported pool whose
+  physical ancestry cannot be resolved blocks host admission.
+  [OpenZFS status](https://openzfs.github.io/openzfs-docs/man/v2.4/8/zpool-status.8.html)
+
+Each eligible whole physical endpoint gets one worker and one drive budget.
+A physical disk backing several partitions, arrays, volumes, or pools contributes
+once. Read evidence identifies that physical endpoint. Qualification of logical
+array or filesystem throughput requires a separate workload and attribution model.
+
+### Future compatibility extensions
+
+| Stack | New work required |
+| --- | --- |
+| Hardware RAID | Establish member identity, per-disk telemetry and provable I/O attribution through the controller. Existing guards can be reused for individually addressable, qualified members. |
+| Additional md/LVM/ZFS layouts | Extend ownership proof for external md metadata, non-linear device-mapper targets, and ZFS layouts whose leaf endpoints cannot yet be established. Proven physical endpoints can reuse the guard. |
+| Multi-device Btrfs | Add a qualified multi-device ownership and admission provider. Detection and exclusion already cover visible members of conventional unmounted and incomplete layouts. |
+| Multi-namespace NVMe | Add controller-wide identity, shared rate and temperature budgets, and controller-level exclusion across namespaces. The guarded read workload can be reused after admission. |
+
+Known unsupported devices are excluded individually when host ancestry is
+resolved. An unreadable NVMe controller enumeration also blocks its target
+only. Unknown mount, system or swap ancestry still blocks execution globally.
 
 ## Descriptor, ownership and evidence boundaries
 
@@ -114,8 +182,9 @@ critical temperatures, memory pressure and I/O errors retain their existing stop
 
 Only disposable-VM workloads are permitted by the integration fixture. Obtain separate approval
 for the specific hardware and limits before using these commands on real drives.
-Example configuration for one internal data drive (replace ID and set appropriate
-model-specific temperature limits; null relies on a valid reported critical limit):
+Example configuration for one internal data drive. Replace the ID with the
+approved drive. Null selects the configurable policy default for the media
+class. Use lower settings where hardware requires them.
 
 ```json
 {

@@ -5,13 +5,13 @@ consent. Only unmonitored execution needs an ephemeral run-local approval.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict, replace
 from contextlib import contextmanager
 import array
 import ctypes
 import errno
 import fcntl
-import hashlib
 import json
 import math
 import select
@@ -30,6 +30,10 @@ from .lvs_storage_thermal import ThermalConfig, GROUPS, canonical_lease_identity
 from .lvs_storage_thermal_runner import ThermalRunner, approve_unmonitored, group_gone, worker_launch_spacing
 from .lvs_profile_report_artifacts import atomic_preflight_json
 from .lvs_storage_thermal_results import normalize, not_run, error_result
+from .lvs_storage_thermal_consent import (
+    approve_coverage, consent_decided, consent_requests, consent_text, consent_valid, decision_key,
+    effective_monitoring_plan, record_unmonitored_decision, schedule_scope,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 RECOVERY_MARKER = ROOT/'build/storage_thermal_recovery_required.json'
@@ -151,7 +155,10 @@ def preview(stage, runner=None):
             # child needs the run-local bounded consent before recreating this.
             from .lvs_storage_thermal_targets import selected
             rows = runner.targets.discover()
-            ids = [r['device_id'] for r in rows if selected(r,config)]
+            probe = inspect_stage(runner, replace(config, monitoring='required', unmonitored_approval=''))
+            ids = probe.get('unmonitored_candidates')
+            if ids is None:
+                ids = [r['device_id'] for r in rows if selected(r,config)]
             config = approve_unmonitored(config, ids, 'preview only; explicit bounded session consent still required')
         result = inspect_stage(runner,config)
     except (OSError, ValueError, RuntimeError) as exc:
@@ -164,80 +171,14 @@ def preview(stage, runner=None):
     return result
 
 
-def decision_key(plan):
-    """Include safety/coverage, not volatile sensor readings or memory headroom.
-
-    Every material identity, requested setting, blocker and backend change expires
-    consent. A temperature becoming critical changes eligibility/reasons.
-    """
-    configuration = dict(plan['configuration'])
-    configuration['unmonitored_approval'] = ''
-    payload = dict(configuration=configuration, status=plan['status'], schedule_scope=plan.get('schedule_scope'),
-                   devices=[{k:d.get(k) for k in ('device_id','identity','selected','state','system_drive','reasons','rate','system_authorization')}
-                            for d in plan.get('devices',[]) if d.get('selected')],
-                   backend=plan.get('backend'),source=(plan.get('source_provenance') or {}).get('source'), reasons=plan.get('reasons',[]),
-                   monitoring=[dict(device_id=r['device_id'], sensors=r.get('sensors',[]), policy=r.get('temperature_policy'),
-                      complete=r.get('initial_temperature',{}).get('complete'))
-                      for r in plan.get('targets',[])])
-    return hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
-
-
-def schedule_scope(profile):
-    stages = [dict(stage_id=s.id, enabled=s.enabled, duration_seconds=s.duration_seconds,
-                   thermal=asdict(s.modules.storage_thermal)) for s in profile.stages]
-    return hashlib.sha256(json.dumps(stages,sort_keys=True).encode()).hexdigest()
-
-
-def consent_requests(report, profile):
-    consents = getattr(profile, '_thermal_consents', {})
-    return [p['storage_thermal'] for p in report.get('plan',[]) if p.get('enabled') and p.get('storage_thermal')
-            and p['storage_thermal'].get('requires_consent')
-            and not consent_decided(p['storage_thermal'], consents)]
-
-
-def consent_valid(plan, consents):
-    record = consents.get(decision_key(plan), {})
-    return record.get('expires_unix',0) > time.time() and record.get('approved') is True
-
-
-def consent_decided(plan, consents):
-    record = consents.get(decision_key(plan), {})
-    return record.get('expires_unix',0) > time.time() and type(record.get('approved')) is bool
-
-
-def consent_text(plans):
-    lines = ['Explicit approval is needed only for the requested unmonitored Thermal Assist activity.',
-        f"Scope: {len(plans)} stage(s), {sum(p['configuration']['duration_seconds'] for p in plans)} seconds total."]
-    for plan in {decision_key(p):p for p in plans}.values():
-        c=plan['configuration']
-        lines.append(f"{c['duration_seconds']}s per stage; {c['selection']}; {c['intensity_percent']}% ordinary / {c['system_intensity_percent']}% system; {c['monitoring']}")
-        lines.append(f"Eligible: {plan.get('runnable_devices',[])}; excluded: {plan.get('blocked_devices',[])}")
-    lines.append('No measured thermal safety is claimed. Approval covers this exact bounded schedule, not later or longer runs.')
-    lines.append('You may continue primary validation without unmonitored Thermal Assist; it is non-gating.')
-    return '\n'.join(lines)
-
-
-def record_unmonitored_decision(profile, plans, approved):
-    duration = sum(int(s.duration_seconds or 0) for s in profile.stages if s.enabled)
-    records = getattr(profile, '_thermal_consents', {}).copy()
-    for plan in plans:
-        if plan['configuration']['monitoring']!='approved_unmonitored':
-            continue
-        plan['schedule_scope'] = schedule_scope(profile)
-        records[decision_key(plan)] = dict(approved=bool(approved), expires_unix=time.time()+duration+600,
-            scope='exact_stage_requested_unmonitored_duration', unmonitored=bool(approved))
-    profile._thermal_consents = records
-
-
-def approve_coverage(profile, plans):
-    """Compatibility name for the uncommitted UI adapter; unmonitored scope only."""
-    record_unmonitored_decision(profile, plans, True)
-
-
 def apply_profile_decisions(profile, plans):
     for item in plans:
         thermal = item.get('storage_thermal')
         if not thermal:continue
+        effective = effective_monitoring_plan(profile, thermal)
+        if effective is not thermal:
+            thermal.clear()
+            thermal.update(deepcopy(effective))
         thermal['schedule_scope'] = schedule_scope(profile)
         thermal['coverage_consent'] = getattr(profile, '_thermal_consents', {}).get(decision_key(thermal))
         thermal['execution_permitted'] = thermal['status']=='READY' and (
@@ -670,6 +611,8 @@ class LeaseTargets:
     def __getattr__(self,key):return getattr(self.targets,key)
     def discover(self,**kwargs):
         self.lease.check();result=self.targets.discover(**kwargs);self.lease.check();return result
+    def check_btrfs(self,row):
+        self.lease.check();self.targets.check_btrfs(row);self.lease.check()
     def revalidate(self,row):
         self.lease.check();result=self.targets.revalidate(row);self.lease.check();return result
     def output_safe(self,*args):
@@ -1002,6 +945,8 @@ def worker(directory, *, gate=None, lease=None, snapshot=None, snapshot_stats=No
     parent_pid=plan.get('supervisor_parent_pid')
     runner=runtime.runner() if runtime is not None else default_runner()
     saved_runner=(runner.targets,runner.popen,runner.temperature,runner.native_processes,runner.final_revalidator,runner.final_temperature)
+    original_poll = getattr(runner, 'temperature_poll', None)
+    original_fresh = getattr(runner, 'temperature_fresh', None)
     saved_check=lease.check if lease is not None else None
     config=ThermalConfig(**plan['configuration'])
     attempted=False
@@ -1023,13 +968,15 @@ def worker(directory, *, gate=None, lease=None, snapshot=None, snapshot_stats=No
                 raise ValueError('Bounded unmonitored session approval missing/expired')
             if time.time()+config.duration_seconds+10 > consent['expires_unix']:
                 raise ValueError('Stage would exceed bounded unmonitored session deadline')
-            config=approve_unmonitored(config,plan['selected_devices'],'explicit bounded profile session approval')
+            config=approve_unmonitored(config,plan.get('unmonitored_candidates', plan['selected_devices']),
+                                       'explicit bounded profile session approval')
         fresh=inspect_stage(runner,config)
         fresh['schedule_scope'] = plan.get('schedule_scope')
         if runtime is not None:runner.targets.output_safe(runtime.root,[r for r in fresh.get('targets',[]) if r.get('state')=='ready'])
         if decision_key(fresh)!=plan['decision_key']:
             raise ValueError('Storage readiness changed after confirmation; no fallback execution')
-        # No native admission or target descriptor opening before durable intent.
+        # Readiness may inspect fixed read-only metadata. Workload claims and
+        # native admission still require durable execution intent.
         runner.targets.output_safe(Path(plan.get('recovery_marker') or RECOVERY_MARKER).parent,
                                    [r for r in fresh.get('targets',[]) if r.get('state')=='ready'])
         from .lvs_storage_thermal_recovery import RecoveryScope
@@ -1041,7 +988,8 @@ def worker(directory, *, gate=None, lease=None, snapshot=None, snapshot_stats=No
         available=lease.worker_runtime(config, len(fresh['runnable_devices']))
         config=replace(config,duration_seconds=available)
         if config.monitoring=='approved_unmonitored':
-            config=approve_unmonitored(config,plan['selected_devices'],'bounded to remaining approved stage window')
+            config=approve_unmonitored(config,plan.get('unmonitored_candidates', plan['selected_devices']),
+                                       'bounded to remaining approved stage window')
         original_check=lease.check
         def owned_check(*args):
             recovery._authority();return original_check(*args)
@@ -1055,13 +1003,17 @@ def worker(directory, *, gate=None, lease=None, snapshot=None, snapshot_stats=No
         def bounded_temperature(row):
             lease.check()
             return original_temperature(row)
+        def bounded_temperature_poll(row):
+            lease.check()
+            return (original_poll or original_temperature)(row)
         runner.temperature=bounded_temperature
+        runner.temperature_poll=bounded_temperature_poll
         # _finish is reached only after stable owned poll/wait confirms exit.
         # Revocation blocks admission, not read-only post-exit reconciliation.
         def final_revalidate(row):
             recovery._authority();return original_targets.revalidate(row)
         def final_temperature(row):
-            recovery._authority();return original_temperature(row)
+            recovery._authority();return (original_fresh or original_temperature)(row)
         runner.final_revalidator=final_revalidate;runner.final_temperature=final_temperature
         fresh=inspect_stage(runner,config)
         lease.check(1)
@@ -1128,6 +1080,7 @@ def worker(directory, *, gate=None, lease=None, snapshot=None, snapshot_stats=No
                 if recovery is not None:recovery.close()
             finally:
                 runner.targets,runner.popen,runner.temperature,runner.native_processes,runner.final_revalidator,runner.final_temperature=saved_runner
+                runner.temperature_poll=original_poll
                 if lease is not None and saved_check is not None:lease.check=saved_check
     return code
 

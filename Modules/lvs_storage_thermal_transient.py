@@ -207,19 +207,23 @@ def require_fio_version(path):
 def platform_status():
     """Optional dependency diagnostic without preparation, device I/O or sudo."""
     from .lvs_storage_thermal_runtime import on_demand_candidate
+    from .lvs_storage_thermal_smart import smartctl_dependency
+
+    dependencies = {'smartctl': smartctl_dependency()}
     try:
         if not on_demand_candidate():
             raise ValueError('Native systemd with unified cgroups and trusted OS tools is required')
         tools = system_tools()
     except PreparationUnavailable as exc:
-        return dict(status='UNAVAILABLE', ready=False, reason=exc.operator_reason, detail=str(exc),
+        return dict(status='UNAVAILABLE', ready=False, reason=exc.operator_reason, detail=str(exc), dependencies=dependencies,
                     action='Check the Thermal Assist platform requirements in the LVS setup guide.')
     except (OSError, ValueError, RuntimeError) as exc:
         return dict(status='UNAVAILABLE', ready=False, reason='Supported native systemd and trusted OS tools are required.',
+                    dependencies=dependencies,
                     detail=str(exc), action='Normal-user LVS features remain available where supported.')
     reason = ('LVS can prepare bundled fio offline using the native toolchain.' if 'make' in tools
               else 'Native systemd and qualified system fio were detected.')
-    return dict(status='PREREQUISITES_DETECTED', ready=False, reason=reason,
+    return dict(status='PREREQUISITES_DETECTED', ready=False, reason=reason, dependencies=dependencies,
                 action='Enable Thermal Assist in your test. Review and run checks effective readiness.')
 
 

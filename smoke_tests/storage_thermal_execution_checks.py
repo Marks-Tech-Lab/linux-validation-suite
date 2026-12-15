@@ -65,6 +65,69 @@ def run_thermal_execution_preparation_checks():
         try:prepare(profile,manager,lambda:errors.append('prompt'))
         except RuntimeError:errors.append('blocked')
     t=threading.Thread(target=worker);t.start();t.join();assert errors==['blocked']
+    _check_bounded_unmonitored_review()
+
+
+def _check_bounded_unmonitored_review():
+    from Modules.lvs_storage_thermal_execution import readiness_scope, release_preparation, unmonitored_requests
+    from Modules.lvs_storage_thermal_runner import ThermalRunner
+    from Modules.lvs_storage_thermal_stage import apply_profile_decisions, consent_text, decision_key, record_unmonitored_decision
+
+    profile, stage = fixture()
+    module = stage.modules.storage_thermal
+    module.access_mode = 'shared_readonly_opt_in'
+    module.budget_mode = 'automatic'
+    repeated = deepcopy(stage)
+    repeated.id = 's2'
+    disabled = deepcopy(stage)
+    disabled.enabled = False
+    profile.stages.extend([repeated, disabled])
+    monitored, missing, hot, failed = [f'wwn:disk-{name}' for name in ('monitored', 'missing', 'hot', 'failed')]
+    readings = {monitored: dict(value_c=40, complete=True), missing: dict(value_c=None, complete=False, status='unavailable'),
+                hot: dict(value_c=80, complete=False), failed: dict(value_c=None, complete=False, status='error')}
+    rows = [dict(device_id=device, identity=dict(logical_sector=512, path=f'/dev/sd{index}'),
+                 model='Fixture', internal=True, excluded_automatic=False, system_drive=False, eligible=True,
+                 drive_class='hdd', reasons=[], sensors=[], holder_proofs=[], storage_ownership=[])
+            for index, device in enumerate(readings)]
+    manager = Mock()
+    manager.sudo_noninteractive_ready.return_value = True
+    runner = ThermalRunner('/dummy/fio', '/dummy/guard', targets=Mock(), temperature_reader=lambda row: readings[row['device_id']],
+                           source=lambda: {}, budget=lambda: dict(memory_budget=2**30, fd_limit=128))
+    with patch('Modules.lvs_storage_thermal_runtime.inspect', return_value=dict(status='DEFERRED')), \
+         patch('Modules.lvs_storage_thermal_runtime.preview', side_effect=lambda config: runner.plan(config, rows, {'status': 'available'})) as inspect:
+        plans = prepare(profile, manager, None)
+    assert inspect.call_count == 4  # one probe and capped review per variant, reused for identical stages
+    assert len(plans) == 1
+    requests = unmonitored_requests(profile, plans)
+    assert len(requests) == 2 and all(p['unmonitored_candidates'] == [missing] for p in requests)
+    text = consent_text(requests)
+    assert missing in text and monitored not in text and hot not in text and failed not in text
+
+    def evaluated():
+        receipt = profile._thermal_execution_preparation
+        with readiness_scope(profile, receipt):
+            result = [dict(runnable=True, issues=[], storage_thermal=preview(s)) for s in (stage, repeated)]
+        apply_profile_decisions(profile, result)
+        assert all(item['runnable'] and not item['issues'] for item in result)
+        return [item['storage_thermal'] for item in result]
+
+    for approved in (False, True):
+        record_unmonitored_decision(profile, requests, approved)
+        assert not unmonitored_requests(profile, plans)
+        for plan in evaluated():
+            assert plan['execution_permitted']
+            assert plan['runnable_devices'] == ([monitored, missing] if approved else [monitored])
+            assert plan['configuration']['monitoring'] == ('approved_unmonitored' if approved else 'required')
+            if approved:
+                assert plan['auxiliary_prediction'] == 'COMPLETED_WITH_WARNINGS'
+                for field in ('storage_ownership', 'holder_proofs'):
+                    changed = deepcopy(plan)
+                    changed['targets'][1][field] = [{'changed': True}]
+                    assert decision_key(plan) != decision_key(changed)
+    repeated.duration_seconds += 1
+    assert not any(p['execution_permitted'] for p in evaluated())
+    release_preparation(profile)
+    assert not hasattr(profile, '_thermal_consents')
 
 
 def run_thermal_frontend_authorization_checks():

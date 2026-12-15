@@ -34,7 +34,9 @@ class RunSetupReviewLoopMixin:
         from .lvs_run_launch import RunLaunchRequest
         from .lvs_storage_thermal_execution import (
             confirm_system_execution, confirmation_summary, preparation_current, readiness_scope, release_preparation,
+            unmonitored_requests,
         )
+        from .lvs_storage_thermal_stage import consent_text, record_unmonitored_decision
 
         reviewed = None
         while True:
@@ -89,6 +91,15 @@ class RunSetupReviewLoopMixin:
                             reviewed = self.run_launcher.prepare_execution(
                                 RunLaunchRequest.from_setup(setup), privilege_manager=self.privileged_telemetry,
                                 session_only=True, status=print)
+                            requests = unmonitored_requests(profile, reviewed)
+                            if requests:
+                                print(consent_text(requests))
+                                print('1. Approve the listed bounded unmonitored activity\n'
+                                      '2. Continue with eligible monitored drives [default]\n3. Cancel run')
+                                decision = self._input('Choose [2]: ').strip() or '2'
+                                if decision not in {'1', '2'}:
+                                    return None
+                                record_unmonitored_decision(profile, requests, decision == '1')
                             if readiness is not None:
                                 receipt = profile.__dict__.get('_thermal_execution_preparation', {})
                                 with readiness_scope(profile, receipt):

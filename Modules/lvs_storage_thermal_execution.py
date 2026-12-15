@@ -6,6 +6,7 @@ one configuration-bound preparation; passive previews never load a bootstrap.
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
+from dataclasses import replace
 import json
 import signal
 import threading
@@ -31,6 +32,7 @@ def schedule(profile):
 
 def blocked(plan, reason):
     value = deepcopy(plan)
+    value.pop('unmonitored_alternative', None)
     value.update(status='BLOCKED', execution_ready=False, inspection_only=False,
                  preparation_required=False, commands=[], runnable_devices=[])
     value['reasons'] = list(value.get('reasons') or []) + [reason]
@@ -50,6 +52,7 @@ def preparation_failure(plan, error, message):
 def release_preparation(profile):
     """Discard one-use preparation and close liveness only; never certify CLEAN."""
     receipt = profile.__dict__.pop('_thermal_execution_preparation', {})
+    profile.__dict__.pop('_thermal_consents', None)
     if receipt.get('lease') is not None:
         receipt['lease'].close()
 
@@ -59,14 +62,23 @@ def preparation_current(profile, receipt):
     return receipt.get('stages') == schedule(profile) and (lease is None or lease.is_current())
 
 
-def _ready_system_plans(plans):
+def unmonitored_requests(profile, plans):
+    """Return one request set for every enabled stage of the prepared run."""
+    from .lvs_storage_thermal_consent import consent_requests
+    return consent_requests({'plan': [dict(enabled=True, storage_thermal=plans.get(identity))
+                                      for identity in schedule(profile) if identity is not None]}, profile)
+
+
+def _ready_system_plans(profile, plans):
+    from .lvs_storage_thermal_consent import effective_monitoring_plan
+    plans = {key: effective_monitoring_plan(profile, plan) for key, plan in plans.items()}
     return {key: plan for key, plan in plans.items() if plan.get('status') == 'READY'
             and set(plan.get('runnable_devices', ())) & set(plan.get('configuration', {}).get('system_device_ids', ()))}
 
 
 def confirm_system_execution(profile, plans):
     """Record affirmative review of the exact prepared run-local system scope."""
-    system = _ready_system_plans(plans)
+    system = _ready_system_plans(profile, plans)
     if not system:
         return True
     receipt = profile.__dict__.get('_thermal_execution_preparation', {})
@@ -162,13 +174,14 @@ def preparation_text(profile, plans):
 def confirmation_summary(profile, plans):
     """Operator coverage for the existing Review and run confirmation."""
     from .lvs_storage_thermal_configuration import drive_label
+    from .lvs_storage_thermal_consent import effective_monitoring_plan
     groups = {}
     for index, stage in enumerate(profile.stages, 1):
         if stage.enabled and stage.modules.storage_thermal.enabled:
             groups.setdefault(key(stage), []).append(str(index))
     lines = []
     for identity, stages in groups.items():
-        plan = plans.get(identity, {})
+        plan = effective_monitoring_plan(profile, plans.get(identity, {}))
         ready = plan.get('runnable_devices', []) if plan.get('status') == 'READY' and plan.get('execution_ready') else []
         targets = {row['device_id']: row for row in plan.get('targets', [])}
         labels = [drive_label(targets[drive]) if drive in targets else 'Selected drive' for drive in ready]
@@ -182,7 +195,10 @@ def confirmation_summary(profile, plans):
             for drive in ready:
                 policy = targets.get(drive, {}).get('temperature_policy') or {}
                 stop, warning = policy.get('stop_c'), policy.get('warning_c')
-                if stop is not None:
+                unmonitored = drive in plan.get('unmonitored_candidates', ()) and plan.get('requires_consent')
+                if unmonitored:
+                    lines.append(f'  {drive}: approved for this run with unavailable temperature telemetry.')
+                elif stop is not None:
                     warning_text = f'{warning:g} C' if warning is not None else 'unset'
                     lines.append(f'  {drive}: warning {warning_text}, emergency stop {stop:g} C.')
                 if drive in json.loads(identity)['system_device_ids']:
@@ -190,7 +206,7 @@ def confirmation_summary(profile, plans):
                     rate = choice['rate']
                     lines.append(f"  System drive {drive_label(choice)} ({drive}). "
                                  f"Shared read-only at {rate['effective_iops']} IOPS / {rate['effective_bps']} B/s. "
-                                 "LVS logs and recovery records may share the drive. Required temperature monitoring.")
+                                 "LVS logs and recovery records may share the drive.")
         else:
             reason = plan.get('operator_reason')
             if not reason:
@@ -233,6 +249,7 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
     check_cancel()
     if manager is not None:manager.thermal_source_approval=''
     plans = {}
+    resolved = {}
     for stage in profile.stages:
         stage.modules.storage_thermal.__dict__.pop('_resolved_aggregate_limits', None)
     for stage in profile.stages:
@@ -242,11 +259,6 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
                 reason = 'Set an emergency stop temperature in Thermal Assist settings'
                 plans[key(stage)] = dict(blocked(dict(configuration=config.to_dict(), devices=[], targets=[]), reason),
                                          operator_reason=reason, requires_consent=False)
-                continue
-            if session_only and config.monitoring != 'required':
-                reason = 'This helper requires temperature monitoring'
-                plans[key(stage)] = dict(blocked(dict(configuration=config.to_dict()), reason),
-                                         operator_reason=reason)
                 continue
             try:
                 plans[key(stage)] = inspect(config)
@@ -363,6 +375,13 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
         if not stage.enabled or not getattr(stage.modules.storage_thermal, 'enabled', False):
             continue
         identity = key(stage)
+        automatic = stage.modules.storage_thermal.budget_mode == 'automatic'
+        resolution = (identity, automatic)
+        if resolution in resolved:
+            limits = resolved[resolution]
+            if limits is not None:
+                stage.modules.storage_thermal._resolved_aggregate_limits = limits
+            continue
         if plans[identity].get('status') not in {'READY', 'DEFERRED'}:
             continue
         if not authorized:
@@ -374,33 +393,63 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
             continue
         try:
             options = {'expected_runtime': approval, 'generation': lease.generation if lease else None} if session_only else {}
-            plan = execution_readiness(stage_config(stage), **options)
-            if session_only and lease is None and plan.get('status') == 'READY':
-                from .lvs_storage_thermal_transient import Hold
-                lease = Hold(generation=plan['installed_runtime']['generation'], source=approved['source'])
-                profile._thermal_execution_preparation = dict(lease=lease)
-                options['generation'] = lease.generation
+            config = stage_config(stage)
+            requested = (replace(config, monitoring='required', unmonitored_approval='')
+                         if config.monitoring == 'approved_unmonitored' else config)
+            plan = execution_readiness(requested, **options)
             check_cancel()
-            if getattr(stage.modules.storage_thermal, 'budget_mode', 'manual') == 'automatic':
+            alternative = None
+            candidates = plan.get('unmonitored_candidates', ())
+            if candidates:
+                try:
+                    from .lvs_storage_thermal_runner import approve_unmonitored
+                    option = replace(requested, monitoring='approved_unmonitored', unmonitored_approval='pending review')
+                    preview = execution_readiness(approve_unmonitored(option, candidates, 'readiness preview only'), **options)
+                    if automatic:
+                        from .lvs_storage_thermal_configuration import automatic_limits
+                        limits = automatic_limits(option, preview)
+                        if limits is not None:
+                            option = replace(option, aggregate_iops_limit=limits[0], aggregate_bps_limit=limits[1])
+                            preview = execution_readiness(approve_unmonitored(option, candidates, 'readiness preview only'), **options)
+                    if (preview.get('status') == 'READY' and
+                            set(preview.get('unmonitored_candidates', ())) == set(candidates) and
+                            set(candidates) <= set(preview.get('runnable_devices', ())) and
+                            preview.get('installed_runtime') == plan.get('installed_runtime')):
+                        # A preview token conveys no act of operator consent.
+                        preview['configuration']['unmonitored_approval'] = 'pending run-local review'
+                        alternative = dict(preview, execution_ready=True, requires_consent=True)
+                except (OSError, ValueError, RuntimeError):
+                    plan['reasons'] = [*plan.get('reasons', ()), 'Unable to establish bounded readiness for targets without telemetry']
+            check_cancel()
+            limits = None
+            if automatic:
                 from .lvs_storage_thermal_configuration import automatic_limits
-                limits = automatic_limits(stage_config(stage), plan)
+                limits = automatic_limits(requested, plan)
                 if limits is not None:
                     stage.modules.storage_thermal._resolved_aggregate_limits = limits
-                    plan = execution_readiness(stage_config(stage), **options)
+                    requested = replace(requested, aggregate_iops_limit=limits[0], aggregate_bps_limit=limits[1])
+                    plan = execution_readiness(requested, **options)
                 else:
                     plan = blocked(plan, 'Automatic budgets unresolved: no qualified monitored nonzero-rate targets')
                     plan['operator_reason'] = 'Automatic safety limits could not be established'
-                identity = key(stage)
+            if alternative is not None:
+                plan['unmonitored_alternative'] = alternative
+            if session_only and lease is None and (plan.get('status') == 'READY' or alternative is not None):
+                from .lvs_storage_thermal_transient import Hold
+                runtime = (alternative or plan)['installed_runtime']
+                lease = Hold(generation=runtime['generation'], source=approved['source'])
+                profile._thermal_execution_preparation = dict(lease=lease)
+            resolved[resolution] = limits
+            identity = key(stage)
             plans[identity] = plan
             plans[identity]['execution_ready'] = True
-            plans[identity]['requires_consent'] = bool(
-                plans[identity].get('status') == 'READY' and
-                stage_config(stage).monitoring == 'approved_unmonitored')
+            plans[identity]['requires_consent'] = False
         except (OSError, ValueError, RuntimeError) as exc:
             plans[key(stage)] = preparation_failure(plans.get(identity, {}), exc,
                                                     'Thermal Assist readiness could not be verified. Review diagnostics')
     plans = {identity: plans[identity] for identity in schedule(profile) if identity is not None}
-    if authorized and lease is None and any(p.get('status')=='READY'and(p.get('installed_runtime')or{}).get('runtime_mode')=='lvs.thermal.transient.data.v1'for p in plans.values()):
+    ready_plans = [p for plan in plans.values() for p in (plan, plan.get('unmonitored_alternative') or {}) if p.get('status') == 'READY']
+    if authorized and lease is None and any((p.get('installed_runtime') or {}).get('runtime_mode') == 'lvs.thermal.transient.data.v1' for p in ready_plans):
         try:
             from .lvs_storage_thermal_transient import Hold
             lease=Hold()
@@ -408,7 +457,7 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
         except OSError as exc:
             plans = {k: preparation_failure(p, exc, 'Thermal Assist readiness expired. Review diagnostics')
                      for k, p in plans.items()}
-    if lease is not None and not any(p.get('status')=='READY'for p in plans.values()):
+    if lease is not None and not ready_plans:
         lease.close();lease=None  # unavailable storage must not pin an idle root helper
         profile.__dict__.pop('_thermal_execution_preparation', None)
     check_cancel()
@@ -421,7 +470,7 @@ def readiness_scope(profile, receipt, *, execution=False):
     """Use a completed preparation for inspection without taking its hold."""
     plans = receipt.get('plans', {}) if preparation_current(profile, receipt) else {}
     if execution:
-        system = _ready_system_plans(plans)
+        system = _ready_system_plans(profile, plans)
         if system and system != receipt.get('reviewed_system_plans'):
             plans = {key: blocked(plan, 'Review and confirm the selected system-drive plan before running')
                      if key in system else plan for key, plan in plans.items()}

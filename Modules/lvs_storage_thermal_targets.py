@@ -1,8 +1,4 @@
-"""Passive thermal inventory, conservative topology proof, exclusive descriptor handoff.
-
-No SMART/blkid probes, device writes or privilege changes. Active stack providers
-are not implemented; uncertain host topology is a blocker, not an empty set.
-"""
+"""Thermal inventory, authoritative stack ancestry and guarded descriptor handoff."""
 from __future__ import annotations
 
 from collections import Counter
@@ -14,8 +10,9 @@ import re
 import stat
 import struct
 
-from .lvs_storage_thermal_crypt import crypt_status
+from .lvs_storage_thermal_crypt import crypt_status, lvm_status
 from .lvs_storage_thermal_mounts import overlay_layers, composefs_image
+from .lvs_storage_thermal_stacks import block_signature, md_status, zfs_pools
 
 from .lvs_storage_inventory import build_storage_device_entry, clean_storage_value
 from .lvs_storage_benchmark_target import parse_mountinfo, StorageTargetResolver
@@ -26,6 +23,7 @@ from .lvs_telemetry_storage_sources import (
 )
 
 MOUNT_NAMESPACE_UNVERIFIED = 'mount namespace proof unavailable; authorized native-host discovery required'
+ZFS_PRIVILEGE_PENDING = 'imported ZFS membership requires authorized native-host discovery'
 
 
 def text(path: Path, default: str = '') -> str:
@@ -41,9 +39,11 @@ class ThermalTargets:
                  sys_fs_btrfs=Path('/sys/fs/btrfs')):
         self.sys_class, self.dev_root, self.proc, self.udev, self.hwmon = map(Path, (sys_class,dev_root,proc,udev,hwmon))
         self.sys_fs_btrfs=Path(sys_fs_btrfs)
+        self.zfs_ownership = {}
+        self.stack_status_cache = {}
 
     def leaves(self, name: str, seen=()) -> set[str]:
-        if name in seen or not (self.sys_class/name).exists():
+        if len(seen)>=32 or name in seen or not (self.sys_class/name).exists():
             raise ValueError('missing/cyclic block topology')
         node = self.sys_class/name
         if (node/'partition').exists():
@@ -51,7 +51,49 @@ class ThermalTargets:
         children = list((node/'slaves').iterdir())
         if children:
             return set().union(*(self.leaves(c.name, (*seen,name)) for c in children))
+        if name.startswith(('dm-', 'md', 'zd')):
+            raise ValueError('logical block endpoint has no proven physical membership')
         return {name}
+
+    def udev_properties(self, device):
+        return dict(line[2:].split('=',1) for line in text(self.udev/f'b{device}').splitlines()
+                    if line.startswith('E:') and '=' in line)
+
+    def imported_zfs(self, bydev):
+        kstat=self.proc/'spl/kstat/zfs'
+        def pool_names():
+            try:
+                return {entry.name for entry in kstat.iterdir() if entry.is_dir()}
+            except FileNotFoundError:
+                return set()
+        names=pool_names()
+        if not names:
+            return {}
+        if os.geteuid() != 0:
+            raise PermissionError('imported ZFS inventory requires privileged discovery')
+        def identity(path):
+            info=path.stat()
+            key=f'{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}'
+            if not stat.S_ISBLK(info.st_mode) or key not in bydev:
+                raise ValueError('ZFS block member identity unavailable')
+            endpoint=bydev[key]
+            if text(self.sys_class/endpoint/'dev')!=key:
+                raise ValueError('ZFS block member identity changed')
+            return endpoint,key,self.leaves(endpoint)
+        def labels(device):
+            return {k.removeprefix('ID_FS_'):v for k,v in self.udev_properties(device).items()
+                    if k.startswith('ID_FS_')}
+        pools=zfs_pools(names,identity,labels)
+        if names!=pool_names():
+            raise ValueError('ZFS imported pool set changed during discovery')
+        return pools
+
+    @staticmethod
+    def zfs_mount_members(mount, pools):
+        name=mount.source.partition('/')[0].partition('@')[0]
+        if name not in pools:
+            raise ValueError('imported ZFS dataset cannot be bound to physical ancestry')
+        return {leaf for member in pools[name]['members'] for leaf in member['leaves']}
 
     def topology(self) -> tuple[set[str],set[str],list[str]]:
         active, system, problems = set(), set(), []
@@ -59,6 +101,8 @@ class ThermalTargets:
         self.swap_members=set()
         self.topology_generation=None
         self.topology_complete=False
+        self.zfs_ownership={}
+        self.stack_status_cache={}
         try:
             # Refuse known containers; mount visibility plus O_EXCL is required.
             if Path('/.dockerenv').exists() or Path('/run/.containerenv').exists():
@@ -70,12 +114,15 @@ class ThermalTargets:
                 problems.append(MOUNT_NAMESPACE_UNVERIFIED)
             raw_mounts=(self.proc/'self/mountinfo').read_text()
             mounts = parse_mountinfo(raw_mounts)
-            pools=self.proc/'spl/kstat/zfs'
-            if pools.is_dir() and any(p.is_dir() for p in pools.iterdir()):
-                problems.append('active ZFS pool physical membership has no approved provider')
             if not any(str(m.mount_point)=='/' for m in mounts):
                 raise ValueError('root mount is not visible')
             bydev = {text(n/'dev'):n.name for n in self.sys_class.iterdir() if text(n/'dev')}
+            try:
+                self.zfs_ownership=self.imported_zfs(bydev)
+            except (OSError, ValueError, RuntimeError) as error:
+                problems.append(ZFS_PRIVILEGE_PENDING if os.geteuid()!=0 else f'imported ZFS membership unresolved: {error}')
+            active |= {leaf for pool in self.zfs_ownership.values()
+                       for member in pool['members'] for leaf in member['leaves']}
             memory_fs = {'proc','sysfs','devtmpfs','devpts','tmpfs','ramfs','rootfs','cgroup','cgroup2',
                          'securityfs','debugfs','tracefs','pstore','configfs','mqueue','hugetlbfs','fusectl',
                          'bpf','autofs','efivarfs','rpc_pipefs','binfmt_misc','selinuxfs'}
@@ -126,6 +173,8 @@ class ThermalTargets:
                     if len(device_sets)!=1:raise ValueError('Btrfs membership changed during discovery')
                     if len(device_sets[0])!=1:self.complex_mount_members |= members
                     return members
+                if mount.filesystem=='zfs':
+                    return self.zfs_mount_members(mount,self.zfs_ownership)
                 name=bydev.get(mount.major_minor)
                 if name:return self.leaves(name)
                 if mount.filesystem in {'nfs','nfs4','cifs','smb3','9p'}:return set()
@@ -140,10 +189,11 @@ class ThermalTargets:
                 if portal and not is_system:continue
                 try:members=members_for(mount)
                 except (OSError,ValueError,RuntimeError) as error:
+                    if mount.filesystem=='zfs' and ZFS_PRIVILEGE_PENDING in problems:
+                        continue  # privileged readiness must resolve every imported pool and mount
                     problems.append(f'{mount.filesystem} mount {mount.mount_point}: {error}')
                     continue  # retain positive ancestry from every other mount
                 active |= members
-                if len(members)>1:self.complex_mount_members |= members
                 if is_system:system |= members
             swap_text=(self.proc/'swaps').read_text()
             swaps = swap_text.splitlines()
@@ -182,25 +232,84 @@ class ThermalTargets:
         self.topology_complete=not problems
         return active, system, problems
 
-    def shared_holders(self, node: Path) -> list[dict]:
-        """Allow only one-to-one crypt holders directly above this disk/partition."""
-        related=[node]+[c for c in self.sys_class.iterdir() if (c/'partition').exists() and c.resolve().parent==node.resolve()]
-        proofs=[]
-        for base in related:
-            if (base/'slaves').exists() and list((base/'slaves').iterdir()):raise ValueError('aggregated storage dependency')
-            for holder in sorted((base/'holders').iterdir()):
-                mapped=self.sys_class/holder.name
-                slaves=list((mapped/'slaves').iterdir())
-                if (len(slaves)!=1 or slaves[0].name!=base.name or list((mapped/'holders').iterdir())
-                        or not holder.name.startswith('dm-')):
-                    raise ValueError('unsupported or ambiguous storage holder')
-                before=text(mapped/'dm/uuid')
-                proof=crypt_status(mapped)
-                if text(mapped/'dm/uuid')!=before or proof['uuid']!=before:
-                    raise ValueError('crypt mapping changed during discovery')
-                if self.leaves(mapped.name)!={node.name}:raise ValueError('crypt physical ancestry mismatch')
-                proofs.append(dict(mapping=holder.name,backing=base.name,**proof))
-        return proofs
+    @staticmethod
+    def block_partitions(node):
+        return [c for c in sorted(node.resolve(strict=True).iterdir()) if (c/'partition').is_file()]
+
+    def shared_holders(self, node: Path, cache=None) -> list[dict]:
+        """Follow reciprocal kernel ownership from a whole disk through supported stacks."""
+        cache={} if cache is None else cache
+        proofs={}
+        visiting=set()
+        visited=set()
+
+        def links(directory):
+            linked={}
+            for item in sorted(directory.iterdir()):
+                target=item.resolve(strict=True)
+                if not item.is_symlink() or target!=(self.sys_class/item.name).resolve(strict=True):
+                    raise ValueError('block topology link is not kernel-consistent')
+                linked[item.name]=target
+            return linked
+
+        def platform_proof(mapped, slaves):
+            if (mapped/'md').is_dir():
+                return dict(kind='md',**md_status(mapped,slaves))
+            uuid=text(mapped/'dm/uuid')
+            if uuid.startswith('CRYPT-LUKS') and len(slaves)==1:
+                return dict(kind='crypt',**crypt_status(mapped))
+            if uuid.startswith('LVM-') and slaves:
+                return dict(kind='lvm',**lvm_status(mapped))
+            raise ValueError('unsupported or ambiguous storage holder')
+
+        def walk(base, depth):
+            if depth>32 or base.name in visiting:
+                raise ValueError('block ownership graph is cyclic or too deep')
+            if base.name in visited:
+                return
+            visiting.add(base.name)
+            for partition in self.block_partitions(base):
+                walk(partition,depth+1)
+            holders=links(base/'holders')
+            for name,mapped in holders.items():
+                slaves=links(mapped/'slaves')
+                if slaves.get(base.name)!=base or any(links(slave/'holders').get(name)!=mapped for slave in slaves.values()):
+                    raise ValueError('nonreciprocal kernel block ownership')
+                key=(str(mapped),tuple((n,str(p),text(p/'dev')) for n,p in slaves.items()))
+                if key not in cache:
+                    first=platform_proof(mapped,slaves)
+                    if links(mapped/'slaves')!=slaves or first!=platform_proof(mapped,slaves):
+                        raise ValueError('storage ownership changed during discovery')
+                    cache[key]=first
+                if node.name not in self.leaves(name):
+                    raise ValueError('storage holder physical ancestry mismatch')
+                proofs[(name,base.name)]=dict(mapping=name,backing=base.name,
+                                             slaves=[list(entry) for entry in key[1]],**cache[key])
+                walk(mapped,depth+1)
+            if links(base/'holders')!=holders:
+                raise ValueError('storage holder links changed during discovery')
+            visiting.remove(base.name)
+            visited.add(base.name)
+
+        base=node.resolve(strict=True)
+        if links(base/'slaves'):
+            raise ValueError('whole-device target has aggregated storage dependencies')
+        walk(base,0)
+        return [proofs[key] for key in sorted(proofs)]
+
+    def stack_signatures(self, endpoints, holder_proofs, zfs_ownership, *, probe=False):
+        qualified={(p['backing'],p['kind']) for p in holder_proofs}
+        qualified|={(m['endpoint'],'zfs') for p in zfs_ownership for m in p['members'] if p['qualified']}
+        kinds={'linux_raid_member':'md','LVM2_member':'lvm','zfs_member':'zfs'}
+        for endpoint in endpoints:
+            props=self.udev_properties(text(endpoint/'dev'))
+            fs=props.get('ID_FS_TYPE','')
+            if probe and not fs:
+                fs=block_signature(self.dev_root/endpoint.name).get('TYPE','')
+            if 'raid_member' in fs and fs!='linux_raid_member' or fs in ('bcache','mpath','DM_multipath'):
+                yield f'{endpoint.name}: unsupported storage-stack member signature'
+            if fs in kinds and (endpoint.name,kinds[fs]) not in qualified:
+                yield f'{endpoint.name}: {fs} ownership is inactive, exported or unverified'
 
     def sensors(self, node: Path) -> list[dict]:
         result = []
@@ -224,6 +333,57 @@ class ThermalTargets:
                                    association='exact_sysfs_device_ancestor'))
         return result
 
+    def check_btrfs(self, row: dict) -> None:
+        """Inspect selected backing endpoints during authoritative readiness only."""
+        from .lvs_storage_thermal_btrfs import probe_endpoint
+
+        identity = row['identity']
+        disk = self.sys_class / identity['name']
+        proofs=row.get('holder_proofs',())
+        mappings={proof['mapping'] for proof in proofs}
+        open_crypt={proof['backing'] for proof in proofs if proof.get('kind','crypt')=='crypt'}
+
+        def endpoints():
+            root = disk.resolve(strict=True)
+            if str(root) != identity['sysfs']:
+                raise ValueError('physical ancestry changed during Btrfs inspection')
+            if text(disk/'queue/zoned') not in ('', 'none'):
+                raise ValueError('zoned filesystem membership cannot be verified by the conventional Btrfs probe')
+            nodes=[root,*self.block_partitions(root)]
+            for name in sorted(mappings):
+                mapped=(self.sys_class/name).resolve(strict=True)
+                nodes.extend([mapped,*self.block_partitions(mapped)])
+            result = []
+            for node in nodes:
+                major, minor = map(int, (node/'dev').read_text().split(':'))
+                size = int((node/'size').read_text()) * 512
+                start = int((node/'start').read_text()) if (node/'partition').is_file() else None
+                if size <= 0 or (start is not None and start < 0):
+                    raise ValueError('invalid block geometry during Btrfs inspection')
+                fs = next((line.removeprefix('E:ID_FS_TYPE=') for line in
+                           text(self.udev/f'b{major}:{minor}').splitlines()
+                           if line.startswith('E:ID_FS_TYPE=')), '')
+                if fs == 'crypto_LUKS' and node.name not in open_crypt:
+                    raise ValueError('Btrfs membership cannot be checked inside an unopened LUKS device')
+                result.append((node, os.makedev(major, minor), size, fs == 'btrfs', start))
+            if result[0][1:3] != (os.makedev(identity['major'], identity['minor']), identity['size_bytes']):
+                raise ValueError('physical identity or geometry changed during Btrfs inspection')
+            return result
+
+        observed = endpoints()
+        if row.get('access_mode') == 'shared_readonly_opt_in':
+            issues = list(self.stack_signatures([entry[0] for entry in observed], proofs,
+                                                row.get('storage_ownership', ()), probe=True))
+            if issues:
+                raise ValueError('; '.join(issues))
+        for node, device, size, expected_btrfs, _ in observed:
+            try:
+                probe_endpoint(self.dev_root/node.name, device, size, expected_btrfs=expected_btrfs)
+            except (OSError, ValueError) as exc:
+                raise ValueError(f'{node.name}: {exc}') from exc
+        if observed != endpoints() or (mappings and self.shared_holders(disk) != proofs):
+            raise ValueError('partition or storage ancestry changed during Btrfs inspection')
+
     def discover(self, *, access_mode='exclusive') -> list[dict]:
         if access_mode not in ('exclusive','shared_readonly_opt_in'):raise ValueError('unsupported access contract')
         shared=access_mode=='shared_readonly_opt_in'
@@ -233,10 +393,7 @@ class ThermalTargets:
             if (node/'partition').exists():
                 continue  # whole devices displayed; partitions still participate in topology
             name = node.name; canonical = str(node.resolve())
-            dev = text(node/'dev'); props = {}
-            for line in text(self.udev/f'b{dev}').splitlines():
-                if line.startswith('E:') and '=' in line:
-                    k,v=line[2:].split('=',1);props[k]=v
+            dev = text(node/'dev'); props = self.udev_properties(dev)
             entry = build_storage_device_entry(node)
             serial = clean_storage_value(text(node/'device/serial') or props.get('ID_SERIAL_SHORT',''))
             wwn = clean_storage_value(text(node/'wwid') or text(node/'device/wwid') or props.get('ID_WWN','')).lower()
@@ -266,32 +423,40 @@ class ThermalTargets:
             if shared and transport=='nvme':
                 match=re.fullmatch(r'(nvme[0-9]+)n[0-9]+',name)
                 controller=self.sys_class.parent/'nvme'/match[1] if match else None
-                if controller is not None and controller.is_symlink():
-                    resolved=controller.resolve()
-                    namespaces=[p for p in resolved.iterdir() if re.fullmatch(r'nvme[0-9]+n[0-9]+',p.name)]
-                    nvme_direct=(resolved in node.resolve().parents and text(resolved/'transport')=='pcie' and len(namespaces)==1)
+                try:
+                    if controller is not None and controller.is_symlink():
+                        resolved=controller.resolve(strict=True)
+                        namespaces=[p for p in resolved.iterdir() if re.fullmatch(r'nvme[0-9]+n[0-9]+',p.name)]
+                        nvme_direct=(namespaces==[node.resolve(strict=True)] and text(resolved/'transport')=='pcie')
+                except (OSError, RuntimeError):
+                    reasons.append('NVMe controller enumeration failed for this target')
                 if not nvme_direct:reasons.append('single-namespace local PCIe NVMe controller mapping not proven')
             if not (direct or shared and nvme_direct and not virtual and not usb): reasons.append('independent physical ATA/SAS end-device path not proven')
             holder_proofs=[]
+            storage_ownership=[p for p in self.zfs_ownership.values()
+                               if any(name in m['leaves'] for m in p['members'])]
             try:
-                related = [node]+[c for c in self.sys_class.iterdir() if (c/'partition').exists() and c.resolve().parent==node.resolve()]
+                related=[node,*self.block_partitions(node)]
                 if shared and not virtual and not usb:
-                    try:holder_proofs=self.shared_holders(node)
-                    except (OSError,ValueError) as error:reasons.append('storage ownership unqualified: '+str(error))
+                    try:
+                        holder_proofs=self.shared_holders(node,self.stack_status_cache)
+                        for mapping in sorted({proof['mapping'] for proof in holder_proofs}):
+                            endpoint=self.sys_class/mapping
+                            related.extend([endpoint,*self.block_partitions(endpoint)])
+                    except (OSError,ValueError,RuntimeError) as error:reasons.append('storage ownership unqualified: '+str(error))
                 elif any(list((c/'holders').iterdir()) or ((c/'slaves').is_dir() and list((c/'slaves').iterdir())) for c in related):
                     reasons.append('active or aggregated storage ownership')
                 if (node/'device/raid_level').exists() or (node/'device/raid_component').exists():
                     reasons.append('controller RAID member/volume backend is not approved')
-                signatures = [props.get('ID_FS_TYPE','')]
-                for child in related[1:]:
-                    signatures.append(text(self.udev/f'b{text(child/"dev")}'))
-                if any(any(mark in s for mark in ('zfs_member','linux_raid_member','LVM2_member','bcache','mpath')) for s in signatures):
-                    reasons.append('storage-stack member signature; raw access not approved')
+                reasons.extend(self.stack_signatures(related,holder_proofs,storage_ownership if shared else ()))
+                for owner in storage_ownership:
+                    if not owner['qualified']:
+                        reasons.append(f"ZFS pool {owner['pool']} is unhealthy or undergoing maintenance")
                 size = int(text(node/'size'))*512
                 logical = int(text(node/'queue/logical_block_size'))
                 major,minor = map(int,dev.split(':'))
                 if size<=0 or logical<=0: raise ValueError('invalid geometry')
-            except (OSError, ValueError):
+            except (OSError, ValueError, RuntimeError):
                 reasons.append('incomplete device geometry/topology');size=0;logical=0;major=minor=-1
             if drive_class not in ('hdd','ssd','nvme'):reasons.append('media class unavailable')
             if shared and name in getattr(self,'complex_mount_members',set()):reasons.append('multi-device filesystem needs separate physical-member qualification')
@@ -313,6 +478,9 @@ class ThermalTargets:
             records.append(dict(access_mode=access_mode,system_authorization=proof,mounted_or_active=True if name in active else False if self.topology_complete else None,device_id=identity['device_id'], identity=identity, model=entry['Model'],
                                 transport=transport, drive_class=drive_class, internal=removable=='0' and not usb and not virtual,
                                 excluded_automatic=usb or virtual, system_drive=True if name in system else False if self.topology_complete else None, topology_complete=self.topology_complete, classification_status='confirmed' if self.topology_complete else 'incomplete', holder_proofs=holder_proofs,
+                                storage_ownership=storage_ownership,
+                                privileged_topology_pending=bool(topology_problems) and ZFS_PRIVILEGE_PENDING in topology_problems
+                                and set(topology_problems)<={MOUNT_NAMESPACE_UNVERIFIED,ZFS_PRIVILEGE_PENDING},
                                 mount_namespace_unverified_only=topology_problems == [MOUNT_NAMESPACE_UNVERIFIED],
                                 eligible=not reasons, reasons=reasons, sensors=self.sensors(node)))
         duplicates = Counter(r['device_id'] for r in records)
@@ -325,7 +493,10 @@ class ThermalTargets:
         mode=expected.get('access_mode','exclusive')
         rows=self.discover(access_mode=mode) if mode!='exclusive' else self.discover()
         matches = [r for r in rows if r['device_id']==expected['device_id']]
-        if len(matches)!=1 or not matches[0]['eligible'] or matches[0]['identity'] != expected['identity'] or matches[0].get('holder_proofs',[])!=expected.get('holder_proofs',[]) or matches[0].get('system_authorization',{})!=expected.get('system_authorization',{}):
+        if (len(matches)!=1 or not matches[0]['eligible'] or matches[0]['identity']!=expected['identity']
+                or matches[0].get('holder_proofs',[])!=expected.get('holder_proofs',[])
+                or matches[0].get('storage_ownership',[])!=expected.get('storage_ownership',[])
+                or matches[0].get('system_authorization',{})!=expected.get('system_authorization',{})):
             raise ValueError('device identity, permissions or active topology changed')
         return matches[0]
 
@@ -338,8 +509,12 @@ class ThermalTargets:
         if not candidates:raise ValueError('results filesystem cannot be identified')
         mount=max(candidates,key=lambda m:len(m.mount_point.parts))
         if mount.filesystem in ('tmpfs','ramfs','rootfs'):return
-        resolver=StorageTargetResolver(sys_class_block=self.sys_class,sys_fs_btrfs=self.sys_fs_btrfs)
-        leaves=resolver._mount_leaves_with_source(mount)[0]
+        if mount.filesystem=='zfs':
+            bydev={text(n/'dev'):n.name for n in self.sys_class.iterdir() if text(n/'dev')}
+            leaves=self.zfs_mount_members(mount,self.imported_zfs(bydev))
+        else:
+            resolver=StorageTargetResolver(sys_class_block=self.sys_class,sys_fs_btrfs=self.sys_fs_btrfs)
+            leaves=resolver._mount_leaves_with_source(mount)[0]
         overlap = leaves & {r['identity']['name'] for r in records}
         if overlap:
             approval=getattr(self,'system_approval',None)

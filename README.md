@@ -260,9 +260,12 @@ internal data drives use shared read-only access. The seven production profiles
 enable automatic budgets and required monitoring. In Stage Overrides, one
 run-local system-drive choice can cover all enabled shared stages and preserves
 automatic data selection. Privileged readiness and final confirmation still
-apply. Shared HDD, SATA/SAS SSD and NVMe have configurable media defaults.
-NVMe uses a 70°C warning and 90°C stop. See [the on-demand workflow](docs/storage_thermal_on_demand.md)
-and [standalone research instructions](docs/storage_thermal_assist.md).
+apply. The v0.5.5-alpha candidate extends physical selection to qualified Linux
+md, linear LVM, and imported ZFS layouts. Native temperature sensors take
+precedence over SMART fallback. Run review can acknowledge bounded operation for
+specific drives when telemetry is unavailable. Configurable LVS warning and stop
+defaults are 50°C/70°C for HDD, 60°C/90°C for SATA/SAS SSD and 70°C/90°C for NVMe.
+Use lower settings where hardware requires them. [On-demand workflow](docs/storage_thermal_on_demand.md)
 
 ### Profile editing and one-off run configuration
 

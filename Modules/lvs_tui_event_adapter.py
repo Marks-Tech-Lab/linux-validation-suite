@@ -380,6 +380,11 @@ class TuiEventAdapterMixin:
             self._thermal_review_cancelled = True
             self._set_detail('Run review cancelled. Finishing helper cleanup…')
             return
+        if getattr(self, 'pending_input_field', None) == '__thermal_coverage':
+            self._clear_setup_input(focus_items=True)
+            self._discard_thermal_review()
+            self._set_detail('Run review cancelled.')
+            return
         if getattr(self, '_thermal_review', None):
             self.confirm_run = False
             self._set_detail('Run review cancelled.')
@@ -503,13 +508,33 @@ class TuiEventAdapterMixin:
         if self.pending_input_field == "__thermal_coverage":
             value = input_widget.value.strip()
             self._clear_setup_input(focus_items=True)
+            pending_review = self.__dict__.pop('_thermal_pending_review', None)
+            requests = self.__dict__.pop('_thermal_pending_requests', [])
             self.confirm_run = False
             if value in {"", "1", "2"}:
                 from .lvs_storage_thermal_stage import record_unmonitored_decision
-                record_unmonitored_decision(self.run_setup.profile, self._thermal_pending_requests, value=="1")
-                self._thermal_pending_requests = []
-                self.action_run_selected()
+                if pending_review is None:
+                    record_unmonitored_decision(self.run_setup.profile, requests, value == '1')
+                    self.action_run_selected()
+                    return
+                request, plans = pending_review
+                profile = request.setup.profile
+                from .lvs_storage_thermal_execution import preparation_current, release_preparation
+                receipt = profile.__dict__.get('_thermal_execution_preparation', {})
+                shown = False
+                try:
+                    if self.run_setup is not request.setup or not preparation_current(profile, receipt):
+                        self._set_detail('Run readiness changed. Use Review and run again.')
+                        return
+                    record_unmonitored_decision(profile, requests, value == '1')
+                    shown = self._show_thermal_run_confirmation(request, plans)
+                finally:
+                    if not shown:
+                        release_preparation(profile)
             else:
+                if pending_review is not None:
+                    from .lvs_storage_thermal_execution import release_preparation
+                    release_preparation(pending_review[0].setup.profile)
                 self._set_detail("Run cancelled. Saved profile unchanged.")
             return
         route = pending_input_route(self.pending_input_field)

@@ -65,13 +65,17 @@ has been adopted here. This roadmap edit authorizes no implementation or campaig
    unapproved unmonitored execution stays blocked. The native Bazzite Samsung
    system-drive witness, bounded HDD/NVMe data-drive work and sustained
    mixed-media operation meet the [v0.5.4-alpha scope](docs/release_notes_v0.5.4-alpha.md).
-   Broader hardware coverage, reciprocal interference measurements, complex and
-   external storage, and further thermal optimization remain deferred.
+   Broader hardware coverage, reciprocal interference measurements, unsupported
+   storage layouts, and further thermal optimization remain deferred.
    The initial [shared read-only opt-in](docs/storage_thermal_shared_data.md) reuses
    guarded fio and the accepted lifecycle. The post-v0.5.4-alpha follow-up
    explicitly enables shared read-only access, automatic budgets and required
    monitoring in the seven production profiles and all 41 stages. Run-local
    system-drive selection and per-media temperature defaults are software-verified.
+   The v0.5.5-alpha candidate adds local md, linear LVM and imported ZFS physical
+   membership, SMART temperature fallback, and bounded run-local acknowledgment
+   for unavailable telemetry. Prepared-bench physical qualification is tracked
+   separately from the accepted v0.5.4-alpha evidence.
    Legacy exclusive HDD remains available. Shared execution is not automatic
    production eligibility or physical acceptance. Historical Gate 2B-4A adds disposable
    mounted-device research only. The causal follow-up confirms the direct-read

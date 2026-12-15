@@ -279,7 +279,8 @@ def run_thermal_automatic_budget_checks():
         return result
     with patch('Modules.lvs_storage_thermal_runtime.inspect',return_value=dict(status='DEFERRED')),patch('Modules.lvs_storage_thermal_runtime.preview',side_effect=readiness):
         plans=prepare(profile,manager,None)
-        assert len(plans)==1 and len(calls)==4 and [c['aggregate_iops_limit']for c in calls]==[1,207,1,207]
+        assert len(plans)==1 and [c['aggregate_iops_limit']for c in calls]==[1,207]
+        assert all(s.modules.storage_thermal._resolved_aggregate_limits == (207, 207*65536) for s in profile.stages)
         assert set(plans)=={key(stage)}
         with execution_scope(profile):assert execution_plan(stage)['status']=='READY'
         # Changed intent cannot inherit old aggregate authority.

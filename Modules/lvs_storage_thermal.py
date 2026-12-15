@@ -99,8 +99,8 @@ class ThermalConfig:
             raise ValueError('co-location/swap authorization requires explicit system IDs')
         for name,value in (('aggregate IOPS',self.aggregate_iops_limit),('aggregate bytes/s',self.aggregate_bps_limit)):
             if value is not None:integer(value,1,2**40,name)
-        if self.access_mode!='exclusive' and (self.aggregate_iops_limit is None or self.aggregate_bps_limit is None or self.monitoring!='required'):
-            raise ValueError('shared opt-in requires explicit aggregate IOPS/bandwidth budgets and required monitoring')
+        if self.access_mode!='exclusive' and (self.aggregate_iops_limit is None or self.aggregate_bps_limit is None):
+            raise ValueError('shared opt-in requires explicit aggregate IOPS/bandwidth budgets')
         if self.selection not in GROUPS or self.scheduling != 'normal' or self.queue_depth != 1:
             raise ValueError('unsupported selection/scheduling/queue depth')
         integer(self.queue_depth, 1, 1, 'queue depth')

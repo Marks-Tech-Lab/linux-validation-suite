@@ -105,12 +105,10 @@ class TuiRunExecutionAdapterMixin:
             request = None
             try:
                 prepared_flow = self._prepare_run_confirmation_flow(save_blocked_report=False)
-                from .lvs_storage_thermal_stage import consent_requests, consent_text
+                from .lvs_storage_thermal_stage import consent_requests
                 requests = consent_requests(prepared_flow.preflight_decision.report, self.run_setup.profile)
                 if requests:
-                    self._thermal_pending_requests = requests
-                    self._apply_input_state(tui_input_state("__thermal_coverage", placeholder="1 approve; Enter/2 primary only; 3 cancel run",
-                        detail=consent_text(requests)+"\n\n1. Approve bounded unmonitored activity\n2. Run primary validation without it [default]\n3. Cancel run", enabled=True, focus=True))
+                    self._prompt_thermal_coverage(requests)
                     return
                 readiness_text = self._prepared_run_readiness_text(prepared_flow)
                 can_run = not bool(getattr(getattr(prepared_flow, "preflight_action", None), "blocked", False))
@@ -179,14 +177,48 @@ class TuiRunExecutionAdapterMixin:
             raise
 
     def _discard_thermal_review(self):
-        review = self.__dict__.pop('_thermal_review', None)
+        review = self.__dict__.pop('_thermal_review', None) or self.__dict__.pop('_thermal_pending_review', None)
+        self.__dict__.pop('_thermal_pending_requests', None)
         if review:
             from Modules.lvs_storage_thermal_execution import release_preparation
             release_preparation(review[0].setup.profile)
 
+    def _prompt_thermal_coverage(self, requests):
+        from .lvs_storage_thermal_stage import consent_text
+        self._thermal_pending_requests = requests
+        self._apply_input_state(tui_input_state(
+            '__thermal_coverage', placeholder='1 approve, Enter/2 monitored only, 3 cancel run',
+            detail=consent_text(requests) + '\n\n1. Approve bounded unmonitored activity\n'
+            '2. Continue with eligible monitored drives [default]\n3. Cancel run', enabled=True, focus=True))
+
+    def _show_thermal_run_confirmation(self, request, plans):
+        from Modules.lvs_storage_thermal_execution import confirmation_summary, readiness_scope
+        profile = request.setup.profile
+        with readiness_scope(profile, profile.__dict__.get('_thermal_execution_preparation', {})):
+            final = self._prepare_run_confirmation_flow(save_blocked_report=True)
+        can_run = not final.preflight_action.blocked
+        readiness_text = self._prepared_run_readiness_text(final)
+        if not can_run:
+            readiness_text = 'This configuration cannot run. Review the effective preflight report.'
+            report_dir = getattr(final.preflight_action, 'report_dir', None)
+            if report_dir:
+                readiness_text += f'\n{report_dir}'
+        presentation = run_confirmation_presentation(
+            profile_name=self.selected_profile.name,
+            setup_summary=self.service.run_setup_summary_text(self.run_setup),
+            readiness_text=readiness_text + '\n\n' + confirmation_summary(profile, plans),
+            can_run=can_run,
+        )
+        self._set_detail(presentation.detail)
+        self._set_status('Review and run')
+        if can_run:
+            self._thermal_review = (request, plans)
+            self.confirm_run = True
+        return can_run
+
     async def _prepare_thermal_review(self, request):
         from Modules.lvs_storage_thermal_execution import (
-            PreparationCancelled, confirmation_summary, readiness_scope, release_preparation,
+            PreparationCancelled, release_preparation, unmonitored_requests,
         )
 
         loop = asyncio.get_running_loop()
@@ -212,29 +244,13 @@ class TuiRunExecutionAdapterMixin:
             if (self._thermal_review_cancelled or self.run_setup is not request.setup
                     or self.view_mode not in {'setup', 'profiles'}):
                 return
-            detail = confirmation_summary(request.setup.profile, plans)
-            profile = request.setup.profile
-            with readiness_scope(profile, profile.__dict__.get('_thermal_execution_preparation', {})):
-                final = self._prepare_run_confirmation_flow(save_blocked_report=True)
-            can_run = not final.preflight_action.blocked
-            readiness_text = self._prepared_run_readiness_text(final)
-            if not can_run:
-                readiness_text = 'This configuration cannot run. Review the effective preflight report.'
-                report_dir = getattr(final.preflight_action, 'report_dir', None)
-                if report_dir:
-                    readiness_text += f'\n{report_dir}'
-            presentation = run_confirmation_presentation(
-                profile_name=self.selected_profile.name,
-                setup_summary=self.service.run_setup_summary_text(self.run_setup),
-                readiness_text=readiness_text + '\n\n' + detail,
-                can_run=can_run,
-            )
-            self._set_detail(presentation.detail)
-            self._set_status('Review and run')
-            if can_run:
-                self._thermal_review = (request, plans)
-                self.confirm_run = True
+            requests = unmonitored_requests(request.setup.profile, plans)
+            if requests:
+                self._thermal_pending_review = (request, plans)
+                self._prompt_thermal_coverage(requests)
                 handed_off = True
+            else:
+                handed_off = self._show_thermal_run_confirmation(request, plans)
         except PreparationCancelled:
             pass
         except Exception as exc:

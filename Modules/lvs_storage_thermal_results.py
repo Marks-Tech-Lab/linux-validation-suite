@@ -13,18 +13,18 @@ from uuid import uuid4
 def storage_thermal_access_text(mode: str) -> str:
     return {
         'exclusive': 'exclusive — inactive physical SATA/SAS HDDs only',
-        'shared_readonly_opt_in': 'experimental shared read-only — qualified internal HDD/SSD/NVMe; system access requires run-local approval',
+        'shared_readonly_opt_in': 'experimental shared read-only — qualified internal HDD/SSD/NVMe, mounted or unmounted. System access requires run-local approval',
     }.get(mode, f'unsupported access contract: {mode}')
 
 
 def storage_thermal_access_help() -> str:
-    return ('exclusive: inactive physical SATA/SAS HDDs only; mounted drives, SSDs and NVMe are excluded.\n'
+    return ('exclusive: inactive physical SATA/SAS HDDs only.\n'
             'shared_readonly_opt_in: experimental read-only access to supported internal SATA/SAS HDDs/SSDs '
             'and qualified local PCIe NVMe data drives, mounted or unmounted.\n'
-            'Recommended data setup derives aggregate budgets at authorized readiness; Advanced offers manual caps. Required monitoring and '
-            'authoritative topology and identity checks apply. System-drive access requires selecting one physical drive '
-            'in Stage Overrides and confirming privileged readiness in Review and run. Complex-stack and external access '
-            'remain outside this workflow. Configured activity is not executed activity.')
+            'Authorized readiness verifies physical topology and derives automatic budgets. Advanced offers manual caps. '
+            'Qualified Linux md, linear LVM and imported ZFS can share the physical provider. '
+            'Review and run can acknowledge bounded activity on listed drives without temperature telemetry. '
+            'For system-drive access choose one physical drive in Stage Overrides and confirm it in Review and run.')
 
 
 _ACTIVE_RUN = ContextVar("thermal_evidence_run", default=None)
@@ -454,6 +454,7 @@ def normalize(payload, *, requested=None, readiness=None):
             execution={k:drive.get(k) for k in ('state','read_ios','read_bytes','errors','stop_reason',
                 'started_monotonic','ended_monotonic','effective_rate','fio_activity','fio_cpu',
                 'temperature_status','temperature_start_c','temperature_end_c','temperature_peak_c',
+                'temperature_sources','temperature_policy','final_temperature',
                 'cleanup_confirmed','terminal_published')},
             configured_rate=row.get('rate',{})))
     return result

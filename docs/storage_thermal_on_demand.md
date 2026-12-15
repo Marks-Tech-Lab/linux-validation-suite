@@ -89,8 +89,10 @@ The normal screen contains:
   picker can allow shared reads and co-location of LVS records on one system
   drive. Review the exact target in **Review and run**. Disk-backed swap on
   the selected drive blocks readiness.
-- **Temperature protection**: Required. Existing legacy unmonitored intent is
-  displayed honestly; the guided workflow cannot grant unmonitored approval.
+- **Temperature protection**: Required by default. On authorized run review, LVS
+  offers one acknowledgment that lists the affected physical drives, limits and
+  stages if telemetry is genuinely unavailable. Declining keeps eligible monitored
+  coverage and primary validation. Approval is scoped to the pending run.
 - **Emergency stop temperature**: The configurable LVS warning and stop
   defaults are 50°C and 70°C for shared HDDs, 60°C and 90°C for shared
   SATA/SAS SSDs, and 70°C and 90°C for NVMe. A warning reports elevated
@@ -100,7 +102,13 @@ The normal screen contains:
   admission and during execution. Use lower overrides where appropriate for
   the manufacturer's operating limits and the current conditions. Exclusive
   HDD access requires an explicit stop. Firmware thresholds remain
-  diagnostic, and hardware-native protections remain active.
+  diagnostic, and hardware-native protections remain active. Complete associated
+  native hwmon readings take precedence. On supported ATA, SAS and NVMe devices,
+  a trusted `smartctl` from `smartmontools` can supply temperature when native
+  channels are absent. LVS validates identity and sample age, bounds command time,
+  and records the source, hottest measurement and any reported firmware limits.
+  Query/identity failures and loss of established monitoring stop the affected
+  auxiliary workload. [smartctl manual](https://github.com/smartmontools/smartmontools/blob/main/src/smartctl.8.in)
 - **Advanced…**: explicit provider, automatic/manual aggregate budgets, custom
   per-drive IOPS and MiB/s, read size in KiB, optional temperature warning and
   individual percentage overrides. Optional rates accept `auto`, temperature
@@ -118,8 +126,13 @@ They retain automatic internal data selection, 50% data intensity and 25%
 system intensity. The guided On action explicitly
 selects `shared_readonly_opt_in`, supporting qualified internal data HDD/SSD/NVMe,
 mounted or unmounted. It does not add any eligibility or silently fall back to a
-weaker method. Filesystem names do not select a provider. Complex/ambiguous,
-external, unsupported and unqualified targets retain their existing blockers.
+weaker method. Filesystem names do not select a provider. Qualified Linux md,
+linear LVM and imported ZFS may share the same physical provider. Ambiguous
+ownership, external devices and unsupported layouts have explicit exclusions.
+Authoritative readiness uses bounded read-only superblock probes on selected
+endpoints to exclude unmounted multi-device Btrfs, including missing peers.
+An NVMe controller enumeration failure is target-local when host ancestry
+resolves. See [storage compatibility and exclusions](storage_thermal_shared_data.md#filesystem-and-attachment-compatibility).
 Automatic mixed-provider selection/global legacy-default promotion is not implemented.
 Shared automatic groups request data drives by default. In **Stage Overrides →
 Thermal Assist system drive for all enabled shared stages**, choose one identified
@@ -144,8 +157,8 @@ approval, authoritative readiness identifies qualified monitored physical data
 targets. The client sums their exact established `pilot_rate` results with no
 capacity/model proxies or new ceilings, then performs the normal authoritative
 readiness pass again with explicit numeric aggregate limits. Duplicate or
-contradictory rate evidence is rejected; missing monitoring/resources cannot supply
-budgets. Unknown/system targets never supply automatic budgets. The existing
+contradictory rate evidence is rejected. Reviewed unmonitored coverage uses the
+same calculation once the operator acknowledges the pending run. The existing
 privileged provider revalidates all limits, topology, recovery and admission.
 No qualified targets means blocked auxiliary execution, never an uncapped fallback.
 The resolved limits live only in the one-use effective preparation and its evidence;
