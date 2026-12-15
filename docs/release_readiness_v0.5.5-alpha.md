@@ -23,19 +23,46 @@ stays active. [Operator workflow](storage_thermal_on_demand.md)
 
 | Witness | Reviewed endpoints | Evidence |
 | --- | --- | --- |
-| Enterprise data | Mounted XFS and NTFS3 SATA HDDs, a SATA SSD shared by an active ext4 LVM volume and ZFS, and the Toshiba SAS HDD in a separate ZFS pool | Mounts verified over SSH. Authenticated reads and live SMART fallback evidence pending operator execution. |
+| Enterprise data | Mounted XFS and NTFS3 SATA HDDs, a SATA SSD shared by an active ext4 LVM volume and ZFS, and the Toshiba SAS HDD in a separate ZFS pool | Authenticated physical reads and associated monitoring verified on all four targets. Canonical recovery is CLEAN. The separate 80-second witness floor was unmet on all four targets. |
 | Linux RAID10 | Four known physical members of the mounted ext4 md array | Kernel membership and running synchronization verified. Controlled measurement requires `sync_action=idle` and `degraded=0`. |
 
-The two presets are staged on `lvs-native` in `~/LVS-Enterprise-Thermal`.
+### Retained enterprise data run
+
+The run used candidate `8fc2f398a97ce1e4ae946e02d81093f56bdfd017`. Each drive
+completed its assigned 78 seconds with 78.001 seconds of activity, 624 reads,
+40,894,464 bytes and 7.9999 IOPS. All four guarded workers committed admission,
+exited successfully, and were reaped. Worker write, discard, flush and error
+counts were zero. The adapter and run manifest agree, confirm admission
+revocation, and pass production terminal replay. The same-boot recovery records
+show CLEAN, confirmed cleanup, and one unchanged canonical scope anchor.
+
+| Target | Physical compatibility observed | Temperature |
+| --- | --- | --- |
+| `sde` · `00020TJ5` | Mounted XFS | 33°C peak, hwmon |
+| `sdf` · `B8G8HJVW` | Mounted NTFS3 | 39°C peak, hwmon |
+| `sdg` · `MB1903051004C7008` | Active linear LVM and imported ZFS on separate partitions with one physical worker | 36°C peak, hwmon |
+| `sdh` · `86C2A02EF5RL` | Imported ZFS on SAS | 31°C peak, SMART, diagnostic trip 65°C |
+
+The 90-second stage allowed four guarded starts, staggered launch spacing, and
+cleanup. This left 78 whole seconds for the workload after pre-admission work.
+The retained `COMPLETED_WITH_WARNINGS` outcome includes the shortened stage
+and shared access. The original verifier's 80-second predicate rejected the first
+row and stopped before reporting the other targets. The corrected replay retains
+the duration failure and reports all four authenticated read results. Originals,
+the replay and checksums are archived in `results/Archived/enterprise-bazzite-20261215`.
+
+### Pending RAID10 witness
+
 The operator enters sudo locally and uses ordinary LVS startup and **Review and
-run**. Each preset requests 90 seconds at 8 IOPS per physical drive with 64 KiB
-read-only requests. The second command is gated on an idle, healthy array.
+run**. The RAID-only preset uses a 96-second stage to leave time for four guarded
+starts and cleanup. It keeps 8 IOPS per physical member, 64 KiB read-only
+requests, required monitoring, the 80-second active floor, and the existing
+90-second active ceiling. The command is gated on an idle, healthy array.
 
 ```sh
-ssh -t -o StrictHostKeyChecking=yes lvs-native '~/LVS-Enterprise-Thermal/.physical-acceptance/enterprise/operator.sh data'
-ssh -t -o StrictHostKeyChecking=yes lvs-native '~/LVS-Enterprise-Thermal/.physical-acceptance/enterprise/operator.sh raid'
+ssh -t -o StrictHostKeyChecking=yes lvs-native '~/LVS-Enterprise-Thermal/.physical-acceptance/enterprise/operator-v2.sh raid'
 ```
 
 Select the named preset and verify its four listed identities. Exit LVS normally.
 The wrapper captures same-boot recovery and checks authenticated reads, exact
-physical coverage, revocation and canonical `CLEAN` before accepting either run.
+physical coverage, revocation and canonical `CLEAN` before accepting the run.
