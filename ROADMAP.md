@@ -115,7 +115,10 @@ before Wave 3.
    software verification. Results: 24/24 focused checks, 558/558 consolidated
    smoke checks and 81/81 profiles valid. Broader real-host deployment remains
    a separate gate.
-   Review and accept this milestone before resuming ARM64 implementation.
+   This corrective milestone is accepted. The existing local migration
+   implementation requires a future design and usability review. Migration
+   redesign is deferred, and ISA development proceeds independently of that
+   review.
 
 3. [ ] **ARM64 ISA completion — planned remaining implementations.**
    Implement **SVE BF16** first, followed by **SVE2 QRDMLA (`sve2_qrdmla`)**, Spark first,
