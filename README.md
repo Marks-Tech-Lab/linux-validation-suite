@@ -78,35 +78,39 @@ but run the smoke tests before relying on an untested interpreter version. The
 baseline Python requirements include the established Textual dependency used by
 the TUI.
 
-From the repository root, use the two-stage bootstrap for environment discovery,
-safe repair/rebuild, synchronization and optional Google dependencies. The POSIX shell starts
-without Bash, Python or pip, reports missing prerequisites, and delegates to the
-standard-library-only numbered-menu utility once a compatible Python is available:
+LVS is one portable, versioned application. From the repository root, use
+`setup.sh` to set up, repair, update and maintain its dependencies in the checkout.
+It starts in POSIX `/bin/sh` and opens the standard-library-only manager when a
+compatible Python is available.
 
 ```bash
 ./setup.sh
 ./setup.sh --check
-# Optional explicit interpreter:
+./setup.sh --wheelhouse /path/to/local/packages
+# Optional explicit interpreter
 PYTHON=/path/to/python ./setup.sh
-# Direct Python entrypoint remains available:
-python3 lvs_environment_manager.py
 ```
 
-It starts without Textual, pip or a compiler. Changes require confirmation;
-normal synchronization follows the requirement pins and keeps packaging-tool
-upgrades separate. Native helper maintenance and the authoritative LVS dependency
-checker are optional menu operations. See the
-[Environment Manager guide](docs/environment_manager.md) for interpreter selection,
-offline packages, recoverable backups, limitations and immutable-system guidance.
+Choose **1. Set up or repair LVS**. LVS recommends the maintenance needed and
+keeps a verified environment as-is. Approve the complete operation with **1** or
+cancel with **2 / Enter**. Use **2. Update LVS dependencies** to synchronize the
+required pins. **3. Google Drive support** handles prerequisite Python setup and
+the optional packages in one operation, then shows package, import and uploader
+readiness separately.
 
-Inspection now gives a concise recommendation and a guided path through Python
-upgrade recovery. Manager operations use a separate venv maintenance lock;
-external pip, OS updates and the legacy installer must still be stopped first.
-Compatible patch updates can be reused after verification; minor/ABI changes
-recommend a fresh environment with retained backups. `--check` remains JSON.
-Operations use one numbered approval (**1** continues; **2/Enter** cancels).
-Results remain visible until acknowledged, with optional technical details.
-Interactive menus redraw; redirected output and `TERM=dumb` stay plain.
+**4. Check system readiness** inspects Python and optional on-demand Thermal Assist
+prerequisites without changing local files or starting workloads. Interpreter
+and package source controls, packaging-tool updates, forced rebuild, native
+helper builds and the full dependency report are in **5. Advanced maintenance**.
+Results stay visible until acknowledged. Technical details are optional, and
+redirected output stays plain. `--check` emits the version-1 bootstrap JSON.
+
+Keep LVS and external installers stopped during maintenance. Compatible Python
+patch updates can be reused after verification. A minor/ABI change uses fresh
+site-packages and retains a backup. Setup leaves host packages to the supported
+host, image or container administrator. Runtime tools are prepared on demand
+through existing privilege authorization. See the
+[Environment Manager contract](docs/environment_manager.md).
 
 The existing noninteractive Bash workflow remains available:
 
@@ -258,7 +262,7 @@ Assist and select the drives and an intensity. **Review and run** prepares the
 protected helper automatically and shows effective coverage before execution.
 Advanced per-drive settings are optional. On a host with the platform
 prerequisites above, users need no separate fio install for Thermal Assist.
-Setup option 9 checks prerequisites without preparing or starting the helper.
+In setup, **Check system readiness** shows Thermal Assist prerequisites.
 
 Thermal Assist is auxiliary and non-gating for CPU/GPU/RAM verdicts. Qualified
 internal data drives use shared read-only access. The seven production profiles

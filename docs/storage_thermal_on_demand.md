@@ -43,7 +43,7 @@ Storage Benchmark's system fio selection stays independent. A cache left by
 the old installer supplies no authority. The current session reuses its verified
 bundle after rechecking the manifest and input identities. A corrupt candidate
 can be rebuilt from those inputs. A new session qualifies its own candidate.
-**Dependency Check** and setup option 9 report the detected preparation path.
+**Dependency Check** and **Check system readiness** in setup report the detected preparation path.
 They leave compilation, complete build qualification and helper startup to
 **Review and run**. The OS administrator supplies any missing native toolchain.
 

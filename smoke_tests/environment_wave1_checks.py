@@ -191,7 +191,7 @@ def run_environment_partial_sync_safety_checks():
         f.manager.runner=disk_full;rejects(f.manager.rebuild,'No space left')
         assert (f.manager.venv/'keep').read_text()=='recoverable'
         assert list(f.root.glob('.venv.failed-*'))
-        assert any('Previous environment restored: compatible' in line for line in f.output)
+        assert any('Previous environment restored. Check system readiness' in line for line in f.output)
         assert not any('"recorded_environment"' in line for line in f.output)
     with TemporaryDirectory() as directory:
         f=prepared(directory);sentinel=f.root/'results';sentinel.mkdir();(sentinel/'keep').write_text('evidence')

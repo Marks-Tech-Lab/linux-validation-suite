@@ -68,6 +68,11 @@ class Fixture:
             elif code==em.GOOGLE:
                 out=json.dumps({'ready':False,'credential_exists':False,'shared_drive_id_configured':False,
                                 'dns_ok':False,'python_modules':{n:True for n in PYTHON_GROUPS['google']['imports']}})
+            elif code == em.THERMAL_CHECK:
+                out = json.dumps({'status': 'PREREQUISITES_DETECTED', 'ready': False,
+                                  'reason': 'Fixture systemd and fio prerequisites detected.',
+                                  'action': 'Review and run checks effective readiness.',
+                                  'dependencies': {'smartctl': {'detail': 'Optional smartmontools detected.'}}})
             elif code in [em.NATIVE,em.DEPENDENCIES]:out='existing integration invoked'
             else:raise AssertionError(code[:80])
         elif '-m' in args:
@@ -86,7 +91,7 @@ class Fixture:
                 assert kwargs['env']['PIP_CONFIG_FILE']==os.devnull
                 if '--version' in args:rc=0 if self.pip else 1
                 elif 'install' in args:
-                    assert '--require-virtualenv' in args and '--no-user' in args
+                    assert '--require-virtualenv' in args and '--no-user' in args and '--no-cache-dir' in args
                     if self.fail_install:rc=1;out='No matching distribution / repository unavailable'
                     else:
                         for i,a in enumerate(args):
@@ -113,8 +118,8 @@ def run_environment_bootstrap_checks():
     # -I and -S exclude user/PYTHONPATH/site packages. No pip/Textual/gcc needed.
     result=subprocess.run([sys.executable,'-I','-S',str(ROOT/'lvs_environment_manager.py'),'--help'],capture_output=True,text=True,check=True)
     assert 'wheelhouse' in result.stdout
-    result=subprocess.run([sys.executable,'-I','-S',str(ROOT/'lvs_environment_manager.py')],input='8\n',capture_output=True,text=True,check=True)
-    assert '1. Check environment' in result.stdout and '8. Exit' in result.stdout
+    result=subprocess.run([sys.executable,'-I','-S',str(ROOT/'lvs_environment_manager.py')],input='6\n',capture_output=True,text=True,check=True)
+    assert '1. Set up or repair LVS' in result.stdout and '6. Exit' in result.stdout
     for name in ['lvs_environment_manager.py','Modules/lvs_python_environment.py']:
         ast.parse((ROOT/name).read_text(),feature_version=(3,6))
     probe="import sys;sys.path.insert(0,sys.argv[1]);import lvs_environment_manager;print('Modules.lvs_core' in sys.modules);print('textual' in sys.modules)"
@@ -254,7 +259,7 @@ def run_environment_rebuild_preservation_checks():
             if path.name.startswith('.venv.backup-'):raise OSError('injected restore failure')
             return rename(path,target)
         with patch.object(Path,'rename',fail_restore):
-            rejects(f.manager.rebuild,'recovery incomplete')
+            rejects(f.manager.rebuild,'Recovery failed')
         assert (next(f.root.glob('.venv.backup-*'))/'keep.txt').read_text()=='old installation'
         assert list(f.root.glob('.venv.failed-*')) and not v.exists()
     with TemporaryDirectory() as tmp:
@@ -303,8 +308,8 @@ def run_environment_integration_checks():
         assert 'TemporaryDirectory' in em.NATIVE # fresh-source builds, not stale existing binary acceptance
         f.manager.ask=lambda _: '2';count=len(f.calls);assert f.manager.bridge(em.NATIVE,'cancel?') is False
         assert all('-c' in a and a[a.index('-c')+1]==em.PROBE or '-m' in a and '--version' in a for a,_ in f.calls[count:])
-        answers=iter(['invalid','1','8']);f.manager.ask=lambda _:next(answers);f.manager.menu()
-        assert any('1 to 9' in line for line in f.output)
+        answers=iter(['invalid','1','6']);f.manager.ask=lambda _:next(answers);f.manager.menu()
+        assert any('1 to 6' in line for line in f.output)
         f.manager.ask=lambda _:(_ for _ in ()).throw(EOFError());f.manager.menu()
     # Real integration with the existing compiler-discovery path: no compiler,
     # no build directory creation, no native workload and no environment writes.

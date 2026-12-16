@@ -21,14 +21,12 @@ for _lvs_arg do
     fi
 done
 if [ "$_lvs_need_python" = yes ]; then printf '%s\n' '--python requires an interpreter path.' >&2; exit 2; fi
-if ! lvs_find_python "$LVS_ROOT" "$_lvs_override"; then lvs_python_guidance; exit 1; fi
-if ! lvs_python_prerequisites "$LVS_BOOTSTRAP_PYTHON"; then
-    lvs_python_guidance
-    printf '%s\n' 'Opening the manager for diagnostics; creation/rebuild requires the missing support to be resolved.' >&2
-fi
+if ! lvs_find_python "$LVS_ROOT" "$_lvs_override" quiet; then lvs_python_guidance; exit 1; fi
+# The manager checks venv/ensurepip when needed. The bootstrap Python may differ
+# from the one in an existing healthy environment.
 if [ -n "$_lvs_override" ]; then
-    exec "$LVS_BOOTSTRAP_PYTHON" -B "$LVS_ROOT/lvs_environment_manager.py" --python "$LVS_BOOTSTRAP_PYTHON" "$@"
+    exec "$LVS_BOOTSTRAP_PYTHON" -I -B "$LVS_ROOT/lvs_environment_manager.py" "$@" --python "$LVS_BOOTSTRAP_PYTHON"
 fi
 # Bootstrap interpreter selection must not override the manager's safe default
 # reuse of an existing compatible environment with a different Python minor.
-exec "$LVS_BOOTSTRAP_PYTHON" -B "$LVS_ROOT/lvs_environment_manager.py" "$@"
+exec "$LVS_BOOTSTRAP_PYTHON" -I -B "$LVS_ROOT/lvs_environment_manager.py" "$@"

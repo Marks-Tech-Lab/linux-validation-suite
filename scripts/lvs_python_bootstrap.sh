@@ -50,7 +50,9 @@ lvs_find_python() {
             return 1
         fi
     fi
-    printf 'Selected Python: %s (Python %s; LVS tested %s.%s).\n' "$LVS_BOOTSTRAP_PYTHON" "$LVS_BOOTSTRAP_VERSION" "$TESTED_MAJOR" "$TESTED_MINOR" >&2
+    if [ "${3-}" != quiet ]; then
+        printf 'Selected Python: %s (Python %s; LVS tested %s.%s).\n' "$LVS_BOOTSTRAP_PYTHON" "$LVS_BOOTSTRAP_VERSION" "$TESTED_MAJOR" "$TESTED_MINOR" >&2
+    fi
 }
 
 lvs_python_prerequisites() {
@@ -67,9 +69,9 @@ except Exception as error:
 lvs_python_guidance() {
     # Optional file arguments permit isolated tests; production uses host files.
     _lvs_release=${1:-/etc/os-release}
+    _lvs_container_marker=${3:-/run/.containerenv}
     _lvs_ostree=${2:-/run/ostree-booted}
     _lvs_id=unknown
-    _lvs_like=
     _lvs_variant=
     _lvs_image=
     if [ -r "$_lvs_release" ]; then
@@ -77,34 +79,30 @@ lvs_python_guidance() {
             case $_lvs_value in \"*\") _lvs_value=${_lvs_value#\"}; _lvs_value=${_lvs_value%\"} ;; esac
             case $_lvs_key in
                 ID) _lvs_id=$_lvs_value ;;
-                ID_LIKE) _lvs_like=$_lvs_value ;;
                 VARIANT_ID) _lvs_variant=$_lvs_value ;;
                 OSTREE_VERSION) _lvs_image=$_lvs_value ;;
             esac
         done < "$_lvs_release"
     fi
-    printf 'Prerequisite guidance (%s). No package commands will be run; sudo is not assumed.\n' "$_lvs_id" >&2
+    printf 'Python prerequisite guidance (%s). LVS leaves package provisioning to your system administrator.\n' "$_lvs_id" >&2
     case "$_lvs_id $_lvs_variant $_lvs_image" in
         *bazzite*|*silverblue*|*kinoite*|*coreos*) _lvs_image=yes ;;
     esac
-    if [ -e "$_lvs_ostree" ] || [ -n "$_lvs_image" ]; then
-        printf '%s\n' 'Image-based system: consult the image documentation for host Python/venv support; do not apply mutable-host dnf/apt instructions blindly.' \
-            'Bazzite guidance: https://docs.bazzite.gg/Installing_and_Managing_Software/rpm-ostree/' \
-            'A container can provide Python tooling, but does not establish host hardware/device readiness.' >&2
+    if [ -e "$_lvs_container_marker" ] || { [ "$#" -lt 3 ] && { [ -e /.dockerenv ] || [ -e /run/systemd/container ]; }; }; then
+        printf '%s\n' 'Container signals detected. Use the container image provisioning workflow for its Python. Consult the host administrator about device access.' >&2
+    elif [ -e "$_lvs_ostree" ] || [ -n "$_lvs_image" ]; then
+        printf '%s\n' 'Image-based system signals detected. Use the image documentation for host Python and matching venv/ensurepip support.' >&2
     else
-        case "$_lvs_id $_lvs_like" in
-            *debian*|*ubuntu*)
-                printf '%s\n' 'For the Debian/Ubuntu default Python, ask an administrator or use a root shell:' \
-                    '  apt-get update' '  apt-get install python3 python3-venv' \
-                    'python3-venv supplies the distro default Python; for another Python X.Y, check the matching provider (apt-cache policy pythonX.Y-venv) before installing.' \
-                    'If the distro Python is below the LVS minimum, use a supported OS/Python provider; installing its default package alone may not upgrade it enough.' \
-                    'Debian reference: https://packages.debian.org/stable/python3-venv' >&2 ;;
-            *fedora*)
-                printf '%s\n' 'On mutable Fedora, an administrator can install a supported Python (dnf install python3).' \
-                    "For missing venv/ensurepip files, inspect the matching provider: dnf provides '*/ensurepip/__init__.py' '*/venv/__init__.py'" \
-                    'Fedora reference: https://developer.fedoraproject.org/tech/languages/python/multiple-pythons.html' >&2 ;;
-            *) printf '%s\n' 'Ask the distro/image administrator for a minimum-compatible Python with its matching venv and ensurepip support. Do not install packages meant for another distro or interpreter.' >&2 ;;
+        case "$_lvs_id" in
+            debian|ubuntu)
+                printf '%s\n' 'For the distribution default Python, ask your administrator about python3-venv. For another Python version, consult its provider for matching venv and ensurepip support.' >&2 ;;
+            fedora)
+                printf '%s\n' 'Consult the Fedora or image Python provider for the supported Python and its matching venv and ensurepip files.' >&2 ;;
+            *)
+                printf '%s\n' 'Ask the distro or image administrator for a supported Python and its matching venv and ensurepip components.' >&2 ;;
         esac
     fi
+    printf '%s\n' 'Use the provisioning workflow for your mutable host, managed image or container as appropriate.' \
+        'A container can supply Python tooling. Hardware readiness must be assessed in the actual test environment.' >&2
     printf '%s\n' 'No globally installed pip is required. After resolving prerequisites, rerun ./setup.sh (or set PYTHON=/path/to/a/compatible/base/python).' >&2
 }

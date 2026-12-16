@@ -6,7 +6,7 @@ not permanent installation or boot enablement. Existing deployments, records and
 recovery obligations must be preserved until a separately approved handoff.
 
 Use the original checkout and its Wave 1 managed `.venv` for historical
-reproduction. Setup option 9 and normal LVS dependency reports now describe
+reproduction. **Check system readiness** in setup and normal LVS dependency reports describe
 on-demand platform requirements. The legacy inspection and preparation remain
 available through `scripts/storage_thermal_install.py` and the explicit
 `./setup.sh --thermal-prepare` compatibility path. Historical preparation uses

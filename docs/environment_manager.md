@@ -1,4 +1,4 @@
-# LVS Environment Manager — Wave 1
+# LVS Environment Manager
 
 Run from a normal user account:
 
@@ -10,6 +10,23 @@ python3 lvs_environment_manager.py --check
 python3 lvs_environment_manager.py --python /usr/bin/python3.14
 python3 lvs_environment_manager.py --wheelhouse /path/to/local/packages
 ```
+
+## Application and containment contract
+
+LVS is one portable, versioned application. Use the lightweight `./setup.sh`
+entrypoint to set up, repair, update and maintain its dependencies. Keep
+technician input, manual work, host changes, persistent files and administrative
+intervention to a minimum. Keep dependencies and build artifacts inside the LVS
+checkout wherever practical. Prepare runtime tools on demand through the existing
+privilege authorization. Normal setup adds no permanent or boot-enabled service,
+dedicated account, separate updater or unnecessary system installation. Keep
+protected privileged execution and durable recovery state where safety requires
+them, including Thermal Assist admission, temporary identity, system-drive
+confidentiality and cleanup.
+
+Use short numbered menus, sensible defaults, readable reviews and one meaningful
+approval for the complete requested operation. Keep command output and interpreter,
+package and recovery details available from the results screen.
 
 ## Two-stage bootstrap and missing prerequisites
 
@@ -28,37 +45,21 @@ by the POSIX entrypoint, legacy shell setup and Python metadata. The shell does
 not implement menus, requirement resolution, installation or repair. Diagnostic
 messages go to stderr so delegated `--check` JSON remains usable on stdout.
 
-No compatible Python: the shell reports the minimum and exits without changing
-anything. Missing `venv`/`ensurepip`: it checks module/bundled-pip availability
-without running system ensurepip or requiring global pip, gives guidance, then
-opens the manager for diagnostics; creation/rebuild waits for the prerequisite.
-Resolve missing support using the distro's supported mechanism, then rerun
-`./setup.sh`. The direct Python manager remains available for repair and inspection.
+Without a compatible Python, the shell reports the minimum and gives
+prerequisite guidance. Once a compatible interpreter can open the manager,
+setup checks whether the selected Python has usable `venv` and `ensurepip` only
+as prerequisites for the proposed work. An existing isolated environment with
+working pip can remain usable even when the bootstrap Python lacks that support.
+No globally installed pip is required.
 
-Fresh Debian/Ubuntu defaults can require `python3-venv` even though `python3`
-already runs. The displayed commands are for an administrator/root shell, not
-commands this tool executes:
-
-```sh
-apt-get update
-apt-get install python3 python3-venv
-```
-
-That package follows the **distro default Python**, not arbitrary alternate
-interpreters. Check the matching provider for another X.Y (for example,
-`apt-cache policy pythonX.Y-venv`); do not assume that package exists. An old distro
-whose default Python is below LVS's minimum needs an appropriate supported
-OS/Python provider, not a claim that reinstalling its old default is sufficient.
-See [Debian's venv package definition](https://packages.debian.org/stable/python3-venv)
-and [Debian's Python environment guidance](https://sources.debian.org/src/python3.13/3.13.5-2%2Bdeb13u5/debian/README.venv).
-
-Mutable Fedora guidance uses its supported Python packages and a read-only provider
-query for missing venv/ensurepip files, not Debian package names; see
-[Fedora's Python documentation](https://developer.fedoraproject.org/tech/languages/python/multiple-pythons.html).
-Bazzite/Atomic/image signals select image-specific guidance, never automatic dnf
-or apt instructions; see [Bazzite's host package guidance](https://docs.bazzite.gg/Installing_and_Managing_Software/rpm-ostree/).
-No sudo assumption or automated system installation is introduced. Containers may
-supply Python tooling but do not establish host hardware/device readiness.
+Ask the appropriate system or image administrator for a minimum-compatible Python
+with matching `venv` and `ensurepip` components. On Debian/Ubuntu,
+`python3-venv` follows the distribution default Python. Check with the actual
+provider for another Python version or if the default is older than LVS supports.
+Use the system's supported provisioning path for mutable hosts, immutable or
+managed images, and containers. A container can supply Python tooling while
+device access and host readiness still have to be assessed in the actual test
+environment.
 
 ## Python maintenance interface
 
@@ -77,67 +78,40 @@ inspect `python_baseline_ready`, environment issues and per-group import/pin res
 Missing policy/configuration or failed inspection is reported with exit one.
 The full LVS checker remains authoritative for runtime/hardware readiness.
 
-## Plan and implementation boundary
-
-1. Keep bootstrap discovery independent of the LVS runtime.
-2. Treat the shared shell policy's minimum/tested Python versions and the
-   requirement files as authoritative, with shared lightweight group metadata.
-3. Maintain only this project's final `.venv`, using its own Python and pip.
-4. Make rebuilds recoverable, with creation at the final path and preserved backups.
-5. Delegate optional runtime/hardware assessment to the existing LVS checker and
-   native-helper machinery; environment installation is not hardware acceptance.
-
-This is implemented development, pending operator use on target installations.
-Software fixtures cover installation/repair failures and both x86-64/AArch64
-identities; they do not demonstrate new hardware/backend capabilities. Native
-workloads, CPU ISA eligibility, GPU targeting, allocation and safety policies are
-unchanged. The published release/tag and historical acceptance evidence are unchanged.
-
 ## Numbered menu
 
 | Choice | Operation |
 |---|---|
-| 1 | Check environment health and see the recommended action |
-| 2 | Set up or repair the Python environment using suitable defaults |
-| 3 | Update installed Python packages; advanced choices select Python, package source or installation-tool updates |
-| 4 | Install/update Google Drive packages or check Python/import/uploader readiness separately |
-| 5 | Explicitly rebuild for this machine, retaining the previous environment |
-| 6 | Explicitly compile/query native CPU/memory helpers through existing LVS machinery |
-| 7 | Run the existing structured LVS dependency checker and save its normal report |
-| 8 | Exit |
-| 9 | Check/prepare trusted Thermal Assist installation or update; administrator promotion remains separate |
+| 1 | **Set up or repair LVS**. Reuse a verified environment or review the creation, repair, synchronization, recovery or rebuild that LVS recommends. |
+| 2 | **Update LVS dependencies**. Synchronize the required pins and retained optional groups. LVS handles prerequisite maintenance in the same operation. |
+| 3 | **Google Drive support**. Install or update the optional packages, including prerequisite maintenance, or check Drive readiness separately. |
+| 4 | **Check system readiness**. Inspect Python packages and the on-demand Thermal Assist prerequisites, including optional SMART support. |
+| 5 | **Advanced maintenance**. Choose an interpreter or local package source, update packaging tools, force a rebuild, build/query native helpers or run the full dependency checker and save its report. |
+| 6 | **Exit**. |
 
-Actions repeat in one session. A modifying operation displays its current status,
-recommended action, selected Python, package source and preservation/backup effects.
-Approve it once using **1**; **2 or Enter cancels**. There are no Y/N approvals.
-Suitable defaults avoid mandatory Python/package-source prompts. Where available,
-**3 at the approval screen** opens advanced settings without approving work; after
-returning, the operation is re-evaluated and still needs explicit approval.
+**Set up or repair LVS** reviews what will change, the package source, and whether
+LVS will save a backup or update in place. LVS keeps project files, settings,
+credentials, results and known optional group selections. Press **1** to approve
+or **2 / Enter** to cancel. A healthy setup ends without requesting approval or
+rewriting the environment. After approval LVS takes the maintenance lock and
+rechecks the plan before acting. If recovery is needed, LVS restores verified
+paths, checks the resulting environment and continues the requested setup under
+the same approval. Uncertain identity or process cleanup stops automatic recovery.
 
-Completed, failed and interrupted operations have a results screen. **1 or Enter**
-acknowledges it and returns to the menu; **2** opens paginated technical details.
-Health results can also offer **3** to select the recommended maintenance action,
-which has its own single approval before modifications. The action selection is
-not an extra approval. Recovery restores an identified backup as one operation;
-any subsequent repair/rebuild is chosen separately. Long command output, raw
-interpreter identity and JSON stay in technical details rather than normal screens.
-In-place package failures explicitly warn that the update may be partial and has
-not been rolled back. Saved environment paths and uncertain-cleanup instructions
-remain visible on the results screen.
+On the results screen, **1 / Enter** returns to the menu and **2** shows technical
+details. Details include interpreter/ABI evidence, package diagnostics, recovery
+metadata and command output. In-place failures can leave a partial package
+update. Build or recovery failures show the outcome and retained paths. Use
+`--check` redirection for a structured inspection export. Setup creates no new
+persistent diagnostic log.
 
-Main menus/submenus redraw on return. Clearing uses ANSI only when both stdin and
-stdout are TTYs, `TERM` identifies a supported terminal, and `NO_COLOR` is absent.
-`TERM=dumb`, unknown terminals and redirected/noninteractive output retain a plain
-transcript with no generated terminal-control sequences. No external clear/tput,
-curses or third-party library is used. Results are not cleared before acknowledgement.
-EOF or Ctrl-C at results exits and leaves them visible; interruption during work
-still uses the accepted subprocess cleanup/recovery before presenting results.
-`--check` retains the unchanged structured JSON contract and does not draw screens.
-
-Stop LVS and external installers before maintenance. Manager-initiated venv writes
-are serialized by a separate Linux `flock` maintenance lock; it does not acquire or
-modify LVS's runtime lock. External pip, OS updates, editors and the legacy shell
-installer do not participate: do not run them concurrently with maintenance.
+Screens redraw when both streams are TTYs, the terminal is supported and
+`NO_COLOR` is absent. Redirected output, `TERM=dumb` and unsupported terminals
+keep a plain, linear transcript. Results remain visible until acknowledged.
+Ctrl-C during approved work uses the existing subprocess cancellation and
+recovery path. Close LVS and external installers before applying changes. The
+manager lock coordinates manager operations. System updates, external pip and
+the legacy shell installer use their own workflows.
 
 ## Python selection and discovery
 
@@ -187,12 +161,14 @@ ignored state, not published provenance or physical acceptance.
 - Synchronization uses the venv's isolated Python, `pip --require-virtualenv`,
   `--no-user` and requirement files, followed by `pip check`, installed-version
   inspection and actual imports. pip/Python target-redirection environment variables
-  are removed and pip configuration files are disabled for managed commands.
+  are removed and pip configuration files and persistent pip caching are disabled for managed commands.
 - Normal synchronization does not upgrade pip/setuptools/wheel or substitute
   newest versions for project pins. Packaging-tool upgrade is a separately
   confirmed online operation. No pruning/uninstallation is performed; unrelated
   installed packages are not removed automatically. Existing complete Google
   installations and manager-selected optional groups are retained during sync/rebuild.
+  For an incompatible legacy venv, complete direct-package metadata in local
+  site-packages can establish group intent without importing its modules.
 - A local package directory selects `--no-index --find-links`; provide all pinned
   packages and transitive dependencies for the target Python/architecture/platform.
   A wheel built for x86-64 does not establish AArch64 compatibility. pip remains
@@ -275,55 +251,51 @@ lease. A filesystem/disk failure can also prevent writing the final recovery
 status; the visible error and retained paths are authoritative, not a success
 assumption. A power failure is not a transactional filesystem guarantee.
 
-## Minimal real-host Wave 1 check
+## Real-host deployment check
 
-Use a disposable source checkout, with no copied `.venv`, results or credentials.
-Do not modify the working installation for destructive/interruption checks.
+Use a disposable checkout without a copied `.venv`, results or credentials.
 
-1. On Debian/Ubuntu, Fedora/Bazzite and ARM64, run `./setup.sh`, then **1**.
-   Check architecture, minimum/tested Python, available interpreters and the
-   recommended action. Missing prerequisites produce advisory-only guidance.
-2. Choose **2**, review the selected Python and package source, then approve **1**
-   for baseline creation. Recheck **1**: packages/imports and pip consistency must verify. On ARM64
-   this validates Python maintenance, not new native ISA acceptance.
-3. If needed, choose **4 → 1** to install Google dependencies, then **4 → 2**.
-   Installed/importable packages must remain distinct from absent credentials,
-   configuration, DNS or authenticated uploader access.
-4. Choose **3 → 1** to synchronize; a healthy compatible environment stays in
-   place. After a real patch update, verify reuse. With a separately installed
-   compatible minor/base interpreter, use **3 → 3** to select it, then **1**:
-   the manager should recommend a confirmed fresh rebuild and retain a backup.
-5. In the disposable checkout only, interrupt creation/install with Ctrl-C and
-   recheck **1**. Normal cancellation should finish cleanup/recovery; a hard-stop
-   fixture should show retained paths and recovery. While an operation is active,
-   another manager's modifying action must be refused. Do not run external pip
-   or the legacy installer as a concurrency test against a real installation.
+1. On Debian/Ubuntu, Fedora/Bazzite or AArch64, choose **4** to inspect Python
+   and Thermal Assist platform prerequisites. Review technical details where needed.
+2. Choose **1**, review and approve the baseline setup, then repeat **1** to confirm
+   healthy reuse. Exercise **2** for a deliberate pin synchronization.
+3. In a fresh checkout choose **3 → 1** to install Google Drive support and
+   confirm it brings a new or broken environment up to date in one operation.
+   Use **3 → 2** to inspect credentials, configuration and DNS separately.
+4. For offline installation use `./setup.sh --wheelhouse PATH` or choose
+   **5 → 2**. After a real interpreter patch update, verify reuse. To test a
+   separately installed minor/ABI, use **5 → 1** and then **1**. Review the fresh
+   rebuild and confirm it retains a backup.
+5. In the disposable checkout, interrupt creation/install and check the recovery
+   result. A surviving installer must block concurrent maintenance. A failed
+   restore or unconfirmed cleanup requires retaining the paths for review.
 
-Conventional distro versus immutable-image guidance is unchanged; no system
-package resolution/installation is part of Wave 1. Fresh-distribution installs,
-actual OS Python upgrades and ARM64 deployment still need this host evaluation.
+Broader real-host deployment on fresh Debian/Ubuntu and Fedora/Bazzite images,
+AArch64, and actual OS-managed interpreter transitions is pending. Environment
+maintenance and prerequisite inspection do not extend physical ISA or storage
+acceptance.
 
 ## Google Drive and the full checker
 
-The optional-group check separately reports installed direct pins, actual imports,
-credential-file presence, Shared Drive configuration, DNS and the existing uploader
-readiness result. Installed Python packages do not imply credentials/network/upload
-readiness. This invokes `GoogleDriveUploader.readiness()` unchanged; it does not
-print credentials, authenticate or upload anything. DNS/readiness runs in a bounded
-child process. Existing uploader readiness checks presence and DNS, not authenticated
-API/TLS/permissions; those limitations remain visible.
+Google Drive setup adds the optional group to the complete maintenance plan.
+Creation, pip repair, rebuild or interrupted-setup recovery can all lead directly
+to Google package installation and verification. LVS keeps the existing settings
+and credential files.
 
-Menu 7 invokes the existing `DependencyReportManager.run_dependency_check()` in the
-validated venv and prints/saves its normal structured report. Settings are read
-without constructing a writing SettingsManager, and privileged helpers/sudo are
-disabled for this operation. The full checker can discover hardware, query/build
-helpers and perform its ordinary DNS checks; it is explicitly separate from Python
-installation. No backend policy is duplicated or weakened. Failure to import the
-checker is reported while the bootstrap menu remains available.
+The Google results distinguish pinned packages, actual imports, credentials file
+presence, Shared Drive configuration, a bounded DNS check and upload-attempt
+readiness. The existing `GoogleDriveUploader.readiness()` check uses no
+credentials contents and performs no login, API/TLS, permission or upload test.
+
+**Advanced maintenance → Run full dependency check and save a report** invokes
+the existing `DependencyReportManager.run_dependency_check()` in the validated
+venv. It can discover hardware, build/query helpers, check DNS and write a report.
+The approval identifies those effects. This operation disables privileged
+helpers and sudo. The bootstrap menu stays available if the full checker fails.
 
 ## Native helpers
 
-Menu 6 uses `NativeHelperRuntimeService`, existing architecture-specific filenames,
+**Advanced maintenance → Build and check native helpers** uses `NativeHelperRuntimeService`, existing architecture-specific filenames,
 compiler discovery (`gcc`/`cc`), optional ISA compilation and scalar/help readiness
 queries. It builds fresh candidates from current sources under `build/`, validates
 ELF architecture and executable SHA-256 using the existing provenance machinery,
@@ -339,21 +311,29 @@ build/query evidence does not establish CPU ISA physical acceptance.
 
 ## System-package groundwork and existing shell setup
 
-`/etc/os-release`, kernel architecture, installed package managers and image-based
-signals are reported. Bazzite/rpm-ostree/bootc guidance explicitly refers to the
-image's supported tooling; the manager does not blindly prescribe mutable-distro
-installation commands or elevate privileges. Distro/provider mapping, package
-installation, environment copying, credential management and cross-compilation
-are deferred.
+The bootstrap report includes OS metadata, architecture, and image indicators.
+The version-1 `package_managers` field lists PATH matches. Future read-only
+provider resolution must identify installed, functional package managers and
+establish the authoritative host, container or managed-image context. A command
+or distro name alone does not establish a functional and appropriate provider.
+System package resolution and installation remain separately scoped in the
+[roadmap](../ROADMAP.md).
 
-`scripts/setup_venv.sh` remains the existing noninteractive Bash setup path. It
-now shares interpreter discovery/version policy and prerequisite guidance with
-`setup.sh`, while preserving its existing venv reuse, pip upgrade and baseline
-installation workflow. It accepts `PYTHON=/path/to/python`, installs
-baseline requirements and performs its existing pip upgrade. The manager reuses
-the shared version declarations and requirement files but adds interactive diagnostics,
-explicit tool-upgrade control, optional groups and recoverable rebuilding. Do not
-run both installers concurrently. No saved profiles or runtime settings are edited.
+`scripts/setup_venv.sh` remains a noninteractive Bash entrypoint. It shares
+interpreter policy and prerequisite guidance, accepts the existing `PYTHON`
+override, reuses a compatible local venv and retains its pip upgrade and baseline
+installation workflow. Its pip runs inside the project venv with target/config
+overrides and persistent caching disabled. Explicit package-source environment
+settings are available for existing automation. Use the manager for guided
+recovery and optional groups.
+
+Setup keeps the stable maintenance lock and one current recovery record in the
+checkout. The venv marker travels with its environment and records identity and
+optional group choices. Rebuild backups and failed environments remain local
+until reviewed by the operator. Temporary installer files use the installer's
+normal temporary-file lifecycle. The manager does not copy wheels into LVS or
+cache downloads persistently. Historical Thermal Assist handoff files and
+safety-critical privileged runtime/recovery state retain their own lifecycles.
 
 ## Initial milestone validation and provenance (historical)
 
@@ -435,7 +415,7 @@ availability, fresh Debian/Ubuntu/Fedora/Bazzite deployment, actual OS interpret
 transitions and ARM64 deployment remain real-host evaluation boundaries using the
 procedure above; system-package resolution/installation is still deferred.
 
-## Usability refinement validation and current source identity
+## Earlier usability refinement validation and source identity (historical)
 
 The final combined tree passed **26/26 focused checks**, **384/384 complete smoke
 checks**, **81/81 profiles** (five unchanged advisories), **387 Python compilation
@@ -465,18 +445,104 @@ was introduced, and no physical hardware campaign was repeated.
 
 ## Thermal Assist platform requirements
 
-Option 9 and `./setup.sh --thermal-check` use the managed `.venv` to check the
-on-demand systemd and trusted tool inputs. They show whether LVS detected
-qualified system fio or can build its pinned bundled source with GNU make.
-The native compiler, standard C and Linux headers, assembler and linker are
-host prerequisites. Supply them through the distro or managed image when
-missing. This check also reports the optional `smartmontools` system package,
-which provides SMART JSON temperature fallback for supported SATA, SAS and
-NVMe drives when native hwmon telemetry is unavailable. The managed Thermal
-Assist helper queries the distro's trusted `smartctl` directly. The manager
-handles Python packages, including offline wheelhouses.
-Native package provisioning remains part of the OS or managed image. LVS handles
-preparation, runtime startup and admission through **Review and run**. Setup never
-elevates, installs system packages, changes profiles or authorizes a workload.
-The explicit `--thermal-prepare` compatibility option belongs to the
-[historical administrator workflow](storage_thermal_installation.md).
+**Check system readiness** runs the existing on-demand Thermal Assist platform
+probe, using the selected base Python even before a managed venv exists. It checks
+native systemd/cgroup and trusted tool inputs, reports the qualified system fio
+or bundled source path, and includes optional `smartmontools`/SMART temperature
+fallback. Missing inputs and an incomplete probe remain visible. Detection is
+preliminary. The native compiler, C and Linux headers, assembler, linker and GNU
+make when needed come from the OS or managed image. Build qualification, protected
+preparation, runtime startup and admission occur through **Review and run** in LVS.
+Readiness uses local inspection only and leaves helper builds, device access,
+privilege and report generation to their existing entrypoints.
+
+`./setup.sh --thermal-check` retains its managed-venv compatibility interface.
+`--thermal-prepare`, its approved source/fio options and the trusted promotion and
+migration tools remain available for the
+[historical administrator workflow](storage_thermal_installation.md). Legacy
+retirement retains independent approval and durable recovery. Ordinary LVS setup
+has no installation or service-maintenance workflow for current Thermal Assist.
+
+## Corrective milestone verification
+
+The corrective milestone follows the published v0.5.5-alpha storage closure and
+precedes resumed ARM64 ISA work. See the [authoritative queue](../ROADMAP.md).
+
+The disposable x86-64 checkout used real CPython and pip with a local wheelhouse.
+The baseline and direct Google pins came from cached wheel archives. Remaining
+Google dependencies used local installed files verified against their wheel
+records and repacked for the test wheelhouse. Fresh offline setup, healthy
+reuse, a Python 3.14 → 3.15 rebuild, Google installation after removing pip,
+rollback after a failed install, cancellation and redirected version-1 JSON all
+ran through `setup.sh`. No live index or authenticated Drive upload was tested.
+Compatible patch replacement, missing prerequisites, interrupted operations,
+optional group retention and lock contention also have deterministic coverage.
+Real PTY sessions verified readiness and cancellation with both xterm and
+`TERM=dumb`.
+
+- **24/24 focused Environment Manager checks** passed on the final changes.
+- **558/558 consolidated smoke checks** passed across the disposable checkout
+  run, its continuation with Git history available, and an isolated retry of
+  the installed-runtime authority fixture with its checkout-local launch library.
+- **81/81 profiles** validated (25 active, 56 archived, five existing advisories).
+  All 465 tracked Python sources compiled, 12 integration imports passed, and
+  shell syntax, local documentation links and whitespace checks passed.
+
+### Representative interaction excerpts
+
+Fresh offline setup and subsequent healthy reuse:
+
+```text
+1. Set up or repair LVS
+2. Update LVS dependencies
+3. Google Drive support
+4. Check system readiness
+5. Advanced maintenance
+6. Exit
+
+Recommended action: Set up Python environment
+This copy of LVS has no Python environment yet.
+Create a local Python environment and install the required packages.
+1. Start maintenance
+2. Cancel and return
+Choose [2]: 1
+Creating the local Python environment…
+Installing and checking Python packages…
+LVS Python packages and imports verified.
+
+[Later, after choosing 1 again]
+LVS Python packages are ready. No changes were needed.
+```
+
+Google Drive installation after a missing-pip repair:
+
+```text
+Recommended action: Repair Python environment
+The package installer is missing. LVS can restore it locally.
+This operation includes Google Drive packages.
+1. Start Google Drive setup
+2. Cancel and return
+Choose [2]: 1
+Restoring the local package installer…
+Installing and checking Python packages…
+Google Python packages: Required versions installed
+Google Python imports: Working
+Credentials file: Missing
+Shared Drive configuration: Missing
+Google DNS lookup: Lookup failed
+Uploader readiness: Not ready
+```
+
+System readiness in a fresh checkout and a failed rebuild with an empty wheelhouse:
+
+```text
+Required Python packages: Need attention
+Thermal Assist prerequisites: Unavailable
+Supported native systemd and trusted OS tools are required.
+Inspection finished. No helpers were built, packages changed, or workloads started.
+
+Operation did not complete.
+ERROR: No matching distribution found for textual==8.2.7
+Unfinished environment saved for recovery: …/.venv.failed-…
+Previous environment restored. Check system readiness before continuing.
+```

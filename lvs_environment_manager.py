@@ -30,7 +30,7 @@ from uuid import uuid4
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from Modules.lvs_python_environment import PYTHON_GROUPS, python_policy, requirement_pins
-from Modules.lvs_environment_ui import EnvironmentScreens, CustomizeEnvironment, plain_text
+from Modules.lvs_environment_ui import EnvironmentScreens, plain_text
 
 MARKER = '.lvs-environment.json'
 LOCK = '.lvs-environment-maintenance.lock'
@@ -76,6 +76,8 @@ raw=json.loads(path.read_text()) if path.exists() else {}
 allowed={f.name for f in dataclasses.fields(GlobalSettings)}
 settings=GlobalSettings(**{k:v for k,v in raw.items() if k in allowed})
 print(json.dumps(GoogleDriveUploader(settings).readiness()))'''
+
+THERMAL_CHECK = """import sys,json;sys.path.insert(0,sys.argv[1]);from Modules.lvs_storage_thermal_transient import platform_status;print(json.dumps(platform_status(),indent=2))"""
 
 DEPENDENCIES = '''import sys,json,dataclasses
 from pathlib import Path
@@ -197,7 +199,7 @@ def system_environment(os_release='/etc/os-release'):
             'package_managers': managers, 'immutable_or_image_based': immutable,
             'image_tools_present': [name for name in managers if name in ('rpm-ostree', 'bootc')],
             'system_package_action': 'guidance only; no automatic installation',
-            'provider_resolution': 'deferred; use distro/image documentation for Python venv/ensurepip and gcc/cc'}
+            'provider_resolution': 'deferred; package_managers lists PATH matches only. Use the appropriate host, image or container documentation.'}
 
 
 def machine_identity():
@@ -236,7 +238,6 @@ class EnvironmentManager:
         self._rebuilding = False
         self.screens=screens or EnvironmentScreens(ask=lambda prompt:self.ask(prompt),output=output)
         self._ui_mode=False
-        self._custom_allowed=False
         self._technical_output=[]
         self._operation_log=[]
 
@@ -379,32 +380,39 @@ class EnvironmentManager:
                 break
         return result
 
-    def selected_python(self):
+    def selected_python(self, state=None, candidates=None):
         policy = python_policy(self.root)
-        if self.selected is None:
-            existing = self.inspect()
+        selected = self.selected
+        if selected is None:
+            existing = self.inspect() if state is None else state
             if existing['valid']:
-                self.selected = existing['interpreter']['base_executable']
+                selected = existing['interpreter']['base_executable']
             else:
-                for item in self.candidates():
-                    info = item['details']
-                    if ('error' not in info and tuple(info['version'][:2]) >= policy['minimum']
-                            and info.get('prefix')==info.get('base_prefix')
-                            and normalized_arch(info['architecture'])==normalized_arch(platform.machine())
-                            and info.get('venv') and info.get('ensurepip')):
-                        self.selected = item['path']
-                        break
-        if not self.selected:
+                compatible = [item for item in (self.candidates() if candidates is None else candidates)
+                              if self.compatible_base(item['details'], policy)]
+                # Prefer working venv support. Keep a usable base without it in
+                # the report so setup can explain the missing prerequisite.
+                usable = [item for item in compatible
+                          if item['details'].get('venv') and item['details'].get('ensurepip')]
+                if usable or compatible:
+                    selected = (usable or compatible)[0]['path']
+        if not selected:
             raise EnvironmentError('Install Python {}.{} or newer; tested {}.{}'.format(
                 *(policy['minimum'] + policy['tested'])))
-        info = self.probe(self.selected)
+        info = self.probe(selected)
         if 'error' in info or tuple(info['version'][:2]) < policy['minimum']:
             raise EnvironmentError('Selected interpreter does not meet project minimum: ' + str(info))
         if info['prefix'] != info['base_prefix']:
             raise EnvironmentError('Select a base interpreter, not another virtual environment')
         if normalized_arch(info['architecture']) != normalized_arch(platform.machine()):
             raise EnvironmentError('Selected interpreter architecture differs from this machine')
-        return self.selected, info
+        return selected, info
+
+    @staticmethod
+    def compatible_base(info, policy):
+        return ('error' not in info and tuple(info['version'][:2]) >= policy['minimum']
+                and info.get('prefix') == info.get('base_prefix')
+                and normalized_arch(info['architecture']) == normalized_arch(platform.machine()))
 
     def inspect(self):
         result = {'path': str(self.venv), 'valid': False, 'issues': [], 'warnings': [], 'pip': False}
@@ -535,9 +543,9 @@ class EnvironmentManager:
                 result['pip_error'] = str(error)
         return result
 
-    def groups(self):
+    def groups(self, state=None, optional_packages=None):
         selected = ['baseline']
-        state = self.inspect()
+        state = self.inspect() if state is None else state
         recorded = state.get('recorded_environment', {})
         marker = self.venv / MARKER
         if not recorded and not self.venv.is_symlink() and marker.is_file() and not marker.is_symlink():
@@ -549,17 +557,44 @@ class EnvironmentManager:
                 pass
         optional=recorded.get('optional_groups', [])
         for group in optional if isinstance(optional,list) else []:
-            if group in PYTHON_GROUPS and group not in selected:
+            if isinstance(group, str) and group in PYTHON_GROUPS and group not in selected:
                 selected.append(group)
         pending=state.get('maintenance',{})
         for group in pending.get('groups',[]) if isinstance(pending.get('groups',[]),list) else []:
             if group in PYTHON_GROUPS and group not in selected:selected.append(group)
-        if state['valid'] and 'google' not in selected:
-            try:check = self.packages('google')
-            except (EnvironmentError,ValueError):check={'packages':{}}
-            if check['packages'] and all(v['installed'] is not None for v in check['packages'].values()):
+        if 'google' not in selected:
+            if state['valid'] and optional_packages is None:
+                try:
+                    optional_packages = self.packages('google')
+                except (EnvironmentError, ValueError):
+                    optional_packages = {}
+            installed = (optional_packages or {}).get('packages', {})
+            recognized = installed and all(v['installed'] is not None for v in installed.values())
+            if recognized or (not state['valid'] and self.legacy_google_metadata()):
                 selected.append('google')
         return selected
+
+    def legacy_google_metadata(self):
+        """Carry forward complete package intent without importing from a broken venv."""
+        config = self.venv / 'pyvenv.cfg'
+        if self.venv.is_symlink() or config.is_symlink() or not config.is_file():
+            return False
+        try:
+            pins = requirement_pins(self.root, 'google')
+        except (OSError, ValueError):
+            return False
+        names = [re.sub(r'[-_.]+', '_', name.lower()) for name, _ in pins]
+        for lib in ('lib', 'lib64'):
+            for site in (self.venv / lib).glob('python[0-9]*/site-packages'):
+                try:
+                    if self.venv not in site.resolve().parents:
+                        continue
+                except (OSError, RuntimeError):
+                    continue
+                if names and all(any(dist.is_dir() and not dist.is_symlink() and (dist / 'METADATA').is_file()
+                                     for dist in site.glob(name + '-*.dist-info')) for name in names):
+                    return True
+        return False
 
     def packages(self, group):
         request = {'pins': requirement_pins(self.root, group), 'imports': PYTHON_GROUPS[group]['imports']}
@@ -573,7 +608,7 @@ class EnvironmentManager:
         return state
 
     def pip_command(self, arguments):
-        return [self.python, '-I', '-m', 'pip', '--require-virtualenv', '--disable-pip-version-check', *arguments]
+        return [self.python, '-I', '-m', 'pip', '--require-virtualenv', '--disable-pip-version-check', '--no-cache-dir', *arguments]
 
     @maintenance_operation
     def write_marker(self, groups):
@@ -606,6 +641,8 @@ class EnvironmentManager:
             options += ['--no-index', '--find-links', str(self.wheelhouse)]
         for group in groups:
             options += ['-r', str(self.root / PYTHON_GROUPS[group]['requirements'])]
+        if self._ui_mode:
+            self.screens.write('Installing and checking Python packages…')
         self.output('Installing requirement pins using the environment interpreter; package resolution/downloads may take time.')
         self.checked(self.pip_command(options), timeout=900)
         self.checked(self.pip_command(['check']))
@@ -616,7 +653,7 @@ class EnvironmentManager:
     def verify_groups(self, groups):
         for group in groups:
             check = self.packages(group)
-            if not all(v['matches'] for v in check['packages'].values()) or not all(v['importable'] for v in check['imports'].values()):
+            if not self.group_ready(check):
                 raise EnvironmentError('Post-install package/import verification failed: ' + json.dumps(check))
 
     @maintenance_operation
@@ -640,9 +677,7 @@ class EnvironmentManager:
 
     def confirm(self, message, action='Continue with this operation'):
         message=re.sub(r'Free disk space: (\d+) bytes\.',lambda match:'Free disk space: {:.1f} GiB.'.format(int(match.group(1))/(1024.0**3)),message)
-        approved=self.screens.confirm(message,action,custom=self._ui_mode and self._custom_allowed)
-        if approved and self._ui_mode:self.screens.write('Working. Please wait; Ctrl-C interrupts the operation.')
-        return approved
+        return self.screens.confirm(message, action)
 
     def check_selected_matches(self, state):
         _, selected = self.selected_python()
@@ -734,12 +769,16 @@ class EnvironmentManager:
                 if backup is not None:
                     backup.rename(self.venv)
                     restored=self.inspect()
-                    self.output('Previous environment restored: {}. Inspect before resuming. {}'.format(
-                        'compatible' if restored['valid'] else 'not reusable', '; '.join(restored['issues'])))
+                    self.output('Previous environment restored. Check system readiness before continuing.'
+                                if restored['valid'] else
+                                'Previous environment restored but still needs repair. Check system readiness.')
+                    if restored['issues']:
+                        self.output('Restored environment issues: ' + '; '.join(restored['issues']))
                 self.save_operation(dict(record,status='restored' if backup is not None else 'failed',error=str(original_error)))
             except (OSError, EnvironmentError) as recovery_error:
-                raise EnvironmentError('Rebuild failed: {}; recovery incomplete: {}. Previous backup: {}. Inspect .venv before use.'.format(
-                    original_error, recovery_error, backup))
+                self.output('Recovery failed. Keep the saved environments and check system readiness before using LVS.')
+                raise EnvironmentError('Recovery failed: {}. Previous backup: {}. Original error: {}'.format(
+                    recovery_error, backup, original_error))
             raise
         finally:
             self._rebuilding = False
@@ -759,18 +798,21 @@ class EnvironmentManager:
             return False
         return self.replace_environment(selected, groups)
 
-    @maintenance_operation
     def upgrade_tools(self):
         self.check_pending_operation()
         self.require_environment()
         if self.wheelhouse:
-            raise EnvironmentError('Packaging-tool upgrade is an explicit online action; normal offline synchronization remains available')
-        if self.confirm('Update pip, setuptools and wheel from the online package index. '
-                        'This is separate from updating LVS’s required packages; installed packages are checked afterward.',
-                        'Update Python installation tools'):
-            self.synchronize_groups(self.groups(),tools=True)
-            return True
-        return False
+            raise EnvironmentError('Updating packaging tools requires the online package source. '
+                                   'Use Advanced maintenance to select it.')
+        if not self.confirm('Update pip, setuptools and wheel from the online package index. '
+                            'LVS will verify its selected packages afterward. Stop LVS and other installers first.',
+                            'Update Python installation tools'):
+            return False
+        if self._ui_mode:
+            self.screens.write('Updating packaging tools and checking the environment…')
+        with self.maintenance_lock():
+            self.synchronize_groups(self.groups(), tools=True)
+        return True
 
     def google_readiness(self):
         self.require_environment()
@@ -791,7 +833,12 @@ class EnvironmentManager:
         self.require_environment()
         if not self.confirm(label):
             return False
-        self.checked([self.python, '-I', '-c', code, str(self.root)], timeout=600, capture=self._ui_mode)
+        if self._ui_mode:
+            self.screens.write('Working…')
+        with self.maintenance_lock():
+            self.check_pending_operation()
+            self.require_environment()
+            self.checked([self.python, '-I', '-c', code, str(self.root)], timeout=600, capture=self._ui_mode)
         return True
 
     def thermal_operation(self, prepare=False, fio=None, approved_fio=None, approved_source=None):
@@ -805,7 +852,7 @@ class EnvironmentManager:
         if prepare:
             code = "import sys,json;from pathlib import Path;sys.path.insert(0,sys.argv[1]);from Modules.lvs_storage_thermal_installation import prepare_runtime;r=json.loads(sys.argv[2]);print(json.dumps(prepare_runtime(Path(r['fio']) if r['fio'] else None,r['approved_fio'],r['approved_source']),indent=2))"
         else:
-            code = "import sys,json;sys.path.insert(0,sys.argv[1]);from Modules.lvs_storage_thermal_transient import platform_status;print(json.dumps(platform_status(),indent=2))"
+            code = THERMAL_CHECK
         result = self.checked([self.python, '-I', '-B', '-c', code, str(self.root), json.dumps(request)], timeout=600)
         value = json.loads(result.stdout)
         self.screens.write('Thermal Assist: ' + value['status'])
@@ -824,8 +871,9 @@ class EnvironmentManager:
     def diagnostics(self):
         policy = python_policy(self.root)
         state = self.inspect()
+        candidates = self.candidates()
         try:
-            selected,selected_info = self.selected_python()
+            selected,selected_info = self.selected_python(state, candidates)
         except EnvironmentError as error:
             selected = {'unavailable': str(error)}
             selected_info={}
@@ -837,7 +885,7 @@ class EnvironmentManager:
                   'selected_interpreter_details':selected_info,
                   'free_disk_bytes': shutil.disk_usage(str(self.root)).free,
                   'selected_version_tested': selected_info.get('version',[])[:2] == list(policy['tested']),
-                  'available_interpreters': self.candidates(),
+                  'available_interpreters': candidates,
                   'package_source': str(self.wheelhouse) if self.wheelhouse else 'online index; network/wheel availability not yet established'}
         if state['valid']:
             report['python_groups'] = {}
@@ -852,7 +900,7 @@ class EnvironmentManager:
             and report.get('pip_consistency', {}).get('ok')
             and baseline.get('packages') and all(v['matches'] for v in baseline['packages'].values())
             and baseline.get('imports') and all(v['importable'] for v in baseline['imports'].values()))
-        report['selected_optional_groups'] = self.groups()[1:]
+        report['selected_optional_groups'] = self.groups(state, report.get('python_groups', {}).get('google', {}))[1:]
         report['python_selected_groups_ready'] = report['python_baseline_ready'] and all(
             self.group_ready(report.get('python_groups',{}).get(group,{})) for group in report['selected_optional_groups'])
         report['maintenance_lock'] = self.lock_status()
@@ -875,10 +923,14 @@ class EnvironmentManager:
         except FileNotFoundError:return 'idle'
         except OSError:return 'unavailable'
         try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):return 'unavailable'
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:return 'unavailable'
             try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:return 'active'
-            return 'idle'
+            content = os.read(fd, 4096)
+            return 'unavailable' if content and not content.startswith(b'LVS environment maintenance\n') else 'idle'
+        except OSError:
+            return 'unavailable'
         finally:os.close(fd)
 
     def recommendation(self, report):
@@ -893,20 +945,25 @@ class EnvironmentManager:
             return {'action':'manual','reason':'Unresolved maintenance belongs to another path; do not automatically restore foreign backup paths.'}
         if record.get('operation')=='rebuild' and record.get('status')=='running':
             return {'action':'recover','reason':'An interrupted rebuild has retained recovery evidence. Review and restore the previous environment or retain the partial creation.'}
+        config = self.venv / 'pyvenv.cfg'
+        if self.venv.is_symlink() or (self.venv.exists() and (config.is_symlink() or not config.is_file())):
+            return {'action':'manual','reason':'The .venv path is unrelated or unrecognized. Keep it in place and review technical details.'}
         if not isinstance(report['selected_interpreter'],str):
             return {'action':'select','reason':'Select a suitable installed base Python; the previous selection is unavailable or unsuitable.'}
         if not state['valid']:
-            if self.venv.is_symlink() or (self.venv.exists() and (not self.venv.is_dir() or not (self.venv/'pyvenv.cfg').is_file())):
-                return {'action':'manual','reason':'Unrelated/unrecognized .venv path: preserve it and resolve manually; it will not be overwritten.'}
             return {'action':'rebuild' if self.venv.exists() else 'create','reason':'; '.join(state['issues'])}
         chosen=report['selected_interpreter_details'];current=state['interpreter']
         if (Path(chosen['base_executable']).resolve()!=Path(current['base_executable']).resolve()
                 or chosen['version'][:2]!=current['version'][:2] or interpreter_abi(chosen)!=interpreter_abi(current)):
             return {'action':'rebuild','reason':'Chosen Python differs from the existing environment; build fresh site-packages with the selected interpreter.'}
         if not state['pip']:
-            if not state.get('interpreter',{}).get('ensurepip'):
-                return {'action':'manual','reason':'pip and usable ensurepip are unavailable. Resolve matching Python venv/ensurepip prerequisites, or select another compatible Python and explicitly rebuild. No package command is run automatically.'}
+            if not state['interpreter'].get('ensurepip'):
+                if chosen.get('venv') and chosen.get('ensurepip'):
+                    return {'action':'rebuild','reason':'The current environment cannot restore pip in place.'}
+                return {'action':'manual','reason':'Pip is missing and this Python cannot restore it. Ask your system or image administrator for matching venv and ensurepip support, or choose another Python in Advanced maintenance.'}
             return {'action':'repair','reason':'Repair pip with this environment’s ensurepip, then verify project pins/imports.'}
+        if record.get('operation') in ('synchronize', 'tools') and record.get('status') in ('running', 'failed'):
+            return {'action':'sync','reason':'A previous package update did not finish. Verify the required packages again.'}
         if not report['python_selected_groups_ready']:
             return {'action':'sync','reason':'Direct pins, imports or pip consistency need repair; synchronize the selected groups.'}
         return {'action':'reuse','reason':'Compatible environment and selected package groups verified. Reuse it; synchronize only when requested.'}
@@ -920,59 +977,68 @@ class EnvironmentManager:
                 'manual':'Resolve the reported problem first'}.get(action,action)
 
     def show_inspection(self, report):
-        state=report['environment'];info=state.get('interpreter',{})
-        action=report['recommendation']['action']
-        reasons={
-            'reuse':'Python and the selected packages passed the health checks.',
-            'repair':'The package installer is unavailable. Repair is supported by this Python installation.',
-            'create':'This project does not have its own Python environment yet.',
-            'sync':'Some package versions, imports or dependency checks need attention.',
-            'rebuild':'The current environment does not match the selected Python or this project location/system.',
-            'recover':'A previous setup stopped before it finished. Saved recovery information is available.',
-            'select':'The previous Python selection is unavailable or unsuitable.',
-            'wait':'Another maintenance operation is active, or its lock could not be checked.',
-            'manual':'The environment cannot be changed safely until the reported problem is resolved.'}
-        self.screens.write('Current status: '+('Ready to use' if report['python_selected_groups_ready'] and action=='reuse' else 'Needs attention'))
-        if 'version' in info:
-            self.screens.write('Environment Python: {} ({})'.format('.'.join(map(str,info['version'])),self.python))
-        selected=report.get('selected_interpreter_details',{})
-        if 'version' in selected:
-            self.screens.write('Selected Python: {} ({})'.format('.'.join(map(str,selected['version'])),report['selected_interpreter']))
-        self.screens.write('Required packages: '+('Verified' if report['python_baseline_ready'] else 'Need checking or repair'))
-        self.screens.write('Google Drive packages: '+('Selected' if 'google' in report['selected_optional_groups'] else 'Optional; not selected'))
-        self.screens.write('Recommended action: '+self.action_label(action))
-        self.screens.write('Why: '+reasons.get(action,'See technical details.'))
-        if action in ('manual','wait'):
-            self.screens.write('Important: '+report['recommendation']['reason'])
-        for path in state.get('retained_environments',[])[:3]:self.screens.write('Saved environment: '+path)
-        if len(state.get('retained_environments',[]))>3:self.screens.write('Additional saved environments are listed in technical details.')
-        if any('Unmarked' in value for value in state['warnings']):
-            self.screens.write('Note: this older environment has no recorded machine history.')
-        self.screens.write('Technical details include the full health checks, package names and interpreter identity.')
+        action = report['recommendation']['action']
+        self.screens.write('Required Python packages: ' +
+                           ('Verified' if report['python_baseline_ready'] else 'Need attention'))
+        self.screens.write('Recommended action: ' + self.action_label(action))
+        self.screens.write(self.operator_reason(report, action))
+        missing = self.missing_python_support(report)
+        if action in ('create', 'rebuild') and missing:
+            self.screens.write('Selected Python is missing {} support. Ask your system or image '
+                               'administrator for matching Python components.'.format(' and '.join(missing)))
+
+    @staticmethod
+    def missing_python_support(report):
+        info = report['selected_interpreter_details']
+        return [name for name in ('venv', 'ensurepip') if not info.get(name)]
+
+    @staticmethod
+    def operator_reason(report, action):
+        reasons = {
+            'reuse': 'Python and the selected packages passed their checks.',
+            'create': 'This copy of LVS has no Python environment yet.',
+            'repair': 'The package installer is missing. LVS can restore it locally.',
+            'rebuild': 'The current environment needs fresh Python packages for this copy of LVS and its selected Python.',
+            'recover': 'A previous setup stopped before it finished. LVS found recovery information.',
+            'select': 'A suitable Python could not be selected. Check the Python prerequisites or choose an installed Python in Advanced maintenance.',
+        }
+        if action == 'sync':
+            if report['recommendation']['action'] != 'sync':
+                return 'LVS will check the installed packages against its required versions.'
+            record = report['environment'].get('maintenance', {})
+            if record.get('status') in ('running', 'failed'):
+                return 'An earlier package operation did not finish. LVS will check the packages again.'
+            return 'Some selected packages are missing, out of date, or failed their checks.'
+        return reasons.get(action, report['recommendation']['reason'])
 
     @maintenance_operation
-    def recover_interrupted(self):
+    def recover_interrupted(self, reviewed=False):
         record=self.operation_record()
         if record.get('status')!='running' or record.get('operation')!='rebuild':
             raise EnvironmentError('No automatically recoverable interrupted rebuild. Inspect retained paths manually.')
         if record['root']!=str(self.root):raise EnvironmentError('Refusing recovery from a foreign project path')
         backup=Path(record['backup']) if record.get('backup') else None
+        old_identity = record.get('old_identity')
+        current_identity = self.path_identity(self.venv)
+        original_in_place = False
         if backup is not None:
-            if (backup.parent==self.root and backup.name.startswith('.venv.backup-')
-                    and record.get('old_identity') and not backup.exists()
-                    and self.path_identity(self.venv)==record['old_identity']):
-                self.save_operation(dict(record,status='restored'));return True
-            if backup.parent!=self.root or not backup.name.startswith('.venv.backup-') or self.path_identity(backup)!=record.get('old_identity'):
+            if backup.parent != self.root or not backup.name.startswith('.venv.backup-') or not old_identity:
                 raise EnvironmentError('Backup identity cannot be verified; retain paths for manual recovery')
-        if self.venv.exists() or self.venv.is_symlink():
-            if not record.get('new_identity') or self.path_identity(self.venv)!=record['new_identity']:
-                # A crash before the old rename leaves the original in place.
-                if backup is not None and self.path_identity(self.venv)==record.get('old_identity') and not backup.exists():
-                    self.save_operation(dict(record,status='restored'));return True
+            original_in_place = (not backup.exists() and not backup.is_symlink()
+                                 and current_identity == old_identity)
+            if not original_in_place and self.path_identity(backup) != old_identity:
+                raise EnvironmentError('Backup identity cannot be verified; retain paths for manual recovery')
+        if (self.venv.exists() or self.venv.is_symlink()) and not original_in_place:
+            if not record.get('new_identity') or current_identity != record['new_identity']:
                 raise EnvironmentError('Replacement identity cannot be verified; no path will be moved')
-        if not self.confirm('Save the unfinished environment and restore the verified backup, if one exists. '
-                            'No environment will be deleted. Stop external installers first.', 'Recover interrupted setup'):
+        if not reviewed and not self.confirm(
+                'Keep any unfinished environment and restore the verified backup, if needed. '
+                'Stop LVS and external installers first.', 'Recover interrupted setup'):
             return False
+        if original_in_place:
+            self.save_operation(dict(record, status='restored'))
+            self.output('Previous environment is already in place.')
+            return True
         if self.venv.exists():
             failed=self.unique_backup('failed');self.venv.rename(failed);self.output('Partial creation retained: '+str(failed))
         if backup is not None:
@@ -980,41 +1046,86 @@ class EnvironmentManager:
         self.save_operation(dict(record,status='restored' if backup is not None else 'failed'))
         return True
 
+    def maintenance_plan(self, report, requested):
+        action = report['recommendation']['action']
+        if action in ('manual', 'wait', 'select'):
+            raise EnvironmentError(self.operator_reason(report, action))
+        if action != 'recover':
+            if requested == 'rebuild':
+                action = 'rebuild' if self.venv.exists() else 'create'
+            elif action == 'reuse' and requested in ('sync', 'google'):
+                action = 'sync'
+        selected = report['selected_interpreter']
+        if action in ('create', 'rebuild'):
+            missing = self.missing_python_support(report)
+            if missing:
+                raise EnvironmentError('Selected Python is missing {} support. Ask your system or image '
+                                       'administrator for matching Python components.'.format(' and '.join(missing)))
+        groups = ['baseline'] + report['selected_optional_groups']
+        if requested == 'google' and 'google' not in groups:
+            groups.append('google')
+        return action, groups, selected
+
     def guided_maintenance(self, requested=None):
-        self._custom_allowed=False
-        report=self.diagnostics();self.show_inspection(report)
-        if self._ui_mode:self._technical_output.append(json.dumps(report,indent=2))
-        action=requested or report['recommendation']['action']
-        if report['recommendation']['action'] in ('wait','manual','recover'):action=report['recommendation']['action']
-        elif requested!='rebuild' and report['recommendation']['action'] in ('create','repair','rebuild'):
-            action=report['recommendation']['action']
-        if action in ('wait','manual','reuse'):return False
-        if action=='select':
-            self.choose_python()
-            return self.guided_maintenance(requested)
-        if action=='recover':
-            return self.perform(self.recover_interrupted)
-        self.screens.write('Package source: '+(str(self.wheelhouse) if self.wheelhouse else 'Online package index'))
-        self.screens.write('A virtual environment keeps this project’s Python packages separate from system packages.')
-        self._custom_allowed=self._ui_mode
-        try:
-            if action=='rebuild':return self.perform(self.rebuild)
-            if action in ('create','repair'):return self.perform(self.create_or_repair)
-            return self.perform(lambda:self.sync('google' if requested=='google' else None))
-        except CustomizeEnvironment:
-            self.advanced_settings()
-            return self.guided_maintenance(requested)
-        finally:self._custom_allowed=False
+        report = self.diagnostics()
+        if self._ui_mode:
+            self._technical_output.append(json.dumps(report, indent=2))
+        action, groups, selected = self.maintenance_plan(report, requested)
+        if action == 'reuse':
+            return ['LVS Python packages are ready. No changes were needed.'] if self._ui_mode else False
+        if self.wheelhouse and not self.wheelhouse.is_dir():
+            raise EnvironmentError('The selected local package folder is unavailable: ' + str(self.wheelhouse))
+
+        self.screens.write('Recommended action: ' + self.action_label(action))
+        if requested != 'rebuild' or report['recommendation']['action'] == action:
+            self.screens.write(self.operator_reason(report, action))
+        changes = {
+            'create': 'Create a local Python environment and install the required packages.',
+            'repair': 'Restore pip and synchronize packages in the current environment. There is no package rollback.',
+            'sync': 'Synchronize packages in the current environment. There is no package rollback.',
+            'rebuild': 'Create a fresh local Python environment and keep the current one as a backup.',
+            'recover': 'Restore the verified backup if needed and keep any unfinished files. Then check the '
+                       'environment and finish setup, repairing packages in place or saving a backup before a rebuild if needed.',
+        }
+        self.screens.write(changes[action])
+        if 'google' in groups:
+            self.screens.write('This operation includes Google Drive packages.')
+        self.screens.write('Package source: ' + (str(self.wheelhouse) if self.wheelhouse else 'Online package index'))
+        identity = self.path_identity(self.venv)
+        record = report['environment'].get('maintenance')
+        if not self.confirm('Project files, results, settings and credentials are kept. Stop LVS and other installers first.',
+                            'Start ' + ('Google Drive setup' if requested == 'google' else 'maintenance')):
+            return False
+
+        with self.maintenance_lock():
+            current = self.diagnostics()
+            if (self.maintenance_plan(current, requested) != (action, groups, selected)
+                    or self.path_identity(self.venv) != identity or current['environment'].get('maintenance') != record
+                    or current['selected_interpreter_details'] != report['selected_interpreter_details']):
+                raise EnvironmentError('The environment changed during review. Start the operation again to review the new plan.')
+            if action == 'recover':
+                self.screens.write('Recovering the previous setup…')
+                self.perform(lambda: self.recover_interrupted(reviewed=True))
+                action, groups, selected = self.maintenance_plan(self.diagnostics(), requested)
+            if action in ('create', 'rebuild'):
+                self.screens.write('Creating the local Python environment…')
+                self.perform(lambda: self.replace_environment(selected, groups))
+            elif action != 'reuse':
+                if action == 'repair':
+                    self.screens.write('Restoring the local package installer…')
+                self.perform(lambda: self.synchronize_groups(groups))
+            if requested == 'google' and self._ui_mode:
+                return self.google_status_screen(installed=True)
+        return ['LVS Python packages and imports verified.'] if self._ui_mode else True
 
     def choose_python(self):
         options = self.candidates()
         for i, option in enumerate(options, 1):
             self.output('{}. {} {}'.format(i, option['path'], option['details'].get('version', option['details'].get('error'))))
-        raw = self.ask('Python number, installed interpreter path, or Enter to keep current/default: ').strip()
-        if not raw and self.selected and 'error' in self.probe(self.selected):
-            self.output('Previously selected interpreter is unavailable; selecting a suitable installed default.')
-            self.selected=None
-        if raw:
+        raw = self.ask('Python number or installed path (0 for automatic, Enter to keep current): ').strip()
+        if raw == '0':
+            self.selected = None
+        elif raw:
             if raw.isdigit():
                 if not 1 <= int(raw) <= len(options):
                     raise EnvironmentError('Interpreter option is out of range')
@@ -1046,17 +1157,6 @@ class EnvironmentManager:
         try:return function()
         finally:self.output=previous
 
-    def advanced_settings(self):
-        while True:
-            self.screens.open('Advanced settings — this session only')
-            self.screens.write('1. Choose an installed Python\n2. Choose online or local packages\n3. Return to the operation')
-            choice=self.ask('Choose [3]: ').strip() or '3'
-            if choice=='3':return
-            if choice=='1':self.choose_python()
-            elif choice=='2':self.choose_packages()
-            else:
-                if self.screens.results('Invalid choice',['Choose 1, 2 or 3.'])=='exit':raise EOFError()
-
     @staticmethod
     def short_error(error):
         lines=[line.strip() for line in plain_text(error).splitlines() if line.strip()]
@@ -1064,23 +1164,21 @@ class EnvironmentManager:
         message=(useful[-1] if useful else lines[-1]) if lines else 'The operation could not complete.'
         return message if len(message)<=300 else message[:297]+'...'
 
-    def run_screen(self, title, function, health=False, summary=None):
+    def run_screen(self, title, function, summary=None):
         self.screens.open(title)
-        self._ui_mode=True;self._technical_output=[];self._operation_log=[]
-        report=None;follow=None;lines=[]
+        self._ui_mode = True
+        self._technical_output = []
+        self._operation_log = []
         try:
-            if health:
-                report=function();self.show_inspection(report)
-                self._technical_output.append(json.dumps(report,indent=2))
-                action=report['recommendation']['action']
-                if action not in ('reuse','manual','wait'):follow=self.action_label(action)
-                lines=['Health check finished. No environment or package changes were made.']
+            result = function()
+            if isinstance(result, list):
+                lines = result
+            elif result is False:
+                lines = ['Cancelled. No changes were made.']
             else:
-                result=function()
-                lines=[('Cancelled. No operation was performed.' if result is False else
-                        (summary or 'Operation completed. See the notes below for any saved environments.'))]
+                lines = [summary or 'Operation completed.']
         except KeyboardInterrupt as error:
-            lines=['Operation interrupted. Check environment health before trying again.']
+            lines=['Operation interrupted. Check system readiness before trying again.']
             self._technical_output.append('KeyboardInterrupt: '+str(error))
         except EOFError:
             lines=['Input closed. No further operation will be started.']
@@ -1088,89 +1186,151 @@ class EnvironmentManager:
             lines=['Operation did not complete.',self.short_error(str(error))]
             self._technical_output.append(str(error))
         finally:
-            self._ui_mode=False;self._custom_allowed=False
+            self._ui_mode = False
+        restored = any(message.startswith('Previous environment restored') for message in self._operation_log)
         for message in self._operation_log:
-            if any(word in message.lower() for word in ('backup','retained','restored','cleanup','partial')):
+            if restored and message.startswith('Previous environment retained:') and not Path(message.split(': ', 1)[1]).exists():
+                continue
+            if message.startswith(('Previous environment', 'Partial replacement retained:', 'Partial creation retained:',
+                                   'Previous helper retained:', 'Recovery failed.')):
                 message=message.replace('Previous environment retained:', 'Previous environment saved as backup:')
                 message=message.replace('Partial replacement retained:', 'Unfinished environment saved for recovery:').replace('Partial creation retained:', 'Unfinished environment saved for recovery:')
-                message=message.replace('Inspect before resuming.', 'Check environment health before continuing.')
                 if message not in lines:lines.append(message)
         try:
             record=self.operation_record()
             if record.get('status') in ('failed','running','cleanup_unconfirmed'):
-                if record.get('operation') in ('synchronize','tools'):
-                    lines.append('The package update may be partial. It has not been rolled back. Check health, then retry after resolving the problem.')
-                elif record.get('status')=='cleanup_unconfirmed':
-                    lines.append('Installer cleanup is not confirmed. Keep all environments and backups; stop installer processes before manual recovery.')
-                else:lines.append('Setup recovery may still be needed. Keep saved environments and check health before continuing.')
+                if record['status'] == 'cleanup_unconfirmed':
+                    lines.append('Installer cleanup is not confirmed. Keep all environments and backups, and stop installer processes before manual recovery.')
+                elif record['operation'] in ('synchronize', 'tools'):
+                    lines.append('The package update may be partial. It has not been rolled back. Check system readiness before retrying.')
+                else:
+                    lines.append('Setup recovery may still be needed. Keep saved environments and check system readiness.')
         except (EnvironmentError,OSError,ValueError) as error:
             lines.append('Recovery information could not be read. Keep all saved environments and review technical details.')
             self._technical_output.append(str(error))
         details='\n\n'.join(self._technical_output+self._operation_log)
-        reply=self.screens.results(title+' — results',lines,details,follow)
-        if reply=='follow':
-            return self.run_screen('Recommended maintenance',self.guided_maintenance)
-        return reply
+        return self.screens.results(title + ' — results', lines, details)
 
-    def choose_submenu(self, title, text, back):
-        self.screens.open(title);self.screens.write(text)
-        return self.ask('Choose [{}]: '.format(back)).strip() or str(back)
+    def choose_submenu(self, title, options, default):
+        self.screens.open(title)
+        for number, label in enumerate(options, 1):
+            self.screens.write('{}. {}'.format(number, label))
+        return self.ask('Choose [{}]: '.format(default)).strip() or str(default)
 
-    def google_status_screen(self):
-        value=self.google_readiness()
-        self._technical_output.append(json.dumps(value,indent=2))
-        self.screens.write('Google Python packages: '+('Required versions installed' if value['python_dependencies_installed'] else 'Need installation or update'))
-        self.screens.write('Google Python imports: '+('Working' if value['python_modules_importable'] else 'Unavailable'))
-        readiness=value['existing_uploader_readiness']
-        for key,label in [('credential_exists','Credentials file'),('shared_drive_id_configured','Shared Drive configuration'),('dns_ok','Google DNS lookup')]:
-            state=readiness.get(key)
-            self.screens.write(label+': '+('Available' if state is True else 'Not ready' if state is False else 'Not checked'))
-        self.screens.write('Uploader readiness: '+('Ready according to the existing checks' if value['overall_uploader_readiness'] else 'Not ready'))
-        self.screens.write('These checks do not authenticate or test upload permissions.')
-        return True
+    def system_readiness(self):
+        report = self.diagnostics()
+        self._technical_output.append(json.dumps(report, indent=2))
+        self.show_inspection(report)
+        for path in report['environment']['retained_environments'][:3]:
+            self.screens.write('Saved environment: ' + path)
+
+        selected = report['selected_interpreter']
+        lines = []
+        if not isinstance(selected, str):
+            lines.append('Thermal Assist prerequisites: Not checked. A compatible Python is required.')
+        else:
+            try:
+                checked = self.checked([selected, '-I', '-S', '-c', THERMAL_CHECK, str(self.root)])
+                value = json.loads(checked.stdout)
+                lines.append('Thermal Assist prerequisites: ' +
+                             ('Detected' if value['status'] == 'PREREQUISITES_DETECTED' else 'Unavailable'))
+                lines.extend(value[key] for key in ('reason', 'action') if value.get(key))
+                smartctl = value.get('dependencies', {}).get('smartctl', {})
+                if smartctl.get('detail'):
+                    lines.append('Optional SMART support: ' + smartctl['detail'])
+            except (EnvironmentError, ValueError, KeyError) as error:
+                self._technical_output.append(str(error))
+                lines.append('Thermal Assist prerequisites: Check could not complete. See technical details.')
+        lines.append('Inspection finished. No helpers were built, packages changed, or workloads started.')
+        return lines
+
+    def google_status_screen(self, installed=False):
+        value = self.google_readiness()
+        self._technical_output.append(json.dumps(value, indent=2))
+        lines = ['LVS Python packages and imports verified.'] if installed else []
+        lines.append('Google Python packages: ' +
+                     ('Required versions installed' if value['python_dependencies_installed'] else 'Need installation or update'))
+        lines.append('Google Python imports: ' + ('Working' if value['python_modules_importable'] else 'Unavailable'))
+        readiness = value['existing_uploader_readiness']
+        for key, label, available, missing in (
+                ('credential_exists', 'Credentials file', 'Found', 'Missing'),
+                ('shared_drive_id_configured', 'Shared Drive configuration', 'Configured', 'Missing'),
+                ('dns_ok', 'Google DNS lookup', 'Resolved', 'Lookup failed')):
+            state = readiness.get(key)
+            lines.append(label + ': ' + (available if state is True else missing if state is False else 'Not checked'))
+        lines.append('Uploader readiness: ' + ('Ready for an upload attempt' if value['overall_uploader_readiness'] else 'Not ready'))
+        lines.append('Authentication and upload permissions were not tested.')
+        return lines
+
+    def advanced_menu(self):
+        while True:
+            choice = self.choose_submenu('Advanced maintenance', (
+                'Choose an installed Python', 'Choose online or local packages',
+                'Update pip and packaging tools', 'Force a fresh Python environment',
+                'Build and check native helpers', 'Run full dependency check and save a report',
+                'Back to the main menu'), 7)
+            if choice == '7':
+                return 'back'
+            if choice == '1':
+                reply = self.run_screen('Choose Python', self.choose_python,
+                                        summary='Python selection applies to this session. No environment was replaced.')
+            elif choice == '2':
+                reply = self.run_screen('Choose package source', self.choose_packages,
+                                        summary='Package source applies to this session. No packages were changed.')
+            elif choice == '3':
+                reply = self.run_screen('Update pip and packaging tools', lambda: self.perform(self.upgrade_tools),
+                                        summary='Packaging tools updated and selected packages verified.')
+            elif choice == '4':
+                reply = self.run_screen('Force a fresh Python environment', lambda: self.guided_maintenance('rebuild'))
+            elif choice == '5':
+                reply = self.run_screen('Native helper programs', lambda: self.perform(lambda: self.bridge(
+                    NATIVE, 'Build native helpers, keep existing binaries as backups and run readiness queries. '
+                    'No stress workload will run.')), summary='Native helper build and readiness queries completed.')
+            elif choice == '6':
+                reply = self.run_screen('Full LVS dependency check', lambda: self.perform(lambda: self.bridge(
+                    DEPENDENCIES, 'Check system and hardware dependencies and save a report. '
+                    'This can build native helpers and check DNS.')), summary='Dependency checks completed. '
+                    'See technical details for findings and the saved report.')
+            else:
+                reply = self.screens.results('Invalid choice', ['Choose a number from 1 to 7.'])
+            if reply == 'exit':
+                return reply
+
+    def google_menu(self):
+        choice = self.choose_submenu('Google Drive support', (
+            'Install or update Google Drive packages', 'Check Google Drive readiness', 'Back to the main menu'), 3)
+        if choice == '1':
+            return self.run_screen('Google Drive setup', lambda: self.guided_maintenance('google'))
+        if choice == '2':
+            return self.run_screen('Google Drive readiness', self.google_status_screen)
+        if choice != '3':
+            return self.screens.results('Invalid choice', ['Choose a number from 1 to 3.'])
+        return 'back'
 
     def menu(self):
-        while True:
-            self.screens.open('LVS Environment Manager')
-            self.screens.write('1. Check environment health\n2. Set up or repair Python environment\n'
-                               '3. Update installed Python packages\n4. Google Drive packages and readiness\n'
-                               '5. Rebuild Python environment\n6. Build or check native helper programs\n'
-                               '7. Run the full LVS dependency check\n8. Exit\n9. Check Thermal Assist platform requirements')
-            try:
-                choice=self.ask('Choose [1]: ').strip() or '1'
-                if choice=='8':return
-                if choice=='1':reply=self.run_screen('Environment health',self.diagnostics,health=True)
-                elif choice=='2':reply=self.run_screen('Set up or repair Python environment',lambda:self.guided_maintenance('repair'))
-                elif choice=='5':reply=self.run_screen('Rebuild Python environment',lambda:self.guided_maintenance('rebuild'))
-                elif choice=='3':
-                    sub=self.choose_submenu('Python package maintenance',
-                        '1. Update the packages required by LVS\n2. Update pip and build tools (advanced)\n'
-                        '3. Choose Python for the next operation (advanced)\n4. Choose package source (advanced)\n5. Back to the menu',5)
-                    if sub=='5':continue
-                    if sub=='1':reply=self.run_screen('Update installed Python packages',lambda:self.guided_maintenance('sync'))
-                    elif sub=='2':reply=self.run_screen('Update Python installation tools',lambda:self.perform(self.upgrade_tools))
-                    elif sub=='3':reply=self.run_screen('Choose Python',self.choose_python,summary='Python selection reviewed. This choice applies to this manager session; the environment was not replaced.')
-                    elif sub=='4':reply=self.run_screen('Choose package source',self.choose_packages,summary='Package source reviewed. No packages were changed.')
-                    else:reply=self.screens.results('Invalid choice',['Choose one of the listed numbers.'])
-                elif choice=='4':
-                    sub=self.choose_submenu('Google Drive support','1. Install or update Google Drive packages\n2. Check Google Drive readiness\n3. Back to the menu',3)
-                    if sub=='3':continue
-                    if sub=='1':reply=self.run_screen('Google Drive packages',lambda:self.guided_maintenance('google'),
-                        summary='The selected maintenance step finished. If setup or rebuilding was needed first, choose Google Drive packages again to add them.')
-                    elif sub=='2':reply=self.run_screen('Google Drive readiness',self.google_status_screen,summary='Google Drive readiness check finished. No package changes were made.')
-                    else:reply=self.screens.results('Invalid choice',['Choose one of the listed numbers.'])
-                elif choice=='6':reply=self.run_screen('Native helper programs',lambda:self.perform(lambda:self.bridge(NATIVE,
-                    'Build helper programs for this machine, save existing programs as backups and run readiness queries only? No stress workload will run.')),
-                    summary='Native helper build/check finished. This does not establish physical ISA acceptance.')
-                elif choice=='7':reply=self.run_screen('Full LVS dependency check',lambda:self.perform(lambda:self.bridge(DEPENDENCIES,
-                    'Run the existing LVS dependency check and save its report? It may build/query helpers and check DNS; no system packages will be installed.')),
-                    summary='Dependency check finished. Review the full findings and saved-report location in technical details; this is not a hardware PASS.')
-                elif choice=='9':reply=self.run_screen('Thermal Assist platform requirements',self.thermal_operation)
-                else:reply=self.screens.results('Invalid choice',['Choose a number from 1 to 9.'])
-                if reply=='exit':return
-            except (EOFError,KeyboardInterrupt):
-                self.screens.write('\nClosing the manager. No further operation will be started.');return
-
+        try:
+            while True:
+                choice = self.choose_submenu('LVS Environment Manager', (
+                    'Set up or repair LVS', 'Update LVS dependencies', 'Google Drive support',
+                    'Check system readiness', 'Advanced maintenance', 'Exit'), 1)
+                if choice == '6':
+                    return
+                if choice == '1':
+                    reply = self.run_screen('Set up or repair LVS', self.guided_maintenance)
+                elif choice == '2':
+                    reply = self.run_screen('Update LVS dependencies', lambda: self.guided_maintenance('sync'))
+                elif choice == '3':
+                    reply = self.google_menu()
+                elif choice == '4':
+                    reply = self.run_screen('System readiness', self.system_readiness)
+                elif choice == '5':
+                    reply = self.advanced_menu()
+                else:
+                    reply = self.screens.results('Invalid choice', ['Choose a number from 1 to 6.'])
+                if reply == 'exit':
+                    return
+        except (EOFError, KeyboardInterrupt):
+            self.screens.write('\nClosing the manager. No further operation will be started.')
 
 
 def main(argv=None):

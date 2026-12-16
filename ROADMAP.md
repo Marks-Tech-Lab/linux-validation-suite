@@ -37,13 +37,17 @@ acceptance. Existing historical sections retain their original release scope.
    prerelease**. Its physical acceptance campaign is closed within the recorded
    boundaries; post-release development is not retroactively part of that release.
 
+6. [x] Publish [v0.5.5-alpha](docs/release_notes_v0.5.5-alpha.md) and close its
+   storage qualification within the recorded physical acceptance boundary.
+
 ### Authoritative current development queue — seven waves
 
 This is the **single authoritative current priority queue**. ISA and dynamic-stress
 sections below retain detailed scope, gates and evidence; their local ordering
 operates within these waves, not as competing immediate priorities. Planned work
 is not implemented, software-validated or physically accepted merely because it
-has been adopted here. This roadmap edit authorizes no implementation or campaign.
+has been adopted here. The Environment Manager correction is the checkpoint
+before Wave 3.
 
 1. [x] **Python Environment Lifecycle — complete for implementation/software scope.**
    Implemented, software-validated and committed, including guided Python
@@ -100,8 +104,21 @@ has been adopted here. This roadmap edit authorizes no implementation or campaig
    available resources; a 24-bay example is not a fixed hardware assumption.
    This is **not a storage benchmark or data-integrity test** and does not expand
    or replace the accepted Storage Health/Storage Benchmark baselines.
+
+   [x] **Environment Manager usability and containment correction — software checkpoint before Wave 3.**
+   Reconcile the November 4 Python lifecycle and November 20 containment
+   requirements in the existing [Environment Manager contract](docs/environment_manager.md).
+   Completion requires one reviewed setup/repair plan with truthful recovery and
+   one-operation Google prerequisite handling, read-only Python and Thermal Assist
+   readiness, explicit approval for report/build operations, preserved noninteractive
+   interfaces and privileged recovery controls, and focused transcript and consolidated
+   software verification. Results: 24/24 focused checks, 558/558 consolidated
+   smoke checks and 81/81 profiles valid. Broader real-host deployment remains
+   a separate gate.
+   Review and accept this milestone before resuming ARM64 implementation.
+
 3. [ ] **ARM64 ISA completion — planned remaining implementations.**
-   Finish adopted **SVE BF16** and **SVE2 QRDMLA (`sve2_qrdmla`)**, Spark first,
+   Implement **SVE BF16** first, followed by **SVE2 QRDMLA (`sve2_qrdmla`)**, Spark first,
    with separate arithmetic/integrity and sustained-stress gates. Confirm current
    capabilities and the actual tested VL on GB10 Spark, then Snapdragon shared
    helper/baseline compatibility and supported execution or truthful negative-

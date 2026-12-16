@@ -15,10 +15,6 @@ def plain_text(value):
     return ''.join(c for c in text if c in '\n\t' or ord(c)>=32 and ord(c)!=127)
 
 
-class CustomizeEnvironment(Exception):
-    """Return from an unapproved review to optional settings, before any work."""
-
-
 class EnvironmentScreens:
     def __init__(self, ask=input, output=print, stdin=None, stdout=None, environ=None):
         self.ask=ask;self.output=output
@@ -45,38 +41,38 @@ class EnvironmentScreens:
         if self.can_clear():self.output('\x1b[2J\x1b[H')
         self.write('\n'+title+'\n'+'='*len(title))
 
-    def confirm(self, message, action='Continue with this operation', custom=False):
+    def confirm(self, message, action='Continue with this operation'):
         self.write(message)
-        self.write('1. '+action+'\n2. Cancel and return')
-        if custom:self.write('3. Advanced settings (Python or local packages)')
+        self.write('1. ' + action + '\n2. Cancel and return')
         while True:
-            choice=self.ask('Choose [2]: ').strip() or '2'
-            if choice=='1':return True
-            if choice=='2':return False
-            if choice=='3' and custom:raise CustomizeEnvironment()
-            self.write('Choose 1 or 2'+(', or 3 for advanced settings.' if custom else '.'))
+            try:
+                choice = self.ask('Choose [2]: ').strip() or '2'
+            except (EOFError, KeyboardInterrupt):
+                return False
+            if choice in ('1', '2'):
+                return choice == '1'
+            self.write('Choose 1 or 2.')
 
     def details(self, text):
         lines=plain_text(text).splitlines() or ['No additional details.']
-        page=max(8,min(40,shutil.get_terminal_size(fallback=(80,24)).lines-6))
+        page = (max(8, min(40, shutil.get_terminal_size(fallback=(80, 24)).lines - 6))
+                if self.can_clear() else len(lines))
         for offset in range(0,len(lines),page):
             self.write('\nTechnical details\n'+ '\n'.join(lines[offset:offset+page]))
             if offset+page<len(lines):
                 if self.ask('Enter for more details, or 0 to return: ').strip()=='0':return
 
-    def results(self, title, lines, details='', follow=None):
+    def results(self, title, lines, details=''):
         # Do not clear on entry: output produced before an error stays visible.
         self.awaiting_ack=True
         self.write('\n'+title+'\n'+'-'*len(title))
         for line in lines:self.write(line)
         while True:
             self.write('\n1. Back to the menu\n2. Technical details')
-            if follow:self.write('3. '+follow)
             try:
                 choice=self.ask('Choose [1]: ').strip() or '1'
                 if choice=='1':self.awaiting_ack=False;return 'back'
                 if choice=='2':self.details(details)
-                elif choice=='3' and follow:self.awaiting_ack=False;return 'follow'
                 else:self.write('Choose one of the listed numbers.')
             except (EOFError,KeyboardInterrupt):
                 self.write('\nResults left on screen. Closing the manager.')

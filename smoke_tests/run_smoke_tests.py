@@ -34,6 +34,7 @@ from smoke_tests.environment_ui_checks import (
     run_environment_ui_terminal_checks, run_environment_ui_confirmation_checks,
     run_environment_ui_results_checks, run_environment_ui_navigation_checks,
     run_environment_ui_details_upgrade_checks, run_environment_ui_real_terminal_checks,
+    run_environment_technician_workflows, run_environment_review_race_checks,
 )
 from smoke_tests.storage_thermal_crypt_checks import (run_overlay_layer_syntax_checks, run_ostree_boot_record_checks, run_bazzite_composefs_topology_checks, run_crypt_system_submount_checks, run_crypt_kernel_status_checks, run_crypt_topology_checks, run_crypt_atomic_overlay_checks, run_thermal_deployment_checks)
 from smoke_tests.storage_thermal_shared_checks import (run_offline_btrfs_membership_checks, run_shared_contract_checks, run_shared_topology_checks, run_shared_descriptor_checks, run_shared_supervisor_checks, run_shared_owned_stage_checks, run_shared_interactive_checks, run_shared_vm_evidence_checks)
@@ -29583,6 +29584,8 @@ def main() -> int:
         run_environment_ui_navigation_checks,
         run_environment_ui_details_upgrade_checks,
         run_environment_ui_real_terminal_checks,
+        run_environment_technician_workflows,
+        run_environment_review_race_checks,
         run_environment_upgrade_identity_checks,
         run_environment_guided_workflow_checks,
         run_environment_maintenance_lock_checks,

@@ -101,6 +101,9 @@ def run_posix_bootstrap_override_checks():
         result=shell(root,override=active);assert result.returncode==0
         args=(root/'delegation.args').read_text().splitlines()
         assert args[0]==str(base) and args[args.index('--python')+1]==str(base)
+        result=shell(root,'--python',active)
+        assert result.returncode==0
+        assert (root/'delegation.args').read_text().splitlines()[-2:]==['--python',str(base)]
 
 
 def run_posix_bootstrap_prerequisite_guidance_checks():
@@ -111,30 +114,34 @@ def run_posix_bootstrap_prerequisite_guidance_checks():
             p=root/'path'/name;p.write_text('#!/bin/sh\nprintf invoked > '+shlex.quote(str(root/'installer.called'))+'\nexit 99\n');p.chmod(0o755)
         result=shell(root)
         assert result.returncode==0 and 'MANAGER_DELEGATED' in result.stdout
-        assert 'ensurepip' in result.stderr and 'creation/rebuild requires' in result.stderr
+        assert not result.stderr and 'ensurepip.version' not in (root/'python.calls').read_text()
         assert not (root/'installer.called').exists() and not (root/'.venv').exists()
         # Resolving prerequisites and rerunning resumes the ordinary manager.
         fake_python(root,support=True);result=shell(root)
-        assert result.returncode==0 and 'creation/rebuild requires' not in result.stderr
+        assert result.returncode==0 and not result.stderr
         for release,expected,forbidden in [
-            ('ID=debian\nVERSION_ID=13\n','apt-get install python3 python3-venv','dnf install'),
+            ('ID=debian\nVERSION_ID=13\n','python3-venv','dnf install'),
             ('ID=ubuntu\nID_LIKE=debian\n','python3-venv','dnf install'),
-            ('ID=fedora\n','dnf provides','apt-get install'),
+            ('ID=fedora\n','Fedora or image Python provider','apt-get install'),
             ('ID=bazzite\nID_LIKE="fedora"\n','Image-based system','dnf install'),
-            ('ID=unknown\n','distro/image administrator','apt-get install'),
+            ('ID=unknown\n','distro or image administrator','apt-get install'),
         ]:
             os_release=root/'os-release';os_release.write_text(release+'IGNORED="$(touch unsafe)"\n')
-            command='. "$1"; lvs_python_guidance "$2" "$3"'
+            command='. "$1"; lvs_python_guidance "$2" "$3" "$3-no-container"'
             result=subprocess.run(['/bin/sh','-c',command,'bootstrap',str(root/'scripts/lvs_python_bootstrap.sh'),str(os_release),str(root/'no-ostree')],
                 cwd=root,env={**os.environ,'PATH':str(root/'path')},capture_output=True,text=True,check=True)
             assert expected in result.stderr and forbidden not in result.stderr
-            assert 'sudo is not assumed' in result.stderr and not (root/'installer.called').exists()
+            assert 'mutable host, managed image or container' in result.stderr and not (root/'installer.called').exists()
             assert not (root/'unsafe').exists()
         # An actual image-based marker overrides mutable distro assumptions.
         marker=root/'ostree';marker.touch();os_release.write_text('ID=fedora\n')
         result=subprocess.run(['/bin/sh','-c',command,'bootstrap',str(root/'scripts/lvs_python_bootstrap.sh'),str(os_release),str(marker)],
                               capture_output=True,text=True,check=True)
         assert 'Image-based system' in result.stderr and 'dnf install' not in result.stderr
+        command='. "$1"; lvs_python_guidance "$2" "$3" "$4"'
+        result=subprocess.run(['/bin/sh','-c',command,'bootstrap',str(root/'scripts/lvs_python_bootstrap.sh'),
+                               str(os_release),str(marker),str(marker)],capture_output=True,text=True,check=True)
+        assert 'Container signals detected' in result.stderr and 'Image-based system' not in result.stderr
 
 
 def run_posix_bootstrap_delegation_legacy_checks():
@@ -161,8 +168,9 @@ def run_posix_bootstrap_delegation_legacy_checks():
         assert result.returncode==0,(result.stdout,result.stderr)
         calls=(root/'python.calls').read_text()
         assert '-m venv '+str(root/'.venv') in calls
-        assert str(root/'.venv/bin/python')+' -m pip install --upgrade pip' in calls
-        assert '-m pip install -r '+str(root/'requirements.txt') in calls
+        assert str(root/'.venv/bin/python')+' -I -m pip --require-virtualenv' in calls
+        assert '--no-cache-dir install --no-user --upgrade pip' in calls
+        assert '--no-cache-dir install --no-user -r '+str(root/'requirements.txt') in calls
         # Existing compatible venv is reused, with PYTHON override retained.
         (root/'python.calls').write_text('')
         result=subprocess.run([bash,str(root/'scripts/setup_venv.sh')],cwd=root,env=env,capture_output=True,text=True)
