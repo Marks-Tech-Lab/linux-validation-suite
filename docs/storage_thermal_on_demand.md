@@ -262,21 +262,17 @@ interruption governed by the existing fail-threshold setting. Worker
 execution evidence remains independent. Firmware-reported values remain
 diagnostic.
 
-## Short copied-source confirmation
+## Portable deployment and production confirmation
 
-Use a disposable copy of LVS without Git metadata and prepare its managed
-Python environment from an offline wheelhouse. From that copy, use the normal
-CLI or TUI startup grant and **Review and run**. Use one short Thermal Assist-only
-stage with one positively identified internal data drive, required temperature
-monitoring, and a low read-only budget. Leave system-drive authorization off.
-Keep the run directory and copied LVS workspace away from the test target.
-The authorized review must show exactly the intended eligible drive before
-starting. Existing legacy ownership, canonical recovery, and topology blockers
-remain authoritative.
+Copy the complete committed LVS source tree for the deployment revision,
+including `third_party/fio/`. The copy can omit `.git`. Prepare a local Python
+environment with `./setup.sh`, using `--wheelhouse PATH` for offline setup.
+Keep each destination's local settings, results, credentials and recovery state
+on that system. Use the normal CLI or TUI startup grant and **Review and run**
+for the intended production profile.
 
-A bounded confirmation should verify committed admission, nonzero fio reads,
-active duration and assigned/achieved rates, recorded temperature and provider,
-orderly cleanup, and consistent text, JSON and HTML output. If the operator
-cannot authorize the protected runtime or verify canonical recovery, stop
-before admission and record the blocker. Regular-file tool qualification is
-preparation evidence only.
+Physical confirmation of Git-less Thermal Assist is pending real-world
+production testing. Normal validation runs replace the dedicated confirmation.
+Collect evidence of committed admission, nonzero fio reads, active duration,
+assigned and achieved rates, temperature and provider, and orderly cleanup.
+The previously published storage qualification retains its recorded scope.

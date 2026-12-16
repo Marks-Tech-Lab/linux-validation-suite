@@ -104,6 +104,10 @@ The priorities below govern new work. The detailed ISA and dynamic-stress
 sections retain their scope, gates, and acceptance evidence. Complete priorities
 2 and 3 before resuming ISA development.
 
+The Git-less Thermal Assist software correction is complete. Physical
+confirmation is pending normal validation runs on production systems using
+the [portable deployment](docs/storage_thermal_on_demand.md#portable-deployment-and-production-confirmation).
+
 1. [x] **Environment Manager usability and containment correction — accepted and closed.**
    The correction reconciled the November 4 Python lifecycle and November 20
    containment requirements in the [Environment Manager contract](docs/environment_manager.md).
