@@ -306,6 +306,14 @@ def merge_health(primary: Dict[str, Any], fallback: Dict[str, Any]) -> Dict[str,
     return merged
 
 
+STORAGE_HEALTH_TOOL_ARGS = {
+    "lsblk": ("--version",),
+    "udevadm": ("--version",),
+    "smartctl": ("--version",),
+    "nvme": ("version",),
+}
+
+
 class StorageHealthEnricher:
     """Classify block devices and query optional read-only health tools."""
 
@@ -327,7 +335,7 @@ class StorageHealthEnricher:
         self.temperature_by_block = dict(temperature_by_block or {})
         self.tool_paths = {
             name: which_command(name)
-            for name in ("lsblk", "udevadm", "smartctl", "nvme")
+            for name in STORAGE_HEALTH_TOOL_ARGS
         }
         self.lsblk_devices = self._load_lsblk_devices()
 
@@ -545,15 +553,9 @@ class StorageHealthEnricher:
         return {**classification, "storage_health": health}
 
     def tool_capabilities(self) -> Dict[str, Dict[str, Any]]:
-        commands = {
-            "lsblk": ["--version"],
-            "udevadm": ["--version"],
-            "smartctl": ["--version"],
-            "nvme_cli": ["version"],
-        }
         result = {}
-        for key, args in commands.items():
-            executable = "nvme" if key == "nvme_cli" else key
+        for executable, args in STORAGE_HEALTH_TOOL_ARGS.items():
+            key = "nvme_cli" if executable == "nvme" else executable
             path = self.tool_paths.get(executable)
             version = ""
             if path:

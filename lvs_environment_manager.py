@@ -199,7 +199,7 @@ def system_environment(os_release='/etc/os-release'):
             'package_managers': managers, 'immutable_or_image_based': immutable,
             'image_tools_present': [name for name in managers if name in ('rpm-ostree', 'bootc')],
             'system_package_action': 'guidance only; no automatic installation',
-            'provider_resolution': 'deferred; package_managers lists PATH matches only. Use the appropriate host, image or container documentation.'}
+            'provider_resolution': 'Use Check system readiness for read-only provider resolution. package_managers lists PATH matches only.'}
 
 
 def machine_identity():
@@ -1226,6 +1226,7 @@ class EnvironmentManager:
 
         selected = report['selected_interpreter']
         lines = []
+        value = {}
         if not isinstance(selected, str):
             lines.append('Thermal Assist prerequisites: Not checked. A compatible Python is required.')
         else:
@@ -1241,6 +1242,17 @@ class EnvironmentManager:
             except (EnvironmentError, ValueError, KeyError) as error:
                 self._technical_output.append(str(error))
                 lines.append('Thermal Assist prerequisites: Check could not complete. See technical details.')
+        if sys.version_info >= (3, 10):
+            from Modules.lvs_system_dependencies import inspect_system_dependencies, readiness_lines
+            try:
+                dependencies = inspect_system_dependencies(report, value)
+                self._technical_output.append(json.dumps(dependencies, indent=2))
+                lines.extend(readiness_lines(dependencies))
+            except (OSError, RuntimeError, ValueError) as error:
+                self._technical_output.append(str(error))
+                lines.append('System dependency inspection could not complete. See technical details.')
+        else:
+            lines.append('Open setup.sh with a compatible Python to check system package providers.')
         lines.append('Inspection finished. No helpers were built, packages changed, or workloads started.')
         return lines
 

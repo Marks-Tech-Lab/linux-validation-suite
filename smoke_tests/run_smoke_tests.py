@@ -30,6 +30,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from smoke_tests.system_dependency_checks import (
+    run_system_dependency_context_checks, run_system_manager_authority_checks,
+    run_system_provider_query_checks, run_system_dependency_plan_checks,
+    run_system_dependency_readiness_checks, run_system_query_budget_checks,
+)
 from smoke_tests.environment_ui_checks import (
     run_environment_ui_terminal_checks, run_environment_ui_confirmation_checks,
     run_environment_ui_results_checks, run_environment_ui_navigation_checks,
@@ -29584,6 +29589,12 @@ def main() -> int:
         run_environment_ui_navigation_checks,
         run_environment_ui_details_upgrade_checks,
         run_environment_ui_real_terminal_checks,
+        run_system_dependency_context_checks,
+        run_system_manager_authority_checks,
+        run_system_provider_query_checks,
+        run_system_dependency_plan_checks,
+        run_system_dependency_readiness_checks,
+        run_system_query_budget_checks,
         run_environment_technician_workflows,
         run_environment_review_race_checks,
         run_environment_upgrade_identity_checks,

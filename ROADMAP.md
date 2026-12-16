@@ -115,15 +115,17 @@ sections retain their scope, gates, and acceptance evidence. Complete priorities
    smoke checks, and 81/81 valid profiles. Broader real-host deployment remains
    a separate gate with the limitations recorded in the contract.
 2. [ ] **System Dependency Management — complete and integrate with `setup.sh`.**
-   First implement read-only capability and provider resolution. Identify
-   installed, functional package managers and verify the authoritative
-   management context for mutable hosts, containers, and immutable or managed
-   images. Distribution identity and command presence are signals only.
-   Controlled package installation requires subsequent approval. Until then,
-   retain advisory-only guidance for system packages. Integrate the approved
-   workflow into the simplified `setup.sh` experience and preserve its
-   lightweight POSIX bootstrap, contained Python environment, and concise
-   numbered choices with an informed approval for the proposed changes.
+   - [x] **Phase A — read-only capability and provider resolution.** Check system
+     readiness uses shared capability probes, distinguishes available tools from
+     functional managers with verified root authority, and resolves candidates
+     against existing repository metadata. The review-only plan records scoped
+     outcomes and holds ambiguous, unavailable or image-managed cases. Completion
+     is scoped to the [Environment Manager contract and focused verification](docs/environment_manager.md#system-dependency-management).
+   - [ ] **Phase B — controlled installation and setup integration.** Requires
+     separate maintainer approval. Preserve advisory-only system-package guidance
+     until then. Reuse the Phase A plan in the existing six-option experience,
+     keep Python dependencies contained, and present the applicable solver changes
+     and any privilege or refresh requirements for an informed approval.
 3. [ ] **Migration Manager — review the design, then implement the approved redesign.**
    Hold a separate maintainer design review before implementation. Evaluate the
    existing local migration implementation against the original usability,

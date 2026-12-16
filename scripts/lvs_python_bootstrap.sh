@@ -102,7 +102,8 @@ lvs_python_guidance() {
                 printf '%s\n' 'Ask the distro or image administrator for a supported Python and its matching venv and ensurepip components.' >&2 ;;
         esac
     fi
-    printf '%s\n' 'Use the provisioning workflow for your mutable host, managed image or container as appropriate.' \
+    printf '%s\n' 'Provider inspection starts after a compatible Python can open Check system readiness.' \
+        'Use the provisioning workflow for your mutable host, managed image or container as appropriate.' \
         'A container can supply Python tooling. Hardware readiness must be assessed in the actual test environment.' >&2
     printf '%s\n' 'No globally installed pip is required. After resolving prerequisites, rerun ./setup.sh (or set PYTHON=/path/to/a/compatible/base/python).' >&2
 }

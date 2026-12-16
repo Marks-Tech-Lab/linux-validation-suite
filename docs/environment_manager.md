@@ -85,7 +85,7 @@ The full LVS checker remains authoritative for runtime/hardware readiness.
 | 1 | **Set up or repair LVS**. Reuse a verified environment or review the creation, repair, synchronization, recovery or rebuild that LVS recommends. |
 | 2 | **Update LVS dependencies**. Synchronize the required pins and retained optional groups. LVS handles prerequisite maintenance in the same operation. |
 | 3 | **Google Drive support**. Install or update the optional packages, including prerequisite maintenance, or check Drive readiness separately. |
-| 4 | **Check system readiness**. Inspect Python packages and the on-demand Thermal Assist prerequisites, including optional SMART support. |
+| 4 | **Check system readiness**. Inspect Python, system dependencies and cached package providers, including on-demand Thermal Assist prerequisites. |
 | 5 | **Advanced maintenance**. Choose an interpreter or local package source, update packaging tools, force a rebuild, build/query native helpers or run the full dependency checker and save its report. |
 | 6 | **Exit**. |
 
@@ -309,15 +309,121 @@ other architectures receive truthful unsupported guidance. Optional compilation
 failure continues to use LVS's established salvage/fail-closed machinery. Successful
 build/query evidence does not establish CPU ISA physical acceptance.
 
-## System-package groundwork and existing shell setup
+## System dependency management
 
-The bootstrap report includes OS metadata, architecture, and image indicators.
-The version-1 `package_managers` field lists PATH matches. Future read-only
-provider resolution must identify installed, functional package managers and
-establish the authoritative host, container or managed-image context. A command
-or distro name alone does not establish a functional and appropriate provider.
-System package resolution and installation remain separately scoped in the
-[roadmap](../ROADMAP.md).
+LVS identifies applicable dependencies and looks for providers with minimal
+technician input. Keep Python dependencies and LVS-managed builds inside the
+checkout wherever practical. Reserve host packages for genuine system
+prerequisites. The six-option Environment Manager remains the setup entrypoint.
+
+### Phase A inspection
+
+**Check system readiness** combines the existing Python and Thermal Assist checks
+with a passive inventory of the native compiler and standard headers, linker,
+build tools, stress utilities, GPU loaders and diagnostics, fio/libaio, storage
+health and telemetry utilities. It reuses the existing backend command inventory,
+compiler selection, DRM GPU discovery, Vulkan summary parsing, Storage Benchmark
+probe and storage health tool definitions. Device visibility, permission and
+runtime evidence are separate from an executable or loader being present. GPU
+and storage coverage remains limited to the devices visible in this environment.
+A partial observation, successful loader probe or detected prerequisite does not
+establish a hardware capability or affect workload eligibility.
+
+Phase A distinguishes required, recommended, optional and hardware-dependent
+items. It excludes satisfied and inapplicable items from its proposed package
+plan. It reports missing or unusable software, access or runtime problems and
+unverified capabilities separately. There is no blanket package list to install.
+
+Package-manager availability, functionality and authority over the current root
+are separate observations. The inspector uses trusted system tool paths, native
+query operations and installed package ownership of the frontend and the OS
+release file. The distro name is supporting context. Container markers and
+namespace evidence, native init and mount information, and booted image status
+help establish the management scope. A container manager applies to its own
+root. Image-managed and ambiguous roots are held for review. Multiple eligible
+frontends remain visible when selection is ambiguous. The legacy version-1
+`--check` continues to report PATH matches and Python bootstrap diagnostics.
+If Python is absent or too old, the POSIX shell prints prerequisite guidance.
+Functional provider inspection begins after a compatible Python can run LVS.
+
+### Provider query coverage
+
+Queries use existing local metadata and literal capability or package arguments.
+Exact package-name hints are checked against the selected manager's actual
+records. Where supported, file and virtual capability queries supplement the
+hints. The results distinguish one cached candidate, multiple candidates, an
+installed but unusable provider, missing or expired metadata, an unsuccessful
+search in cached metadata, and unresolved or incomplete queries. No package
+transaction or network freshness is implied by a cached candidate.
+
+| Manager | Discovery and local query boundary |
+|---|---|
+| APT | `apt-get indextargets` and `apt-cache policy` exercise the frontend and cache. `dpkg-query` checks installed ownership. `apt-cache policy` and `madison` verify that a candidate is present in repository metadata. `apt-file search` uses existing Contents indexes when available. A declared expired APT Release is reported separately. [APT frontend](https://manpages.debian.org/trixie/apt/apt-get.8.en.html), [cache commands](https://manpages.debian.org/bookworm/apt/apt-cache.8.en.html), [Contents queries](https://manpages.debian.org/trixie/apt-file/apt-file.1.en.html) |
+| DNF 4 and 5 | Local RPM metadata checks frontend and root ownership. Cache-only `repoquery` checks the installed database and queries package and file providers for the applicable native architecture. Plugins are disabled. Repository queries use a bounded temporary copy of standard system metadata and private log/cache paths. [DNF 4 commands](https://dnf.readthedocs.io/en/latest/command_ref.html), [DNF 5 options](https://dnf5.readthedocs.io/en/stable/dnf5.8.html), [DNF 5 repoquery](https://dnf5.readthedocs.io/en/stable/commands/repoquery.8.html) |
+| pacman | `-Q` checks the installed database. `-Si` checks exact names in cached sync databases. `-F --machinereadable` looks up paths when file databases for the configured repositories are present. [pacman query modes](https://man.archlinux.org/man/pacman.8) |
+| Zypper | RPM checks installed ownership. XML repo listing identifies enabled repositories. Exact package and provider searches use existing solver caches in temporary storage with auto-refresh disabled. [Zypper commands](https://manpages.opensuse.org/Tumbleweed/zypper/zypper.8.en.html), [libzypp environment controls](https://opensuse.github.io/libzypp/zypp-envars.html) |
+| APK | `info` checks installed ownership and `policy` checks cached repository availability. APK 2 searches virtual providers with exact search. APK 3 uses a structured `query` over repository metadata. Queries run with networking disabled. [Alpine package guide](https://docs.alpinelinux.org/user-handbook/0.1a/Working/apk.html), [APK 2 search source](https://raw.githubusercontent.com/alpinelinux/apk-tools/v2.14.10/src/app_search.c), [APK 3 query](https://man.archlinux.org/man/apk-query.8.en) |
+| OSTree, rpm-ostree and bootc | Local status JSON checks for an actual booted deployment. LVS queries rpm-ostree only when its daemon is already active. Some bootc versions require privilege for status. Phase A reports the image provisioning boundary and leaves image package resolution to a separately approved design. [OSTree status](https://ostreedev.github.io/ostree/man/ostree-admin-status.html), [rpm-ostree administration](https://coreos.github.io/rpm-ostree/administrator-handbook/), [bootc status](https://bootc.dev/bootc/man/bootc-status.8.html) |
+
+The inspection uses a shared time budget, per-command output bounds, and bounded
+temporary scratch files. Phase A makes no package changes, repository refreshes,
+system upgrades, or image changes, and uses no privilege escalation. Large,
+unreadable, partial or nonstandard caches may yield incomplete results. Freshness
+apart from recognized expiry evidence is unverified. Custom package roots,
+external package managers and image layering are outside the current resolver.
+File lookup coverage depends on what the local repository cache indexes.
+
+### Phase A completion and proposed Phase B
+
+Phase A completion covers the read-only setup integration, context-aware
+manager discovery, offline provider outcomes and deterministic regression
+coverage for missing, broken, ambiguous, expired and protected environments.
+`inspect_system_dependencies()` supplies the version-1 `proposed_plan` used by
+Technical details. It carries the target scope, verified frontend when selected,
+metadata status, capability priorities, and provider outcomes. The plan is
+read-only and contains no commands to execute.
+
+Subject to maintainer approval, Phase B should reuse this inventory and plan in
+**Set up or repair LVS**. Verify the environment, enabled repositories,
+applicability and selected providers again before approval. Show the proposed
+packages and the native solver's effects in plain language. Default to relevant
+missing requirements, keep optional items opt-in, and require a meaningful
+approval before requesting the minimum privilege for the reviewed operation.
+When providers are ambiguous, broken, based on expired metadata, or managed by
+an image or another host, give targeted guidance and leave installation pending.
+A separately approved metadata refresh, if needed, needs to be visible in the
+review. Recheck capabilities after the operation and report partial outcomes
+explicitly. If Python cannot start, the initial bootstrap remains advisory
+until an authorized pre-Python workflow is separately designed. See the
+[authoritative roadmap](../ROADMAP.md).
+
+### Phase A verification
+
+The targeted pass covered 31 checks across Phase A, the Environment Manager,
+the POSIX bootstrap, and passive Thermal Assist inspection. The package frontend
+fixtures exercise APT, DNF 4 and 5, pacman, Zypper, and APK 2 and 3. They cover
+ambiguous authority, missing and broken frontends, missing and expired metadata,
+installed but unusable providers, multiple providers, command budgets and
+low-resource and heterogeneous device visibility.
+
+In the available x86-64 Fedora Silverblue host session, OSTree reported a booted
+deployment. The rpm-ostree daemon was inactive and bootc status required
+privilege. The before/after comparison matched 2,875 observed paths, including
+LVS helper output, managed environment markers, repository configuration and the
+installed RPM database. No inspection scratch remained. Package provider results
+for the mutable distributions and containers are fixture evidence. A wider host
+qualification campaign remains outside this verification.
+
+```text
+Required Python packages: Verified
+Thermal Assist prerequisites: Detected
+System package context: Image-managed host
+System package provider: Image provisioning (ostree)
+Additional dependency findings are available in Technical details.
+Inspection finished. No helpers were built, packages changed, or workloads started.
+```
+
+## Existing noninteractive shell setup
 
 `scripts/setup_venv.sh` remains a noninteractive Bash entrypoint. It shares
 interpreter policy and prerequisite guidance, accepts the existing `PYTHON`
@@ -413,7 +519,7 @@ profiles, runtime settings and existing provenance/physical evidence remain
 unchanged. No new physical workload acceptance is claimed. Online package/wheel
 availability, fresh Debian/Ubuntu/Fedora/Bazzite deployment, actual OS interpreter
 transitions and ARM64 deployment remain real-host evaluation boundaries using the
-procedure above; system-package resolution/installation is still deferred.
+procedure above. System-package resolution and installation were deferred at that checkpoint.
 
 ## Earlier usability refinement validation and source identity (historical)
 

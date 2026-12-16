@@ -224,6 +224,7 @@ def platform_status():
     reason = ('LVS can prepare bundled fio offline using the native toolchain.' if 'make' in tools
               else 'Native systemd and qualified system fio were detected.')
     return dict(status='PREREQUISITES_DETECTED', ready=False, reason=reason, dependencies=dependencies,
+                build_path='bundled_fio' if 'make' in tools else 'system_fio',
                 action='Enable Thermal Assist in your test. Review and run checks effective readiness.')
 
 
