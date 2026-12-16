@@ -222,7 +222,8 @@ takes precedence. The paced SMART reader can fill in measurements when
 native sensors are absent or incomplete. SMART access uses existing enhanced
 telemetry authorization when the device requires elevated access. The
 collector uses noninteractive access and runs its probes outside the primary
-timed path. During admitted Thermal Assist activity it can consume the
+timed path. A timeout allows one early asynchronous retry per consecutive timeout
+sequence. Successful readings and repeat failures retain the normal polling cadence. During admitted Thermal Assist activity it can consume the
 auxiliary supervisor's SMART observations for the affected drives. The
 supervisor keeps its own authoritative monitoring and stop decisions.
 

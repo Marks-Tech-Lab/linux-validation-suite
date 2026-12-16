@@ -83,7 +83,7 @@ class DriveTelemetry:
         self.auxiliary_readings = {}
         self.enhanced = enhanced
         self.reader = ThermalTemperatureReader(
-            self._native_reading, run=self._run_smart, enabled=True)
+            self._native_reading, run=self._run_smart, enabled=True, retry_transient_timeouts=True)
 
     def _run_smart(self, args, **kwargs):
         if os.geteuid() != 0 and not os.access(args[-1], os.R_OK):
@@ -186,6 +186,7 @@ class DriveTelemetry:
             else:
                 primary.setdefault('measurement_status', 'unavailable')
             values[stem + '_temperature_status'] = STATUS_CODES.get(status, STATUS_CODES['probe_failed'])
+            values[stem + '_temperature_query_timeout'] = int(reading.get('failure_reason') == 'timeout')
             values[stem + '_temperature_source'] = SOURCE_CODES.get(reading.get('source'))
             values[stem + '_temperature_sample_monotonic'] = timestamp
             values[stem + '_temperature_firmware_warning_c'] = reading.get('warning_c')

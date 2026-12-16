@@ -154,7 +154,7 @@ def _finding(event: Dict[str, Any], *, stage: Optional[Dict[str, Any]] = None) -
 
 
 def _metric_semantics(field: str, source: Dict[str, Any]) -> Tuple[str, str]:
-    if re.fullmatch(r"storage_drive_\d+(?:_sensor_\d+)?_temperature_(?:source|sample_monotonic|status|firmware_.*)", field):
+    if re.fullmatch(r"storage_drive_\d+(?:_sensor_\d+)?_temperature_(?:source|sample_monotonic|status|query_timeout|firmware_.*)", field):
         return "status", ""
     metric = str(source.get("metric") or source.get("metric_class") or field).lower()
     normalized_units = str(source.get("normalized_units") or "").lower()

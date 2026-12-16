@@ -59,6 +59,18 @@ def run_drive_telemetry_checks():
         monitor = DriveTelemetry(read, lambda path: int(read(path))/1000 if read(path) else None,
                                  block_root=block, hwmon_root=hwmon,
                                  overrides={'wwn:naa.5000000000000000': {'warning_c': 35, 'stop_c': 40}})
+        with patch("Modules.lvs_drive_telemetry.os.geteuid", return_value=1000), \
+             patch("Modules.lvs_drive_telemetry.os.access", return_value=False), \
+             patch("Modules.lvs_drive_telemetry.Path.resolve", return_value=Path("/usr/bin/sudo")), \
+             patch("Modules.lvs_storage_thermal_system.owned_path"), \
+             patch("Modules.lvs_drive_telemetry.subprocess.run") as run:
+            args = ["/usr/bin/smartctl", "--json", "--device", "scsi", "/dev/sdh"]
+            assert monitor._run_smart(args, timeout=2).returncode == 2
+            run.assert_not_called()
+            monitor.enhanced = True
+            monitor._run_smart(args, timeout=2)
+            run.assert_called_once_with(["/usr/bin/sudo", "-n", "--", *args], timeout=2)
+            monitor.enhanced = False
         stamp = [1.0]
 
         def read_temperature(row):

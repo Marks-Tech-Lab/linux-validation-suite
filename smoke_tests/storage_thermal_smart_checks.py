@@ -101,6 +101,32 @@ def run_thermal_smart_checks():
     reader = ThermalTemperatureReader(native, find_tool=lambda: '/usr/sbin/smartctl',
                                       endpoint=lambda _: 'endpoint', run=timeout, enabled=True)
     assert 'timed out' in reader(row)['detail']
+    clock = [10.]
+    timeout_then_success = Mock(side_effect=[
+        subprocess.TimeoutExpired('smartctl', 2),
+        SimpleNamespace(returncode=0, stdout=json.dumps(sas_payload)),
+    ])
+    reader = ThermalTemperatureReader(native, clock=lambda: clock[0],
+                                      find_tool=lambda: '/usr/sbin/smartctl', endpoint=lambda _: 'endpoint',
+                                      run=timeout_then_success, enabled=True, retry_transient_timeouts=True)
+    try:
+        reader.poll(row)
+        for future in list(reader.pending.values()):
+            assert future.result(timeout=2)['failure_reason'] == 'timeout'
+        clock[0] = 10.99
+        assert reader.poll(row)['failure_reason'] == 'timeout'
+        assert timeout_then_success.call_count == 1
+        clock[0] = 11.
+        reader.poll(row)
+        for future in list(reader.pending.values()):
+            future.result(timeout=2)
+        observed = reader.poll(row)
+        assert observed['value_c'] == 30 and observed['sampled_at_monotonic'] == 11.
+        clock[0] = 14.99
+        assert reader.poll(row) == observed and timeout_then_success.call_count == 2
+    finally:
+        reader.close()
+
     endpoint = Mock(side_effect=['original endpoint', 'replacement endpoint'])
     reader = ThermalTemperatureReader(native, find_tool=lambda: '/usr/sbin/smartctl',
                                       endpoint=endpoint, run=query, enabled=True)

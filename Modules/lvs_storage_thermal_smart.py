@@ -197,10 +197,11 @@ class ThermalTemperatureReader:
     maximum_sample_age = _MAX_AGE
 
     def __init__(self, native_temperature, *, clock=time.monotonic, run=subprocess.run,
-                 find_tool=smartctl_path, endpoint=_endpoint, enabled=None):
+                 find_tool=smartctl_path, endpoint=_endpoint, enabled=None, retry_transient_timeouts=False):
         self.native_temperature = native_temperature
         self.clock, self.run, self.find_tool, self.endpoint = clock, run, find_tool, endpoint
         self.enabled = os.geteuid() == 0 if enabled is None else enabled
+        self.retry_transient_timeouts = retry_transient_timeouts
         self.cache = {}
         self.pending = {}
         self.executor = None
@@ -224,7 +225,7 @@ class ThermalTemperatureReader:
             result = self.run(args, check=False, timeout=_TIMEOUT, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, env={'PATH': '/usr/sbin:/usr/bin', 'LC_ALL': 'C'})
         except subprocess.TimeoutExpired:
-            return _empty('probe_failed', 'SMART temperature query timed out')
+            return dict(_empty('probe_failed', 'SMART temperature query timed out'), failure_reason='timeout')
         except OSError as exc:
             return _empty('probe_failed', f'SMART temperature query failed: {exc}')
         try:
@@ -238,9 +239,12 @@ class ThermalTemperatureReader:
             return _empty('probe_failed', 'smartctl did not return valid JSON')
         return parse_smart_temperature(_mapping(payload), result.returncode, identity, protocol[1])
 
-    def _timed_sample(self, identity, transport):
+    def _timed_sample(self, identity, transport, allow_early_retry=False):
         started_at = self.clock()
-        return dict(self._sample(identity, transport), sampled_at_monotonic=started_at)
+        result = self._sample(identity, transport)
+        if allow_early_retry and result.get('failure_reason') == 'timeout':
+            result['retry_after_monotonic'] = self.clock() + 1
+        return dict(result, sampled_at_monotonic=started_at)
 
     def _smart(self, row, *, background, fresh):
         identity, transport = row['identity'], _probe_transport(row)
@@ -255,8 +259,10 @@ class ThermalTemperatureReader:
                 del self.pending[pending_key]
         value = self.cache.get(key)
         age = self.clock() - value['sampled_at_monotonic'] if value is not None else math.inf
-        if not fresh and age < _POLL_SECONDS:
-            return value
+        if not fresh and value is not None:
+            retry_after = value.get('retry_after_monotonic') if background else None
+            if self.clock() < (retry_after if retry_after is not None else value['sampled_at_monotonic'] + _POLL_SECONDS):
+                return value
         if not background and key not in self.pending:
             value = self._timed_sample(identity, transport)
             self.cache[key] = value
@@ -265,7 +271,8 @@ class ThermalTemperatureReader:
             if self.executor is None:
                 self.executor = ThreadPoolExecutor(max_workers=_MAX_BACKGROUND_PROBES,
                                                    thread_name_prefix='lvs-smart')
-            self.pending[key] = self.executor.submit(self._timed_sample, identity, transport)
+            early_retry = self.retry_transient_timeouts and (value or {}).get('failure_reason') != 'timeout'
+            self.pending[key] = self.executor.submit(self._timed_sample, identity, transport, early_retry)
         if value is not None and age <= _MAX_AGE:
             return value
         result = _empty('probe_failed', 'SMART temperature sample is stale or refresh did not complete')
