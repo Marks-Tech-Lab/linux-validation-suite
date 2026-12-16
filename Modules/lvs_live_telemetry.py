@@ -66,6 +66,7 @@ class LiveTelemetrySnapshot:
     memory_total_gib: Optional[float] = None
     dimm_temperatures: tuple[LiveTelemetryValue, ...] = ()
     storage_temperatures: tuple[LiveTelemetryValue, ...] = ()
+    storage_temperature_status: tuple[str, ...] = ()
     cooling: tuple[LiveTelemetryValue, ...] = ()
     voltages: tuple[LiveTelemetryValue, ...] = ()
     platform: tuple[LiveTelemetryValue, ...] = ()
@@ -276,9 +277,25 @@ def build_live_telemetry_snapshot(collector: Any, sample: Any, *, state: str = "
     dimms = _values_from_sources(
         values, getattr(collector, "_memory_temp_sources", ()), "DIMM temperature", "celsius"
     )
-    storage = _values_from_sources(
-        values, getattr(collector, "_storage_temp_sources", ()), "Storage temperature", "celsius"
-    )
+    from .lvs_drive_telemetry import SOURCE_CODES, STATUS_CODES
+    statuses = {code: label for label, code in STATUS_CODES.items()}
+    providers = {code: label for label, code in SOURCE_CODES.items()}
+    storage_sources = getattr(collector, "_storage_temp_sources", ())
+    storage = []
+    storage_status = []
+    for source in storage_sources:
+        row = _live_value(values, source, "Storage temperature", "celsius")
+        key = str(source.get("key") or "")
+        if source.get("kind") == "storage_temp":
+            stem = key.removesuffix("_temp_c")
+            status = statuses.get(values.get(stem + "_temperature_status"))
+            provider_label = providers.get(values.get(stem + "_temperature_source"))
+            if status and (status != "available" or provider_label):
+                name = source.get("device_name") or "Storage"
+                device = source.get("block_name") or key
+                storage_status.append(f"{name} ({device}): {status}" + (f" ({provider_label})" if provider_label else ""))
+        if row is not None:
+            storage.append(row)
     memory_used = _first(values, ("memory_used_gib", "memory_used_gb"))
     memory_total = _number(getattr(collector, "memory_total_gib", None))
     cpu_temp_source = next(iter(getattr(collector, "_cpu_temp_sources", ())), {})
@@ -304,7 +321,8 @@ def build_live_telemetry_snapshot(collector: Any, sample: Any, *, state: str = "
         memory_used_gib=memory_used,
         memory_total_gib=memory_total,
         dimm_temperatures=dimms,
-        storage_temperatures=storage,
+        storage_temperatures=tuple(storage),
+        storage_temperature_status=tuple(storage_status),
         cooling=cooling,
         voltages=voltages,
         platform=platform,

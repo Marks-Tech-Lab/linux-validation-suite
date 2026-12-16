@@ -70,6 +70,23 @@ class SummaryTextBuilder:
                 f"coverage {detail.get('VerificationCoverage')}; "
                 f"physical committed bytes {detail.get('PhysicalCommittedBytes')} (None = unavailable)."
             )
+        from .lvs_compat_export_helpers import build_storage_temperature_tests
+        for drive in build_storage_temperature_tests(result.get("Segments", [])):
+            if not any(stage.get("thermal_assessment") for stage in drive["stages"]):
+                continue
+            overall = drive.get("run_temperatures", {})
+            lines.append(f"Drive temperature {drive['device']} ({drive['physical_drive_id']}) | "
+                         f"run {drive['run_assessment']}, peak {overall.get('max')} °C, "
+                         f"{overall.get('sample_count', 0)} observations")
+            for stage in drive["stages"]:
+                stats = stage["temperatures"]
+                coverage = stage.get("coverage") or {}
+                lines.append(f"  {stage['label']} {stage['thermal_assessment']} | "
+                             f"min/avg/max {stats.get('Min')}/{stats.get('Avg')}/{stats.get('Max')} °C | "
+                             f"start/end {stats.get('Start')}/{stats.get('End')} °C | "
+                             f"{stats.get('SampleCount', 0)} observations, "
+                             f"{coverage.get('ObservedRows', 0)}/{coverage.get('TotalRows', 0)} rows | "
+                             f"Thermal Assist {'exercised' if stage.get('thermal_assist_exercised') else 'unexercised'}")
         # Only the auxiliary renderer is contained. Primary summary errors still
         # propagate to the caller rather than fabricating a valid primary report.
         auxiliary_lines = []
@@ -370,6 +387,7 @@ class SummaryTextBuilder:
         labels = {
             "gpu_thermal_throttle_zone": "GPU thermal warning zone",
             "gpu_temperature": "GPU temperature threshold",
+            "storage_temperature": "Physical drive thermal validation",
             "gpu_vram_telemetry_discrepancy": "OS VRAM telemetry under-report",
             "gpu_vram_target_attainment": "VRAM allocation target miss",
             "gpu_backend_effectiveness": "GPU backend effectiveness",

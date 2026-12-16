@@ -154,6 +154,8 @@ def _finding(event: Dict[str, Any], *, stage: Optional[Dict[str, Any]] = None) -
 
 
 def _metric_semantics(field: str, source: Dict[str, Any]) -> Tuple[str, str]:
+    if re.fullmatch(r"storage_drive_\d+(?:_sensor_\d+)?_temperature_(?:source|sample_monotonic|status|firmware_.*)", field):
+        return "status", ""
     metric = str(source.get("metric") or source.get("metric_class") or field).lower()
     normalized_units = str(source.get("normalized_units") or "").lower()
     query_field = str(source.get("query_field") or "").lower()
@@ -263,7 +265,9 @@ def _component_label(component_id: str, component_class: str, source: Dict[str, 
     if component_id.startswith("storage:"):
         index = int(component_id.rsplit(":", 1)[1])
         info = maps.get("storage", {}).get(index, {})
-        return str(info.get("device_name") or f"Storage {index}")
+        label = str(info.get("device_name") or source.get("device_name") or f"Storage {index}")
+        block = source.get("block_name") or info.get("block_name")
+        return f"{label} ({block})" if source.get("physical_drive_id") and block else label
     if component_id == "memory:system":
         return "System memory"
     if component_id == "platform:thermal_zone:legacy":
@@ -277,6 +281,7 @@ def _identity(source: Dict[str, Any]) -> Dict[str, Any]:
     allowed = (
         "provider", "kind", "label", "raw_label", "normalized_label", "card", "slot",
         "vendor", "driver", "device_name", "block_name", "component_locator",
+        "physical_drive_id", "serial", "attachment", "drive_class",
         "sensor_number", "entity_id", "entity_instance", "sensor_type", "confidence",
         "semantic_classification", "source_scope", "measurement_semantics",
         "stable_device_locator", "channel",
@@ -655,6 +660,15 @@ def _raw_stage_metrics(stage: Dict[str, Any], telemetry_rows: List[Tuple[float, 
     metrics: List[Dict[str, Any]] = []
     for field, context in sorted(field_context.items()):
         values = [values[field] for timestamp, values in telemetry_rows if start <= timestamp <= end and field in values]
+        if re.fullmatch(r"storage_drive_\d+(?:_sensor_\d+)?_temp_c", field):
+            stem = re.sub(r"(?:_sensor_\d+)?_temp_c$", "", field)
+            samples = {}
+            for timestamp, row in telemetry_rows:
+                observed = row.get(field.removesuffix("_temp_c") + "_temperature_sample_monotonic",
+                                   row.get(stem + "_temperature_sample_monotonic", timestamp))
+                if start <= timestamp <= end and start <= observed <= end and field in row:
+                    samples[observed] = row[field]
+            values = list(samples.values())
         if not values:
             continue
         metric = {
@@ -1224,6 +1238,9 @@ def compile_report_data(run_dir: Path | str, *, generated_at: Optional[str] = No
             warnings.append(item)
             stage["warnings"].append(item)
 
+        if stage["index"] < len(segments):
+            drive_rows = (segments[stage["index"]].get("Temperatures", {}).get("Storage", {}).get("Drives", []))
+            stage["drive_temperatures"] = [row for row in drive_rows if isinstance(row, dict) and row.get("PhysicalDriveId")]
         stage["metrics"] = (
             _raw_stage_metrics(stage, telemetry_rows, field_context)
             if telemetry_rows

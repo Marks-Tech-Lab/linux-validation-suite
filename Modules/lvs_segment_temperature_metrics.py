@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import statistics
 from typing import Any, Callable, Dict, List, Optional
 
 
@@ -91,7 +92,7 @@ class TemperatureMetricSectionBuilder:
             })
         return entries
 
-    def storage_temp_entries(self, samples: List[Any], telemetry: Optional[Any]) -> List[Dict[str, Any]]:
+    def storage_temp_entries(self, samples: List[Any], telemetry: Optional[Any], window=None) -> List[Dict[str, Any]]:
         source_by_key = {
             str(source.get("key", "")): source
             for source in getattr(telemetry, "_storage_temp_sources", [])
@@ -103,33 +104,97 @@ class TemperatureMetricSectionBuilder:
                 for sample in samples
                 for key in sample.values.keys()
                 if re.fullmatch(r"storage_drive_\d+_temp_c", key)
-            },
+            } | {key for key in source_by_key if re.fullmatch(r"storage_drive_\d+_temp_c", key)},
             key=self.storage_drive_index_from_key,
         )
         entries: List[Dict[str, Any]] = []
+        executed = set((getattr(window, "storage_thermal_summary", None) or {}).get("executed_devices", ()))
         for key in drive_keys:
             source = source_by_key.get(key, {})
             drive_index = self.storage_drive_index_from_key(key)
             device_name = str(source.get("device_name") or source.get("block_name") or f"Storage {drive_index + 1}")
             sensor_name = str(source.get("label") or device_name)
-            sensor_entries = self.storage_secondary_sensor_entries(samples, source_by_key, drive_index)
+            sensor_entries = self.storage_secondary_sensor_entries(samples, source_by_key, drive_index, window)
+            stats, coverage = self.drive_temperature_stats(samples, key, window)
+            warning, failure = source.get("warn_c"), source.get("fail_c")
+            peak = stats["Max"]
+            assessment = "UNASSESSED"
+            failed = any(event.get("category") == "storage_temperature" and event.get("severity") == "error"
+                         and (event.get("details") or {}).get("metric") == key
+                         for event in getattr(window, "error_events", ()))
+            if failed or (peak is not None and failure is not None and peak >= failure):
+                assessment = "FAIL"
+            elif peak is not None and warning is not None and peak >= warning:
+                assessment = "WARNING"
+            elif peak is not None and failure is not None and any(
+                    coverage["StatusCounts"].get(status) for status in ("available", "cached")):
+                assessment = "PASS"
             entries.append(
                 {
                     "DeviceName": device_name,
                     "Model": device_name,
                     "SensorName": sensor_name,
                     "BlockDevice": source.get("block_name", ""),
-                    "Temperatures": self._metric_stats(samples, key),
+                    "PhysicalDriveId": source.get("physical_drive_id") or "",
+                    "Serial": source.get("serial") or "",
+                    "Attachment": source.get("attachment") or "",
+                    "ThermalAssistExercised": source.get("physical_drive_id") in executed,
+                    "ThermalAssessment": assessment,
+                    "WarningC": warning,
+                    "EmergencyStopC": failure,
+                    "Temperatures": stats,
+                    "Coverage": coverage,
                     "Sensors": sensor_entries,
                 }
             )
         return entries
+
+    @staticmethod
+    def drive_temperature_stats(samples, key, window=None):
+        from .lvs_drive_telemetry import SOURCE_CODES, STATUS_CODES
+
+        stem = re.sub(r"(?:_sensor_\d+)?_temp_c$", "", key)
+        observed = {}
+        valid_rows = 0
+        statuses = {}
+        sources = set()
+        low = getattr(window, "analysis_start", float("-inf"))
+        high = getattr(window, "analysis_end", float("inf"))
+        status_labels = {code: name for name, code in STATUS_CODES.items()}
+        source_labels = {code: name for name, code in SOURCE_CODES.items()}
+        for sample in samples:
+            value = sample.values.get(key)
+            status = status_labels.get(sample.values.get(stem + "_temperature_status"), "unavailable")
+            statuses[status] = statuses.get(status, 0) + 1
+            timestamp = sample.values.get(key.removesuffix("_temp_c") + "_temperature_sample_monotonic",
+                                          sample.values.get(stem + "_temperature_sample_monotonic"))
+            timestamp = sample.timestamp if timestamp is None else timestamp
+            if value is None or not low <= timestamp <= high:
+                continue
+            valid_rows += 1
+            observed[timestamp] = value
+            provider = source_labels.get(sample.values.get(stem + "_temperature_source"))
+            if provider:
+                sources.add(provider)
+        ordered = sorted(observed)
+        data = [observed[instant] for instant in ordered]
+        stats = dict(Min=round(min(data), 2) if data else None,
+                     Avg=round(statistics.mean(data), 2) if data else None,
+                     Max=round(max(data), 2) if data else None,
+                     Start=data[0] if data else None, End=data[-1] if data else None,
+                     SampleCount=len(data))
+        return stats, dict(ObservedRows=valid_rows, TotalRows=len(samples),
+                           Fraction=valid_rows / len(samples) if samples else None,
+                           FirstObservationMonotonic=ordered[0] if ordered else None,
+                           LastObservationMonotonic=ordered[-1] if ordered else None,
+                           StatusCounts=statuses, Sources=sorted(sources))
 
     def storage_secondary_sensor_entries(
         self,
         samples: List[Any],
         source_by_key: Dict[str, Dict[str, Any]],
         drive_index: int,
+        window=None,
     ) -> List[Dict[str, Any]]:
         prefix = f"storage_drive_{drive_index}_sensor_"
         sensor_keys = sorted(
@@ -150,7 +215,7 @@ class TemperatureMetricSectionBuilder:
                     "SensorIndex": sensor_index,
                     "SensorName": str(source.get("label") or f"Sensor {sensor_index}"),
                     "Source": str(source.get("kind") or "storage_temp_secondary"),
-                    "Temperatures": self._metric_stats(samples, key),
+                    "Temperatures": self.drive_temperature_stats(samples, key, window)[0],
                 }
             )
         return entries

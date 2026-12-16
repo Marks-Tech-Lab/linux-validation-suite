@@ -194,6 +194,8 @@ def parse_smart_temperature(payload, returncode, identity, protocol):
 class ThermalTemperatureReader:
     """Prefer native sensors. Pace SMART and keep runtime refresh off the guard loop."""
 
+    maximum_sample_age = _MAX_AGE
+
     def __init__(self, native_temperature, *, clock=time.monotonic, run=subprocess.run,
                  find_tool=smartctl_path, endpoint=_endpoint, enabled=None):
         self.native_temperature = native_temperature
@@ -266,7 +268,9 @@ class ThermalTemperatureReader:
             self.pending[key] = self.executor.submit(self._timed_sample, identity, transport)
         if value is not None and age <= _MAX_AGE:
             return value
-        return _empty('probe_failed', 'SMART temperature sample is stale or refresh did not complete')
+        result = _empty('probe_failed', 'SMART temperature sample is stale or refresh did not complete')
+        return dict(result, freshness='stale' if value is not None else 'pending',
+                    sampled_at_monotonic=value.get('sampled_at_monotonic') if value is not None else None)
 
     def _read(self, row, *, background=False, fresh=False):
         native = self.native_temperature(row)

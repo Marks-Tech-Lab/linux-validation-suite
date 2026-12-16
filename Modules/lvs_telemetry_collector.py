@@ -107,6 +107,7 @@ from .lvs_telemetry_sensor_io import (
     thermal_zone_thresholds,
 )
 from .lvs_telemetry_storage_sources import discover_storage_temp_sources, read_storage_temperature_path, read_storage_temps
+from .lvs_drive_telemetry import DriveTelemetry
 from .lvs_telemetry_sources import (
     build_gpu_telemetry_matrix,
     build_telemetry_capability_summary,
@@ -139,6 +140,7 @@ class TelemetryCollector:
         bmc_provider: Optional[BmcSnapshotProvider] = None,
         enable_bmc_provider: bool = True,
         live_snapshot_callback: Optional[Callable[[Any], None]] = None,
+        drive_temperature_overrides: Optional[Dict[str, Any]] = None,
     ) -> None:
         self.interval_seconds = interval_seconds
         self.samples: List[Sample] = []
@@ -167,7 +169,11 @@ class TelemetryCollector:
         self._bmc_memory_aliases_initialized = False
         self._bmc_memory_aliases: Dict[str, str] = {}
         self._llcc_edac_sources = self._discover_llcc_edac_sources()
-        self._storage_temp_sources = self._discover_storage_temp_sources()
+        self._drive_telemetry = DriveTelemetry(
+            self._safe_read_text, lambda path: read_storage_temperature_path(path, self._safe_read_text),
+            enhanced=self._privileged_helper_enabled, overrides=drive_temperature_overrides,
+        )
+        self._storage_temp_sources = self._drive_telemetry.sources
         self._gpu_sources = self._discover_gpu_sources()
         self._device_temp_sources = self._discover_device_temp_sources()
         self._direct_hwmon_sources, self._hwmon_sensor_candidates = self._discover_direct_hwmon_sources()
@@ -191,6 +197,11 @@ class TelemetryCollector:
         return env
 
     def metric_thresholds(self, key: str) -> Optional[Dict[str, Any]]:
+        if key.startswith("storage_drive_") and key.endswith("_temp_c"):
+            for source in self._storage_temp_sources:
+                if source.get("key") == key and source.get("kind") == "storage_temp":
+                    return {"warn_c": source.get("warn_c"), "fail_c": source.get("fail_c"),
+                            "source": "lvs_drive_temperature_policy", "fail_semantics": "emergency_temperature"}
         if key == "cpu_temp_c":
             if not self._cpu_temp_sources:
                 return None
@@ -602,6 +613,9 @@ class TelemetryCollector:
         return values
 
     def _read_storage_temps(self) -> Dict[str, Optional[float]]:
+        monitor = getattr(self, "_drive_telemetry", None)
+        if monitor is not None:
+            return monitor.sample(time.monotonic())
         return read_storage_temps(
             self._storage_temp_sources,
             lambda path: read_storage_temperature_path(path, self._safe_read_text),
@@ -713,6 +727,9 @@ class TelemetryCollector:
         if not getattr(self, "_live_snapshot_closed", False):
             self._live_snapshot_closed = True
             self._publish_live_snapshot("stopped")
+        monitor = getattr(self, "_drive_telemetry", None)
+        if monitor is not None:
+            monitor.close()
         provider = getattr(self, "_bmc_provider", None)
         if provider is not None:
             provider.close()

@@ -151,6 +151,13 @@ def live_system_progress_parts(telemetry: Any) -> list[str]:
         parts.append(f"storage_drive_temp_count={len(storage_temps_indexed)}")
         for drive_index, temp_c in storage_temps_indexed[:LIVE_SYSTEM_DEVICE_PROGRESS_LIMIT]:
             parts.append(f"storage_drive_{drive_index}_temp_c={round(temp_c, 2)}")
+    storage_status = _indexed_progress_values(values, r"storage_drive_(\d+)_temperature_status")
+    if storage_status:
+        from .lvs_drive_telemetry import STATUS_CODES
+        labels = {code: status for status, code in STATUS_CODES.items()}
+        for index, code in storage_status[:LIVE_SYSTEM_DEVICE_PROGRESS_LIMIT]:
+            if code in labels:
+                parts.append(f"storage_drive_{index}_temperature_status={labels[code]}")
     return parts
 
 

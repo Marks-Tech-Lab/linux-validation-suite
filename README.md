@@ -272,6 +272,11 @@ specific drives when telemetry is unavailable. Configurable LVS warning and stop
 defaults are 50°C/70°C for HDD, 60°C/90°C for SATA/SAS SSD and 70°C/90°C for NVMe.
 Use lower settings where hardware requires them. [On-demand workflow](docs/storage_thermal_on_demand.md)
 
+Ordinary runs also record individual physical-drive temperatures, including
+drives that Thermal Assist does not exercise. Per-stage and run reports show
+temperature coverage and separate system thermal assessments. SMART access can
+reuse enhanced telemetry authorization. [Drive temperature reporting](docs/storage_thermal_on_demand.md#drive-temperatures-in-ordinary-runs)
+
 ### Profile editing and one-off run configuration
 
 In the TUI, **Save As** and **Copy** validate and save the named profile when

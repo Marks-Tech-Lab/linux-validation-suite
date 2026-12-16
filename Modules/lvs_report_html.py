@@ -1298,6 +1298,43 @@ stageSelect&&stageSelect.addEventListener('change',syncExplorerFromStageSelect);
 })();'''
 
 
+def _drive_temperature_details(stages):
+    from .lvs_compat_export_helpers import build_storage_temperature_tests
+
+    rows = []
+    for stage in stages:
+        for drive in stage.get("drive_temperatures", ()):
+            stats = drive.get("Temperatures") or {}
+            coverage = drive.get("Coverage") or {}
+            cells = (stage.get("label") or stage.get("stage_id"), drive.get("DeviceName"),
+                     drive.get("PhysicalDriveId"), drive.get("Serial"), drive.get("Attachment"),
+                     drive.get("ThermalAssessment"), "Yes" if drive.get("ThermalAssistExercised") else "No",
+                     *(stats.get(key) for key in ("Min", "Avg", "Max", "Start", "End", "SampleCount")),
+                     f"{coverage.get('ObservedRows', 0)}/{coverage.get('TotalRows', 0)}",
+                     ", ".join(coverage.get("Sources", ())))
+            rows.append("<tr>" + "".join(f"<td>{_escape(v if v is not None else '—')}</td>" for v in cells) + "</tr>")
+    if not rows:
+        return ""
+    summary = build_storage_temperature_tests([
+        {"TestType": stage.get("label") or stage.get("stage_id"),
+         "Temperatures": {"Storage": {"Drives": stage.get("drive_temperatures", [])}}}
+        for stage in stages
+    ])
+    for drive in summary:
+        stats = drive.get("run_temperatures", {})
+        cells = ("Run analysis windows", drive["device"], drive["physical_drive_id"], "", "",
+                 drive["run_assessment"], "Yes" if any(s.get("thermal_assist_exercised") for s in drive["stages"]) else "No",
+                 *(stats.get(key) for key in ("min", "avg", "max", "start", "end", "sample_count")), "", "")
+        rows.append("<tr>" + "".join(f"<td>{_escape(v if v is not None else '—')}</td>" for v in cells) + "</tr>")
+    headers = ("Stage", "Drive", "Physical identity", "Serial", "Attachment", "Assessment",
+               "Assist exercised", "Min °C", "Avg °C", "Max °C", "Start °C", "End °C",
+               "Samples", "Covered rows", "Source")
+    heading = "".join(f"<th>{label}</th>" for label in headers)
+    return ('<details class="secondary-disclosure"><summary>Physical drive temperatures</summary>'
+            f'<div class="table-wrap"><table><thead><tr>{heading}</tr></thead><tbody>'
+            + "".join(rows) + "</tbody></table></div></details>")
+
+
 def render_report_html(report: Dict[str, Any], chart_data: Optional[Dict[str, Any]] = None) -> str:
     """Return safe, dependency-free HTML for one report-data payload."""
     run = report.get("run", {}) if isinstance(report.get("run"), dict) else {}
@@ -1348,6 +1385,7 @@ html,body{max-width:100%;min-width:0}.shell{width:calc(100% - 48px);max-width:16
   <div class="section-heading"><h2>Review summary</h2></div>{_review_summary(review)}
   {stage_evidence}
   <div class="section-heading"><h2>Stage overview</h2><span class="section-note">Primary per-stage temperatures, clocks, and power</span></div><div class="stage-grid" aria-live="polite">{stage_cards}{stage_details}</div>
+  {_drive_temperature_details(stages)}
   {telemetry_explorer}
   {_component_mapping(components_list, hardware)}
   {_reference_tables(report.get("hardware_references", {}), components_list, report.get("chart_catalog", {}), stages)}

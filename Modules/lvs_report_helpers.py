@@ -51,6 +51,7 @@ def friendly_report_category(category: Any) -> str:
     labels = {
         "gpu_thermal_throttle_zone": "GPU thermal warning zone",
         "gpu_temperature": "GPU temperature threshold",
+        "storage_temperature": "Physical drive thermal validation",
         "gpu_vram_telemetry_discrepancy": "OS VRAM telemetry under-report",
         "gpu_vram_target_attainment": "VRAM allocation target miss",
         "gpu_backend_effectiveness": "GPU backend effectiveness",

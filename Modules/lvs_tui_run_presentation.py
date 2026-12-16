@@ -623,6 +623,7 @@ def live_snapshot_detail_text(
             lines.extend(["", f"GPU {gpu.index + 1}", "-----", *gpu_lines])
     lines.extend(_detail_values("Memory", snapshot.dimm_temperatures, content_width))
     lines.extend(_detail_values("Storage", snapshot.storage_temperatures, content_width))
+    lines.extend(f"  {status}" for status in getattr(snapshot, "storage_temperature_status", ()))
     lines.extend(_detail_values("Cooling", snapshot.cooling, content_width))
     lines.extend(_detail_values("Voltage rails", snapshot.voltages, content_width))
     lines.extend(_detail_values("Platform", snapshot.platform, content_width))

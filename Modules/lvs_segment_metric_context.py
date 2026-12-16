@@ -72,7 +72,7 @@ class SegmentMetricContextBuilder:
 
         memory_temp_modules = self._temperature_metrics.memory_temp_entries(samples, telemetry)
         ram_temp_stats = self._temperature_metrics.aggregate_memory_temp_stats(memory_temp_modules)
-        storage_temp_drives = self._temperature_metrics.storage_temp_entries(samples, telemetry)
+        storage_temp_drives = self._temperature_metrics.storage_temp_entries(samples, telemetry, window)
         storage_temp_stats = self._temperature_metrics.aggregate_storage_temp_stats(storage_temp_drives)
         platform_thermal_zones = self._temperature_metrics.platform_thermal_zone_entries(samples, telemetry)
 

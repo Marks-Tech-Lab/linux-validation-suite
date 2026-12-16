@@ -212,3 +212,38 @@ one explicitly selected system drive and excludes disk-backed swap on it.
 The boundary itself performs no installation or automatic migration. Legacy-service
 handoff requires its separate explicit approval, preserving canonical recovery,
 previous deployments and evidence. Physical use is separately authorized.
+
+## Drive temperatures in ordinary runs
+
+Ordinary runs sample identifiable physical drives independently of Thermal
+Assist eligibility. The drive view includes unexercised drives and uses
+whole-device identity and discoverable attachment information. Complete hwmon
+takes precedence. The paced SMART reader can fill in measurements when
+native sensors are absent or incomplete. SMART access uses existing enhanced
+telemetry authorization when the device requires elevated access. The
+collector uses noninteractive access and runs its probes outside the primary
+timed path. During admitted Thermal Assist activity it can consume the
+auxiliary supervisor's SMART observations for the affected drives. The
+supervisor keeps its own authoritative monitoring and stop decisions.
+
+Stage reports use trimmed analysis windows and observation timestamps.
+Raw CSV retains temperature, source, status and sample time. Status codes
+are 0 unavailable, 1 available, 2 cached, 3 stale, 4 query failed, 5 identity
+mismatch, 6 pending and 7 incomplete associated channels. Source codes are 1 hwmon, 2 SMART and 3 both. Cached
+observations contribute coverage where they remain usable and count once in
+statistics for their original stage window. The parsed, text and HTML reports
+identify per-drive results, temperatures, coverage and which drives Thermal
+Assist exercised. Missing telemetry is unassessed.
+
+The default limits are 50/70°C for HDDs, 60/90°C for SATA/SAS SSDs and 70/90°C
+for NVMe. Set per-drive overrides in global settings under
+`drive_temperature_overrides`, keyed by the reported physical drive identity.
+For example, `{"wwn:naa.example": {"warning_c": 45, "stop_c": 55}}` lowers the
+ordinary validation limits for that drive. Use the actual reported identity.
+These settings are local to each host. Thermal Assist stage temperature
+overrides still govern the worker's own safety policy. An ordinary emergency
+temperature on a selected drive also ends auxiliary admission. The system
+thermal result records an error at the emergency limit, with whole-run
+interruption governed by the existing fail-threshold setting. Worker
+execution evidence remains independent. Firmware-reported values remain
+diagnostic.

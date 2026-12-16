@@ -41,6 +41,7 @@ class GlobalSettings:
     export_compatibility_json: bool = True
     export_extended_json: bool = True
     keep_raw_telemetry: bool = True
+    drive_temperature_overrides: Dict[str, Dict[str, float]] = field(default_factory=dict)
     privileged_helper_enabled: bool = False
     privileged_helper_prompt_for_sudo: bool = True
     prompt_for_wall_wattage: bool = True

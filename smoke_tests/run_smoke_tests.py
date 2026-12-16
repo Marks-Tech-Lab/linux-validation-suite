@@ -157,6 +157,7 @@ from smoke_tests.direct_hwmon_telemetry_checks import run_direct_hwmon_telemetry
 from smoke_tests.live_tui_telemetry_checks import run_live_tui_telemetry_checks
 from smoke_tests.run_timing_checks import run_run_timing_checks
 from smoke_tests.new_telemetry_report_integration_checks import run_new_telemetry_report_integration_checks
+from smoke_tests.drive_telemetry_checks import run_drive_telemetry_checks
 from smoke_tests.bmc_telemetry_provider_checks import run_bmc_telemetry_provider_checks
 from smoke_tests.standalone_report_checks import run_standalone_report_checks
 from smoke_tests.output_contract_checks import (
@@ -29820,6 +29821,7 @@ def main() -> int:
         run_live_tui_telemetry_checks,
         run_run_timing_checks,
         run_new_telemetry_report_integration_checks,
+        run_drive_telemetry_checks,
         run_bmc_telemetry_provider_checks,
         run_standalone_report_checks,
         test_google_drive_not_ready_manifest,

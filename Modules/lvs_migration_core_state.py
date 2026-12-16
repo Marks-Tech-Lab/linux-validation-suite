@@ -39,7 +39,7 @@ DESTINATION_LOCAL = "DESTINATION_LOCAL"
 SECRET_OR_RELINK = "SECRET_OR_RELINK"
 SESSION_ONLY = "SESSION_ONLY"
 
-DESTINATION_LOCAL_FIELDS = frozenset({"environment_mode", "results_dir", "profiles_dir", "settings_dir"})
+DESTINATION_LOCAL_FIELDS = frozenset({"environment_mode", "results_dir", "profiles_dir", "settings_dir", "drive_temperature_overrides"})
 SECRET_OR_RELINK_FIELDS = frozenset(
     {"runtime_environment", "google_drive_credentials_path"}
 )

@@ -64,6 +64,7 @@ def execute_validation_run(
             privileged_helper_enabled=orchestrator.settings.privileged_helper_enabled,
             cpu_core_type_probe=dict(preflight.get("backend_details", {}).get("cpu_native_helper", {}).get("core_type_probe") or {}),
             live_snapshot_callback=live_telemetry_callback,
+            drive_temperature_overrides=getattr(orchestrator.settings, "drive_temperature_overrides", None),
         )
         return _execute_validation_run_with_collector(
             orchestrator,

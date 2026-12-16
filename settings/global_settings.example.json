@@ -4,6 +4,7 @@
   "profiles_dir": "profiles",
   "settings_dir": "settings",
   "runtime_environment": {},
+  "drive_temperature_overrides": {},
   "sample_interval_seconds": 2.0,
   "trim_start_seconds": 30,
   "trim_end_seconds": 30,

@@ -368,26 +368,36 @@ def build_memory_temperature_tests(segments: list[dict[str, Any]]) -> list[dict[
 
 
 def build_storage_temperature_tests(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    drive_temp_results: dict[str, dict[str, dict[str, float | None]]] = {}
-    for segment in segments:
-        label = segment.get("TestType", "")
+    drives_by_id: dict[str, dict[str, Any]] = {}
+    for index, segment in enumerate(segments):
+        label = str(segment.get("TestType", ""))
         drives = segment.get("Temperatures", {}).get("Storage", {}).get("Drives", [])
         for drive in drives:
             if not isinstance(drive, dict):
                 continue
-            device_name = drive.get("DeviceName") or drive.get("Model") or drive.get("SensorName")
+            name = drive.get("DeviceName") or drive.get("Model") or drive.get("SensorName")
             stats = drive.get("Temperatures", {})
-            if not device_name or not isinstance(stats, dict):
+            if not name or not isinstance(stats, dict):
                 continue
-            drive_temp_results.setdefault(str(device_name), {})[str(label)] = {
-                "max": stats.get("Max"),
-                "avg": stats.get("Avg"),
-                "min": stats.get("Min"),
-            }
-    return [
-        {"device": device_name, "results": results}
-        for device_name, results in drive_temp_results.items()
-    ]
+            identity = drive.get("PhysicalDriveId") or drive.get("BlockDevice") or str(name)
+            row = drives_by_id.setdefault(identity, {"device": name, "physical_drive_id": identity, "results": {}, "stages": []})
+            row["results"][label] = {"max": stats.get("Max"), "avg": stats.get("Avg"), "min": stats.get("Min")}
+            row["stages"].append({"stage_index": index, "label": label,
+                                  "temperatures": stats, "coverage": drive.get("Coverage"),
+                                  "thermal_assessment": drive.get("ThermalAssessment"),
+                                  "thermal_assist_exercised": drive.get("ThermalAssistExercised")})
+    for row in drives_by_id.values():
+        stages = row["stages"]
+        measured = [stage["temperatures"] for stage in stages if stage["temperatures"].get("SampleCount")]
+        count = sum(stats["SampleCount"] for stats in measured)
+        statuses = {stage["thermal_assessment"] for stage in stages}
+        row["run_assessment"] = next((value for value in ("FAIL", "WARNING", "PASS") if value in statuses), "UNASSESSED")
+        if measured:
+            row["run_temperatures"] = dict(
+                min=min(stats["Min"] for stats in measured), max=max(stats["Max"] for stats in measured),
+                avg=round(sum(stats["Avg"] * stats["SampleCount"] for stats in measured) / count, 2),
+                start=measured[0]["Start"], end=measured[-1]["End"], sample_count=count)
+    return list(drives_by_id.values())
 
 
 def has_core_clock_data(parser_output: dict[str, Any]) -> bool:

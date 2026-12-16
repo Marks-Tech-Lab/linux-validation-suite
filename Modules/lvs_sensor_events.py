@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import re
+
 from typing import Any, Callable, Dict, Iterable, Optional
 
 from Modules.lvs_stability_events import create_stability_event
@@ -55,6 +57,7 @@ def stage_sensor_events(
     gpu_hotspot_fail_c: float,
     gpu_memory_temp_warn_c: float,
     gpu_memory_temp_fail_c: float,
+    analysis_bounds: tuple[float, float] | None = None,
 ) -> list[Dict[str, Any]]:
     if not samples:
         return []
@@ -79,8 +82,16 @@ def stage_sensor_events(
         }
     )
     thresholds.extend((key, "gpu_temperature") for key in gpu_core_keys)
+    storage_keys = sorted({key for sample in samples for key in sample.values
+                           if re.fullmatch(r"storage_drive_\d+_temp_c", key)})
+    thresholds.extend((key, "storage_temperature") for key in storage_keys)
     for key, category in thresholds:
         values = _values_for_key(samples, key)
+        if category == "storage_temperature":
+            lower, upper = analysis_bounds or (-float("inf"), float("inf"))
+            stamp_key = key.removesuffix("_temp_c") + "_temperature_sample_monotonic"
+            values = [sample.values[key] for sample in samples if sample.values.get(key) is not None
+                      and (sample.values.get(stamp_key) is None or lower <= sample.values[stamp_key] <= upper)]
         if not values:
             continue
         threshold_info = metric_thresholds(key)
@@ -92,7 +103,7 @@ def stage_sensor_events(
             events.append(
                 _threshold_event(
                     category=category,
-                    severity=fail_threshold_severity,
+                    severity="error" if category == "storage_temperature" else fail_threshold_severity,
                     stage_name=stage_name,
                     key=key,
                     peak=peak,

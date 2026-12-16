@@ -78,6 +78,16 @@ their shortened lease-bound worker intervals. The original records and
 canonical reconciliation are retained in the private evidence archive.
 [Release-readiness evidence](release_readiness_v0.5.5-alpha.md)
 
+## Individual-drive thermal validation
+
+Ordinary stages collect per-drive temperatures with native hwmon and admitted
+SMART access, including drives without Thermal Assist activity. The reports
+include temperature ranges, first and last observations, coverage and
+per-drive thermal assessments. An observed emergency temperature contributes
+a system thermal failure independently of primary worker execution. Unavailable
+telemetry stays unassessed. CSV, text, parsed data, and standalone reports use
+the same physical-drive records. [Telemetry and configuration](storage_thermal_on_demand.md#drive-temperatures-in-ordinary-runs)
+
 ## Temperature policy
 
 LVS prefers the hottest associated native sensor and supports identity-validated

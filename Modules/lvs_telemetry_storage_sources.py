@@ -38,7 +38,7 @@ def storage_block_devices(
     devices: Dict[str, Dict[str, str]] = {}
     for block_dir in sorted(block_root.glob("*")):
         name = block_dir.name
-        if name.startswith(("loop", "ram", "zram", "dm-", "md")):
+        if not re.fullmatch(r"(?:sd[a-z]+|nvme\d+n\d+|mmcblk\d+|hd[a-z]+)", name):
             continue
         size_text = read_text(block_dir / "size") or "0"
         try:
@@ -53,10 +53,34 @@ def storage_block_devices(
             resolved = str(block_dir.resolve())
         except Exception:
             resolved = str(block_dir)
+        if "/virtual/" in resolved:
+            continue
+        devnum = (read_text(block_dir / "dev") or "").split(":")
+        properties = {}
+        if len(devnum) == 2 and all(part.isdigit() for part in devnum):
+            properties = dict(line[2:].split("=", 1) for line in
+                              (read_text(Path("/run/udev/data") / ("b" + ":".join(devnum))) or "").splitlines()
+                              if line.startswith("E:") and "=" in line)
+        wwn = clean_storage_value(read_text(block_dir / "wwid") or read_text(block_dir / "device/wwid")
+                                  or properties.get("ID_WWN") or "").lower()
+        serial = clean_storage_value(read_text(block_dir / "device/serial") or properties.get("ID_SERIAL_SHORT") or "")
+        transport = ("nvme" if name.startswith("nvme") else "sata" if re.search(r"/ata\d+/", resolved)
+                     else "sas" if "/end_device-" in resolved and "/port-" in resolved else "unknown")
+        media = read_text(block_dir / "queue/rotational")
+        stable_id = f"wwn:{wwn}" if wwn else f"serial:{transport}:{serial}" if serial else f"attachment:{resolved}"
+        identity = dict(device_id=stable_id, name=name, path=f"/dev/{name}", sysfs=resolved,
+                        wwn=wwn, serial=serial)
+        if len(devnum) == 2 and all(part.isdigit() for part in devnum):
+            identity.update(zip(("major", "minor"), map(int, devnum)))
         devices[name] = {
             "name": name,
             "model": display,
             "resolved": resolved.lower(),
+            "device_path": str((block_dir / "device").resolve()).lower(),
+            "identity": identity,
+            "attachment": properties.get("ID_PATH") or resolved,
+            "transport": transport,
+            "drive_class": "nvme" if transport == "nvme" else {"0": "ssd", "1": "hdd"}.get(str(media).strip(), "unknown"),
             "pcie_link": pcie_link_info_for_path(block_dir / "device", read_text),
         }
     return devices
@@ -78,15 +102,18 @@ def storage_block_for_hwmon(hwmon_dir: Path, block_devices: Dict[str, Dict[str, 
         resolved = str(hwmon_dir.resolve()).lower()
     except Exception:
         resolved = str(hwmon_dir).lower()
+    matches = []
     for block_name, info in block_devices.items():
         block_resolved = str(info.get("resolved", ""))
-        if block_name in resolved or (block_resolved and block_resolved in resolved):
+        if (block_name in Path(resolved).parts or
+                block_resolved and (resolved.startswith(block_resolved + "/")
+                                    or info.get("device_path") and resolved.startswith(info["device_path"] + "/hwmon/"))):
             return block_name
         if block_name.startswith("nvme"):
             controller = re.match(r"(nvme\d+)", block_name)
             if controller and f"/{controller.group(1)}/" in resolved:
-                return block_name
-    return ""
+                matches.append(block_name)
+    return matches[0] if len(matches) == 1 else ""
 
 
 def score_storage_temp_source(hwmon_name: str, label: str, path: Path) -> int:
@@ -123,8 +150,9 @@ def discover_storage_temp_sources(
     hwmon_root: Path = Path("/sys/class/hwmon"),
     block_root: Path = Path("/sys/block"),
     read_text: ReadText = read_text_sysfs,
+    *, devices=None,
 ) -> List[Dict[str, Any]]:
-    block_devices = storage_block_devices(block_root, read_text)
+    block_devices = storage_block_devices(block_root, read_text) if devices is None else devices
     candidates_by_block: Dict[str, List[Dict[str, Any]]] = {}
     unmapped_candidates: List[Dict[str, Any]] = []
 
@@ -134,7 +162,7 @@ def discover_storage_temp_sources(
             continue
         block_name = storage_block_for_hwmon(hwmon_dir, block_devices)
         for path in sorted(hwmon_dir.glob("temp*_input")):
-            if read_text(path) is None:
+            if devices is None and read_text(path) is None:
                 continue
             label = sensor_label(path, read_text) or path.name
             source = {
@@ -165,10 +193,14 @@ def discover_storage_temp_sources(
         best["key"] = f"storage_drive_{index}_temp_c"
         best["drive_index"] = index
         sources.append(best)
+        used_indices = set()
         secondary_index = 1
         for source in sorted(candidates[1:], key=lambda item: str(item.get("path") or "")):
             source_label = str(source.get("label") or "Sensor")
             sensor_index = storage_secondary_sensor_index(source_label, Path(str(source.get("path") or "")), secondary_index)
+            while sensor_index in used_indices:
+                sensor_index += 1
+            used_indices.add(sensor_index)
             source["kind"] = "storage_temp_secondary"
             source["label"] = f"{device_name} {source_label}".strip()
             source["key"] = f"storage_drive_{index}_sensor_{sensor_index}_temp_c"

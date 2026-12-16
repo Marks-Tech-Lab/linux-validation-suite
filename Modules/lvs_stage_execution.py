@@ -117,6 +117,8 @@ def execute_stage_runtime(
         stage_processes = launch_stage_processes(stage, cpu_kernel_flavor, run_dir)
     intel_gpu_top_sidecar_summary: Optional[Dict[str, Any]] = None
     thermal_session = None
+    telemetry = getattr(telemetry_collect_once, "__self__", None)
+    drive_telemetry = getattr(telemetry, "_drive_telemetry", None)
     from .lvs_storage_thermal_results import normalize as normalize_thermal, not_run as thermal_not_run, error_result as thermal_error
     thermal_result = thermal_not_run("Thermal Assist disabled", requested=False)
     auxiliary_error = ""
@@ -131,6 +133,9 @@ def execute_stage_runtime(
                 thermal_session = ThermalStageSession(stage, stage_plan["storage_thermal"], run_dir,
                     stage_deadline=stage_start+stage.duration_seconds, clock=monotonic)
                 thermal_session.start()
+                if drive_telemetry is not None:
+                    drive_telemetry.use_auxiliary(stage_plan["storage_thermal"].get("runnable_devices", ())
+                                                 if thermal_session.process is not None else ())
             except Exception as exc:
                 auxiliary_error = str(exc)
                 thermal_result = thermal_error(auxiliary_error, readiness=stage_plan.get("storage_thermal"))
@@ -140,7 +145,16 @@ def execute_stage_runtime(
 
         def poll_auxiliary():
             nonlocal auxiliary_error
-            try:return thermal_session.poll() if thermal_session is not None else None
+            try:
+                state = thermal_session.poll() if thermal_session is not None else None
+                if drive_telemetry is not None and thermal_session is not None:
+                    snapshot = thermal_session.last_live or {}
+                    active = (stage_plan["storage_thermal"].get("runnable_devices", ())
+                              if thermal_session.process is not None and not snapshot.get("auxiliary_outcome") else ())
+                    if active and drive_telemetry.emergency_on_selected(telemetry.samples, active, stage_start):
+                        thermal_session.end_stage()
+                    drive_telemetry.use_auxiliary(active, snapshot)
+                return state
             except Exception as exc:
                 auxiliary_error = str(exc)
                 if thermal_session is not None:
@@ -236,6 +250,8 @@ def execute_stage_runtime(
         stage_failure_reasons.append(stage_abort_reason)
         on_operator_stop(stop_event)
     finally:
+        if drive_telemetry is not None:
+            drive_telemetry.use_auxiliary(())
         if thermal_session is not None:
             try:thermal_session.revoke_admission()
             except Exception as exc:auxiliary_error = 'Admission revocation failed: '+str(exc)

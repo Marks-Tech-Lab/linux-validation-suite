@@ -219,6 +219,7 @@ def stage_sensor_events(
     samples = samples_for_stage_window(telemetry.samples, window)
     return build_stage_sensor_events(
         samples=samples,
+        analysis_bounds=(window.analysis_start, window.analysis_end),
         stage_name=window.display_name,
         metric_thresholds=telemetry.metric_thresholds,
         abort_on_fail_threshold=orchestrator.settings.abort_on_fail_threshold,

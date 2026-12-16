@@ -272,11 +272,15 @@ def _metric_label(series: Mapping[str, Any], family: str) -> str:
                 return "Controller temperature"
             if re.search(r"(?:^|[\s:_-])nand(?:\s+temperature)?$", source_label):
                 return "NAND temperature"
+            if provider == "drive_telemetry" and "composite" in source_label:
+                return "Composite temperature"
             sensor = re.search(r"sensor_(\d+)", field)
             if sensor:
                 return f"Sensor {sensor.group(1)} temperature"
             if provider == "storage_temp":
                 return "Composite temperature"
+            if provider == "drive_telemetry":
+                return "Hottest observed drive temperature"
         return "Temperature"
     if family == "Clock" and field.startswith("gpu_") and any(token in field for token in ("memory", "vram", "mclk")):
         return "GPU memory clock"
@@ -443,7 +447,7 @@ def _is_primary(series: Mapping[str, Any], metric_label: str) -> bool:
     if "sensor_" in field:
         return False
     if component.startswith("storage:"):
-        return provider == "storage_temp" and "sensor_" not in field
+        return provider in {"storage_temp", "drive_telemetry"} and "sensor_" not in field
     if metric_label in {"Fan speed", "Fan duty"}:
         return component.startswith(("gpu:", "bmc:"))
     if str(series.get("semantic_subtype") or "") in {
@@ -532,6 +536,17 @@ def compile_chart_data(
                         for timestamp, values in telemetry
                         if start <= timestamp <= end and field in values
                     ]
+                    if re.fullmatch(r"storage_drive_\d+(?:_sensor_\d+)?_temp_c", field):
+                        stem = re.sub(r"(?:_sensor_\d+)?_temp_c$", "", field)
+                        samples = {}
+                        for timestamp, values in telemetry:
+                            if field not in values:
+                                continue
+                            observed = values.get(field.removesuffix("_temp_c") + "_temperature_sample_monotonic",
+                                                  values.get(stem + "_temperature_sample_monotonic", timestamp))
+                            if start <= observed <= end and start <= timestamp <= end:
+                                samples[observed] = values[field]
+                        points = [(_compact_number(at - start), value) for at, value in sorted(samples.items())]
                     if points:
                         field_points[field] = [(float(t), value) for t, value in points]
             suppressed = _canonicalize_aliases(field_points, catalog)
