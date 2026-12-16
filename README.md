@@ -25,7 +25,13 @@ physical acceptance of a machine or vector length. Baseline/high-throughput
 intents retain NEON policies; ordinary Auto and Power Auto exclude SVE.
 The operator-selected highest-vector integration is physically confirmed on
 Spark (SVE) and Snapdragon (NEON FP32/FMA).
-SVE2 and SME are not implemented. Architectures such as RISC-V
+Experimental explicit-only CPU options include AVX-VNNI and AVX-512 VNNI on
+x86-64, plus NEON DotProd, I8MM, FP16, FHM and BF16, SVE2 SMLAL and SVE I8MM
+on AArch64. These specialized options stay outside ordinary Auto, generic
+vector intents and Power Auto. Spark SVE2 SMLAL and SVE I8MM acceptance is
+scoped to 128-bit VL. Snapdragon evidence for those two paths covers baseline
+execution and unsupported-ISA rejection. SVE2 QRDMLA, SVE BF16 and SME remain
+unimplemented. Architectures such as RISC-V
 are outside the current support guarantee. Hardware and telemetry coverage
 still depends on the CPU, GPU, driver, kernel, firmware, and system tools
 available on each host.
@@ -471,7 +477,9 @@ semantic-unit policy in `OUTPUT_CONTRACT_INDEX.md`.
 
 ## Release Notes — v0.5.5-alpha
 
-See [the enterprise Thermal Assist release](docs/release_notes_v0.5.5-alpha.md)
+The release also includes the portable Environment Manager, native SSE2 and RAM
+completed-work measurements, and experimental CPU ISA implementations.
+See [the full release scope](docs/release_notes_v0.5.5-alpha.md)
 and [the prior v0.5.4-alpha qualification](docs/release_notes_v0.5.4-alpha.md).
 
 Normal direct project copying and execution require no provenance stamp,
@@ -676,8 +684,8 @@ validation and operator feedback.
 - AArch64 Linux
 
 Support is architecture-specific rather than generic support for every ARM
-version or unrelated architecture. AArch64 native vector execution currently
-uses NEON; SVE, SVE2, and SME are not implemented. Explicit ISA requests remain
+version or unrelated architecture. At the v0.3.0-alpha checkpoint, AArch64
+native vector execution covered NEON. Explicit ISA requests remain
 architecture constrained and fail closed when unavailable.
 
 ### AArch64 support
@@ -784,7 +792,7 @@ profiles now reside below `profiles/Archived/2026 Hardware Validation/`.
 
 ### Known limitations
 
-- AArch64 native vector support currently covers NEON, not SVE, SVE2, or SME.
+- AArch64 native vector support in this historical release covered NEON.
 - ARM GPU OpenCL was not hardware validated during this campaign. The OpenCL
   loader uses normal system discovery, but its hard-coded fallback list does
   not yet include common AArch64 multiarch paths.

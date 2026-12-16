@@ -80,8 +80,13 @@ scaffolds.
   matching native executable observations. Highest-vector integration passed on
   Spark and non-SVE Snapdragon. Wider VLs and other SVE implementations remain
   physically unaccepted. Baseline/high-throughput vector policy is unchanged;
-  ordinary Auto and Power Auto exclude SVE. SVE2, specialized ARM kernels and
-  SME remain unimplemented and outside the ISA guarantee.
+  ordinary Auto and Power Auto exclude SVE. SVE2 SMLAL and SVE I8MM have
+  physical acceptance at Spark 128-bit VL. Snapdragon coverage for these
+  paths is baseline portability and unsupported-request rejection.
+- Experimental explicit-only workloads include AVX-VNNI, AVX-512 VNNI, NEON
+  DotProd, I8MM, FP16, FHM and BF16, SVE2 SMLAL and SVE I8MM. Ordinary Auto,
+  generic vector intents and Power Auto exclude these specialized modes.
+  Physical scope and deferred ISA work are recorded in the release notes.
 - Do not generalize AArch64 support into a promise for every ARM architecture,
   version, device, or platform.
 - Unrelated architectures are not supported unless separately implemented and

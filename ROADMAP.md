@@ -76,8 +76,9 @@ has been adopted here. This roadmap edit authorizes no implementation or campaig
    membership, SMART temperature fallback, and bounded run-local acknowledgment
    for unavailable telemetry. Physical qualification covers RAID10, XFS, NTFS3, linear LVM, imported ZFS
    and SAS SMART temperature fallback on the prepared Bazzite bench.
-   Legacy exclusive HDD remains available. Shared execution is not automatic
-   production eligibility or physical acceptance. Historical Gate 2B-4A adds disposable
+   Legacy exclusive HDD remains available. The seven shared profiles automatically
+   request eligible internal data drives with privileged readiness. Historical
+   Gate 2B-4A adds disposable
    mounted-device research only. The causal follow-up confirms the direct-read
    path on one kernel and fixture. Final targeted probes demonstrate dirty-mapping
    writeback and unpaced startup reads. The proposed raw provider is **NO-GO**
@@ -407,8 +408,7 @@ review above, not an implemented or promised promotion.
 **Committed post-release VNNI milestone:** both variants were implemented,
 software-validated (**320/320 smoke tests**) and physically accepted in commit
 `8716340630a5e5df070957e13ddd3699cb7dda97`. They use genuine `VPDPBUSD`,
-independent integer verification and verified progress. They are **not part of
-published v0.5.3-alpha**. Both physical acceptance decisions are complete within the
+independent integer verification and verified progress. They entered the release scope in v0.5.5-alpha. Both physical acceptance decisions are complete within the
 tested configurations below. Ordinary Auto,
 generic vector intents and Power Auto continue to exclude these specialized modes.
 

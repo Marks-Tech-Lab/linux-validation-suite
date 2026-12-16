@@ -1,5 +1,53 @@
 # Linux Validation Suite v0.5.5-alpha
 
+This prerelease consolidates changes since the published v0.5.3-alpha,
+including the scoped v0.5.4-alpha checkpoint.
+
+## Environment Manager
+
+The portable POSIX `setup.sh` bootstrap delegates to the normal-user
+Environment Manager. It supports interpreter selection, health checks, guided
+repair and rebuild, recoverable backups, pinned dependencies and local
+wheelhouses. Optional system-prerequisite reporting includes trusted
+`smartctl` for Thermal Assist. Implementation and software validation are
+complete. Broader real-host environment deployment remains separately scoped.
+[Environment Manager guide](environment_manager.md)
+
+## Completed-work measurements
+
+Native SSE2 FP32 and integer workers count executed iterations, including
+completed work from partial batches. Native RAM workers record logical bytes
+processed and successfully compared. Versioned sidecars and trimmed-stage
+analysis report observed deltas and coverage independently of primary verdicts.
+SSE2 FP32 algorithmic work and verified RAM readback are specific to those
+instrumented workers. Physical DRAM throughput, retired instructions and
+other ISA or backend work rates require separate evidence.
+[Measurement contract and validation](primary_completed_work.md)
+
+## Experimental CPU ISA workloads
+
+| ISA | Selection | Physical scope |
+| --- | --- | --- |
+| AVX-VNNI and AVX-512 VNNI | `avx_vnni`, `avx512_vnni` | Arithmetic and sustained-stress acceptance for 256-bit AVX-VNNI on tested Core Ultra and Ryzen systems and 512-bit AVX-512 VNNI on the tested Ryzen system. [VNNI evidence](vnni_dot_product_contract.md) |
+| NEON DotProd, I8MM, FP16, FHM and BF16 | `neon_dotprod`, `neon_i8mm`, `neon_fp16`, `neon_fhm`, `neon_bf16` | Arithmetic and sustained-stress acceptance on tested GB10 Spark and Snapdragon X1 Plus configurations. [DotProd](neon_dotprod_contract.md), [I8MM](neon_i8mm_contract.md), [FP16/FHM](neon_fp16_fhm_contract.md), [BF16](neon_bf16_contract.md) |
+| SVE2 signed widening and SVE I8MM | `sve2_smlal`, `sve_i8mm` | Arithmetic and sustained-stress acceptance on GB10 Spark at 128-bit VL. Snapdragon evidence covers baseline helper portability and explicit unsupported-request rejection. [SVE2 SMLAL](sve2_smlal_contract.md), [SVE I8MM](sve_i8mm_contract.md) |
+
+These additions are explicit-only and fail closed when required capabilities
+are unavailable. Ordinary Auto, generic vector intents and Power Auto keep
+their established policies. The operator-selected `highest_verified_vector`
+intent continues to consider SVE FP32/FMA on eligible AArch64 systems.
+Wider SVE vector lengths, other implementations, SVE BF16, SVE2 QRDMLA, SME
+and the planned x86 specialized workloads remain outside the accepted scope.
+
+## Thermal Assist
+
+The normal CLI and TUI prepare the protected helper on demand using trusted
+system tools or a private build of qualified fio. Run review shows privileged
+eligibility, exact bounds and the consent scope before admission. The lifecycle
+guards reconcile revocation, ownership, cleanup and terminal evidence.
+Legacy installed-runtime retirement is supported within its documented scope.
+[On-demand and migration workflow](storage_thermal_on_demand.md)
+
 Thermal Assist adds guarded shared reads on physical members of qualified Linux
 md, linear LVM and imported ZFS layouts, including overlapping ownership. Each
 physical drive gets one worker and one budget. The seven production profiles

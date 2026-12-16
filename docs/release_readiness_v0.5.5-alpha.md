@@ -38,10 +38,10 @@ show CLEAN, confirmed cleanup, and one unchanged canonical scope anchor.
 
 | Target | Physical compatibility observed | Temperature |
 | --- | --- | --- |
-| `sde` · `00020TJ5` | Mounted XFS | 33°C peak, hwmon |
-| `sdf` · `B8G8HJVW` | Mounted NTFS3 | 39°C peak, hwmon |
-| `sdg` · `MB1903051004C7008` | Active linear LVM and imported ZFS on separate partitions with one physical worker | 36°C peak, hwmon |
-| `sdh` · `86C2A02EF5RL` | Imported ZFS on SAS | 31°C peak, SMART, diagnostic trip 65°C |
+| `sde` | Mounted XFS | 33°C peak, hwmon |
+| `sdf` | Mounted NTFS3 | 39°C peak, hwmon |
+| `sdg` | Active linear LVM and imported ZFS on separate partitions with one physical worker | 36°C peak, hwmon |
+| `sdh` | Imported ZFS on SAS | 31°C peak, SMART, diagnostic trip 65°C |
 
 The 90-second stage allowed four guarded starts, staggered launch spacing, and
 cleanup. This left 78 whole seconds for the workload after pre-admission work.
@@ -49,7 +49,7 @@ The retained `COMPLETED_WITH_WARNINGS` outcome includes the shortened stage
 and shared access. The original verifier's 80-second predicate rejected the first
 row and stopped before reporting the other targets. The corrected replay retains
 the duration failure and reports all four authenticated read results. Originals,
-the replay and checksums are archived in `results/Archived/enterprise-bazzite-20261215`.
+the replay and checksums are retained in the private qualification archive.
 
 ### Retained RAID10 witness
 
@@ -67,4 +67,4 @@ EST, and both units were inactive on the subsequent SSH inspection. The helper
 allows a 30-second idle interval before shutdown. The revised post-run probe
 waits up to 45 seconds for the two transient unit types, then applies the full
 canonical recovery checks. The original witness and failed capture, journal,
-activity verification, privileged CLEAN record and successful replay are in `results/Archived/enterprise-bazzite-raid-20261216`.
+activity verification, privileged CLEAN record and successful replay are retained in the private qualification archive.
