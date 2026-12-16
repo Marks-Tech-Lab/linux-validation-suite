@@ -96,6 +96,7 @@ from smoke_tests.storage_thermal_adversarial_checks import (
 from smoke_tests.storage_thermal_stage_checks import (
     run_thermal_stage_settings_checks, run_thermal_stage_persistence_checks,
     run_thermal_stage_consent_checks, run_thermal_stage_blocked_session_checks,
+    run_thermal_blocked_artifact_checks, run_thermal_activity_reporting_checks,
     run_thermal_stage_worker_reuse_checks, run_thermal_stage_session_cleanup_checks,
     run_thermal_stage_safety_propagation_checks, run_thermal_stage_concurrent_runtime_checks,
     run_thermal_stage_profile_inventory_checks, run_thermal_stage_frontend_parity_checks,
@@ -29526,7 +29527,7 @@ from smoke_tests.storage_thermal_corrective_checks import (
     run_thermal_preparation_cancellation_checks, run_thermal_reservation_fault_checks,
 )
 
-from smoke_tests.storage_thermal_transient_checks import (run_thermal_transient_candidate_checks, run_thermal_transient_approval_checks, run_thermal_transient_stager_checks, run_thermal_transient_lifetime_checks)
+from smoke_tests.storage_thermal_transient_checks import (run_thermal_transient_candidate_checks, run_thermal_transient_approval_checks, run_thermal_transient_stager_checks, run_thermal_transient_lifetime_checks, run_thermal_gitless_source_checks)
 from smoke_tests.storage_thermal_transient_checks import (
     run_thermal_bundled_fio_checks, run_thermal_fresh_preparation_checks, run_thermal_legacy_startup_checks,
 )
@@ -29573,6 +29574,7 @@ def main() -> int:
         run_thermal_retirement_shared_gate_checks,
 
         run_thermal_transient_candidate_checks,
+        run_thermal_gitless_source_checks,
         run_thermal_transient_approval_checks,
         run_thermal_transient_stager_checks,
         run_thermal_transient_lifetime_checks,
@@ -29976,6 +29978,8 @@ def main() -> int:
         run_thermal_stage_persistence_checks,
         run_thermal_stage_consent_checks,
         run_thermal_stage_blocked_session_checks,
+        run_thermal_blocked_artifact_checks,
+        run_thermal_activity_reporting_checks,
         run_thermal_stage_worker_reuse_checks,
         run_thermal_stage_session_cleanup_checks,
         run_thermal_stage_safety_propagation_checks,

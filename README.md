@@ -256,9 +256,9 @@ profile selection, editing, readiness review, run execution, and result review;
 Storage Benchmark is available there as a completion-based profile module.
 
 On-demand Thermal Assist is available in the normal CLI and TUI stage settings
-and in run-local Stage Overrides. Launch LVS from a trusted, clean checkout with
-its managed `.venv`, grant the existing startup authorization, enable Thermal
-Assist and select the drives and an intensity. **Review and run** prepares the
+and in run-local Stage Overrides. Launch LVS from a trusted source copy with
+its managed `.venv`. Review the source fingerprint and approve the startup
+grant, then enable Thermal Assist and select the drives and an intensity. **Review and run** prepares the
 protected helper automatically and shows effective coverage before execution.
 Advanced per-drive settings are optional. On a host with the platform
 prerequisites above, users need no separate fio install for Thermal Assist.

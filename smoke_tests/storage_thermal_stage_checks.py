@@ -135,11 +135,15 @@ def run_thermal_stage_consent_checks():
 
 def run_thermal_stage_blocked_session_checks():
     s=stage();plan=blocked(s)
-    with tempfile.TemporaryDirectory() as root, patch('Modules.lvs_storage_thermal_stage.preview',return_value=plan):
+    with tempfile.TemporaryDirectory() as root, \
+            patch('Modules.lvs_storage_thermal_recovery.evidence_operation', side_effect=AssertionError('launcher used for blocked evidence')), \
+            patch('Modules.lvs_storage_thermal_stage.preview',return_value=plan):
         session=ThermalStageSession(s,plan,root,recovery_marker=Path(root)/'recovery.json',popen=lambda *a,**k:(_ for _ in ()).throw(AssertionError('blocked worker launched')))
         session.start();result=session.finish()
         assert result['auxiliary_outcome']=='NOT_RUN' and not result['executed_devices']
-        assert json.loads((session.directory/'adapter_result.json').read_text())['cleanup_confirmed']
+        assert result['cleanup_confirmed'] and result['io_admission_state'] == 'not_admitted'
+        assert result['evidence_publication'] == 'primary_artifacts'
+        assert not session.directory.exists()
     changed=deepcopy(plan);changed['devices'][0]['reasons']=['topology changed']
     with tempfile.TemporaryDirectory() as root,patch('Modules.lvs_storage_thermal_stage.preview',return_value=changed):
         session=ThermalStageSession(s,plan,root,recovery_marker=Path(root)/'recovery.json')
@@ -742,6 +746,78 @@ def _primary_publication_fixture(root, payload, *, summary=None, exporter=None, 
         export_compatibility_json=True,export_extended_json=True,segment_parser=parser,
         exporter=exporter or default_exporter,summary_exporter=summary or SummaryTextBuilder(),
         stage_sensor_events=lambda w:[],stage_faults=lambda w:[],capture_run_end=lambda **k:None)
+
+
+def run_thermal_blocked_artifact_checks():
+    """The ordinary artifacts retain blocked evidence without the auxiliary launcher."""
+    from Modules.lvs_report_data import compile_report_data
+    from Modules.lvs_report_html import render_report_html
+    from Modules.lvs_storage_thermal_results import evidence_run
+    with tempfile.TemporaryDirectory() as directory, patch(
+            'Modules.lvs_storage_thermal_recovery.evidence_operation',
+            side_effect=AssertionError('launcher used for blocked evidence')):
+        root = Path(directory)
+        s = stage()
+        plan = blocked(s)
+        with evidence_run(root):
+            session = ThermalStageSession(s, plan, root)
+            session.context.update(stage_id='s1', started_ns=0)
+            session.start()
+            result = session.finish()
+            _primary_publication_fixture(root, result, registration=session)
+        manifest = json.loads((root/'run_manifest.json').read_text())
+        compat = json.loads((root/'parsed_results_custom.json').read_text())
+        extended = json.loads((root/'parsed_results_extended.json').read_text())
+        fields = ('verdict', 'auxiliary_outcome', 'io_admission_state')
+        for payload in (manifest['stage_windows'][0]['storage_thermal_summary'],
+                        manifest['storage_thermal_summary']['stages'][0]['result'],
+                        compat['Segments'][0]['StorageThermal'], extended['stage_windows'][0]['storage_thermal_summary']):
+            assert tuple(payload[key] for key in fields) == ('BLOCKED', 'NOT_RUN', 'not_admitted'), payload
+        assert manifest['storage_thermal_summary']['publication_integrity']
+        assert not session.directory.exists()
+        assert 'BLOCKED / NOT_RUN / not_admitted' in (root/'run_summary.txt').read_text()
+        report = compile_report_data(root)
+        html = render_report_html(report)
+        assert 'BLOCKED / NOT_RUN / not_admitted' in html
+
+
+def run_thermal_activity_reporting_checks():
+    from Modules.lvs_report_data import compile_report_data
+    from Modules.lvs_report_html import render_report_html
+    from Modules.lvs_storage_thermal_reporting import activity_projection, activity_text
+
+    payload = {
+        'verdict': 'WARN', 'auxiliary_outcome': 'COMPLETED_WITH_WARNINGS', 'io_admission_state': 'committed',
+        'executed_devices': ['physical-data'], 'drive_outcomes': [
+            {'device_id': 'physical-data', 'auxiliary_outcome': 'STOPPED',
+             'execution': {'state': 'cancelled', 'read_ios': 6, 'read_bytes': 393216,
+                           'stop_reason': 'Operator stopped the stage',
+                           'effective_rate': {'effective_iops': 8, 'effective_bps': 524288},
+                           'fio_activity': {'active_seconds': 2.0, 'achieved_iops': 99}}},
+            {'device_id': 'not-selected', 'auxiliary_outcome': 'NOT_RUN',
+             'execution': {'read_ios': 0, 'read_bytes': 0}},
+        ],
+    }
+    activity = activity_projection(payload)
+    observed, skipped = activity['drives']
+    assert (observed['active_seconds'], observed['read_operations'], observed['read_bytes']) == (2, 6, 393216)
+    assert (observed['assigned_iops'], observed['assigned_bytes_per_second']) == (8, 524288)
+    assert (observed['achieved_iops'], observed['achieved_bytes_per_second']) == (3, 196608)
+    assert all(skipped[key] is None for key in ('active_seconds', 'read_operations', 'read_bytes', 'achieved_iops'))
+    assert activity_projection(None)['outcome'] is None
+    assert 'Operator stopped the stage' in '\n'.join(activity_text(activity))
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        # A historic parsed-only result and a normalized report must agree.
+        (root/'parsed_results_custom.json').write_text(json.dumps({'Result':'PASS', 'Segments': [
+            {'StageId':'s1', 'Label':'Observed stage', 'Verdict':'pass', 'StorageThermal':payload},
+            {'StageId':'s2', 'Label':'Older stage', 'Verdict':'pass'}]}))
+        report = compile_report_data(root)
+        assert report['stages'][0]['storage_thermal_activity'] == activity
+        assert report['stages'][1]['storage_thermal_activity']['drives'] == []
+        html = render_report_html(report)
+        assert '3.00 IOPS' in html and 'Operator stopped the stage' in html
+        assert 'Per-drive activity unavailable' in html
 
 
 def run_thermal_stage_publication_isolation_checks():

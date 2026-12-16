@@ -15,8 +15,13 @@ subprocess, temperature probe or bootstrap loading during this inspection.
 
 The existing startup authorization names enhanced telemetry and read-only Thermal
 Assist. The existing privilege manager records this consent separately from
-telemetry-only permission and captures the clean committed source and stager
-identities. Review and run rechecks them after effective overrides, binds the
+telemetry-only permission and binds the source fingerprint displayed before
+consent, the stager, and the two out-of-scope preparation scripts. Git-less
+copies use the same byte verification and operator authorization. A verified
+Git association is recorded when a clean local checkout provides it. Trust in
+the release or copy comes from the operator's independent approval, separate from
+the observed fingerprint and any local Git association. Review and run rechecks
+the approved identities after effective overrides, binds the
 qualified fio source and native toolchain identities, and automatically prepares
 the runtime using noninteractive sudo. The operator confirms the effective
 coverage in the same review screen.

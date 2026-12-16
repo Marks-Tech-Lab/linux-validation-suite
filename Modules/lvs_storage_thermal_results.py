@@ -74,6 +74,7 @@ _FINAL_FIELDS = (
     'persistent_recovery_required','recovery_reason','recovery_publication_error',
     'evidence_errors','session_errors','rejected_terminal_evidence','supervisor_forced_kill',
     'admission_revocation_confirmed','admission_revocation_error',
+    'io_admission_state','io_admission_granted',
     'primary_window_ended_monotonic','stage_deadline_monotonic',
 )
 
@@ -91,7 +92,8 @@ OUTCOMES = ('COMPLETED', 'COMPLETED_WITH_WARNINGS', 'NOT_RUN', 'STOPPED', 'ERROR
 def not_run(reason, *, requested=True, readiness=None):
     return normalize(dict(contract_id='lvs.storage_thermal.auxiliary_stage',contract_version=1,verdict='BLOCKED', status='not_run', requested=requested,
         execution_started=False, executed_devices=[], devices=[], cleanup_confirmed=True,
-        terminal_published=True, reasons=[reason], readiness=readiness or {}))
+        terminal_published=True, io_admission_state='not_admitted', io_admission_granted=False,
+        reasons=[reason], readiness=readiness or {}))
 
 
 def error_result(reason, *, readiness=None, cleanup_confirmed=True):
@@ -506,9 +508,9 @@ def summarize_run(windows, *, run_dir=None):
                 rejected_terminal_evidence=deepcopy(rejected if isinstance(rejected,dict) else payload))
         normalized=normalize(payload,readiness=authority[1]['readiness'] if authority else None)
         window.storage_thermal_summary=normalized
-        compact={key:normalized.get(key) for key in ('auxiliary_outcome','requested','coverage',
+        compact={key:normalized.get(key) for key in ('auxiliary_outcome','verdict','status','io_admission_state','requested','coverage',
             'drive_outcomes','failure','reasons','cleanup_confirmed','terminal_published',
-            'final_disposition_generation','evidence_directory','post_primary_shutdown_seconds','stage_session_seconds','evidence_errors','session_errors','rejected_terminal_evidence')}
+            'final_disposition_generation','evidence_directory','evidence_publication','post_primary_shutdown_seconds','stage_session_seconds','evidence_errors','session_errors','rejected_terminal_evidence')}
         stages.append(dict(stage_id=window.stage_id,display_name=window.display_name,result=compact))
     counts=Counter(s['result']['auxiliary_outcome'] for s in stages)
     requested=[s['result'] for s in stages if s['result']['requested']]
@@ -524,15 +526,15 @@ def summarize_run(windows, *, run_dir=None):
         heating_effectiveness='not_accepted',storage_integrity='not_tested')
 
 
-def summary_text(summary):
+def summary_text(summary, *, include_drive_details=True):
     from .lvs_storage_thermal import fio_rate_summary
     lines=[f"Storage Thermal Assist (independent auxiliary): {summary['auxiliary_outcome']}",
            'Does not determine CPU/GPU/RAM validation PASS/FAIL.']
     for stage in summary['stages']:
         r=stage['result']
         lines.append(f"{stage['display_name']}: {r['auxiliary_outcome']}; exercised {len(r['coverage']['exercised'])} drive(s)")
-        for d in r['drive_outcomes']:
-            e=d['execution'];lines.append(f"  {d['device_id']}: {d['auxiliary_outcome']}; reads={e.get('read_ios',0)}; bytes={e.get('read_bytes',0)}; peak={e.get('temperature_peak_c')} C; reasons={d['reasons']}; stop={e.get('stop_reason','')}")
+        for d in r['drive_outcomes'] if include_drive_details else ():
+            e=d['execution'];lines.append(f"  {d['device_id']}: {d['auxiliary_outcome']}; reads={e.get('read_ios') if e.get('read_ios') is not None else 'unavailable'}; bytes={e.get('read_bytes') if e.get('read_bytes') is not None else 'unavailable'}; peak={e.get('temperature_peak_c')} C; reasons={d['reasons']}; stop={e.get('stop_reason','')}")
             if e.get('fio_activity') or e.get('read_ios'):
                 lines.append('    ' + fio_rate_summary(e))
         if r.get('failure'):lines.append('  '+r['failure'])
@@ -563,15 +565,13 @@ def reporting_error_text(summary):
 def publish_run_summary(run_dir, summary, publish=None):
     """Auxiliary report failures never throw into primary run publication."""
     from pathlib import Path
-    from .lvs_profile_report_artifacts import atomic_preflight_json
     result=deepcopy(summary)
     result.setdefault('publication_integrity',True)
     try:
-        # A disabled/unavailable auxiliary has no critical worker evidence to
-        # duplicate. Its complete NOT_RUN remains in the primary manifest/text.
-        from .lvs_storage_thermal_launch import ready
-        if not ready() and result.get('auxiliary_outcome')=='NOT_RUN':
-            result['separate_auxiliary_artifacts']='not_written; launcher unavailable; primary manifest is authority'
+        # A run without auxiliary execution already has its complete report in
+        # the ordinary local artifacts. It needs no separate worker publication.
+        if result.get('auxiliary_outcome')=='NOT_RUN' and publish is None:
+            result['separate_auxiliary_artifacts']='not_written; primary manifest is authority'
             return result
         # Render faults remain contained; filesystem latency runs in a child.
         rendered=summary_text(result)

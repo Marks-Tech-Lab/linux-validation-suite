@@ -29,6 +29,7 @@ class PrivilegedTelemetryManager:
     def __init__(self, settings: Any) -> None:
         self.settings = settings
         self.thermal_session_inputs = None
+        self._reviewed_thermal_inputs = None
         self.thermal_session_unavailable = ""
         self._keepalive_stop = threading.Event()
         self._keepalive_thread: Optional[threading.Thread] = None
@@ -52,19 +53,35 @@ class PrivilegedTelemetryManager:
         self._start_keepalive()
         return True
 
-    def authorize_supported_features(self) -> bool:
-        """Explicit startup consent, distinct from telemetry-only authorization."""
-        self.thermal_session_inputs = None
+    def review_thermal_source(self) -> str:
+        """Present the exact snapshot before asking for foreground consent."""
+        self._reviewed_thermal_inputs = None
         self.thermal_session_unavailable = ""
-        inputs = None
         try:
-            from .lvs_storage_thermal_transient import session_inputs
+            from .lvs_storage_thermal_transient import session_inputs, source_review_text
             inputs = session_inputs()
+            review = source_review_text(inputs)
         except (OSError, ValueError, KeyError, RuntimeError) as exc:
             self.thermal_session_unavailable = str(exc)
+            return "Thermal Assist unavailable for this session. " + str(exc)
+        self._reviewed_thermal_inputs = inputs
+        return review
+
+    def authorize_supported_features(self) -> bool:
+        """Consume the displayed snapshot; sudo authorization alone enables telemetry."""
+        inputs = self._reviewed_thermal_inputs
+        self._reviewed_thermal_inputs = None
+        self.thermal_session_inputs = None
         if not self.enable_enhanced_telemetry():
             return False
-        self.thermal_session_inputs = inputs
+        if inputs is not None:
+            try:
+                from .lvs_storage_thermal_transient import session_inputs
+                if session_inputs() != inputs:
+                    raise ValueError("LVS source changed during authorization. Restart LVS to review it again.")
+                self.thermal_session_inputs = inputs
+            except (OSError, ValueError, KeyError, RuntimeError) as exc:
+                self.thermal_session_unavailable = str(exc)
         return True
 
     def ensure_ready(self, *, allow_prompt: bool = True) -> bool:

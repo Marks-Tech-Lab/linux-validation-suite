@@ -26,15 +26,20 @@ from .lvs_storage_thermal_runtime import TRANSIENT_BASE as BASE, TRANSIENT_MODE 
 ROOT=Path(__file__).resolve().parents[1]
 ENV=dict(PATH='/usr/bin:/bin',HOME='/root',LC_ALL='C',PYTHONDONTWRITEBYTECODE='1')
 LEGACY_BLOCK = 'Legacy Thermal Assist service requires separately approved retirement'
+THERMAL_SOURCE_REQUIRED = ('native/storage_thermal_guard.c', 'native/storage_thermal_launch.c',
+                           'native/storage_thermal_confidential.c', 'scripts/storage_thermal_acceptance.py',
+                           'scripts/storage_thermal_prepare.py', 'Modules/lvs_storage_thermal_runtime.py',
+                           'Modules/lvs_storage_thermal_service.py', 'Modules/lvs_storage_thermal_stage.py',
+                           'Modules/lvs_storage_thermal_runner.py', 'Modules/lvs_storage_thermal_recovery.py')
 # Fixed code, no interpolation, shell, eval, repository import or arbitrary entry.
 # The reviewed manifest is an operator approval input, not a self-attestation.
 ROOT_STAGER=r'''
 import os,sys,json,hashlib,stat,tempfile
 from pathlib import Path
-if os.getuid()!=0 or len(sys.argv)!=4:raise SystemExit('explicit sudo bootstrap required')
-source,approved,expected_uid=sys.argv[1:]
+if os.getuid()!=0 or len(sys.argv)!=5:raise SystemExit('explicit sudo bootstrap required')
+source,approved,expected_uid,approved_source=sys.argv[1:]
 uid=int(os.environ.get('SUDO_UID','-1'))
-if uid<=0 or str(uid)!=expected_uid or len(approved)!=64 or any(c not in '0123456789abcdef'for c in approved):raise SystemExit('operator/approval mismatch')
+if uid<=0 or str(uid)!=expected_uid or any(len(d)!=64 or any(c not in '0123456789abcdef'for c in d) for d in (approved,approved_source)):raise SystemExit('operator/approval mismatch')
 os.environ.clear();os.environ.update(PATH='/usr/bin:/bin',HOME='/root',LC_ALL='C',PYTHONDONTWRITEBYTECODE='1')
 def trusted(p):
  for a in (p,*p.parents):
@@ -67,6 +72,7 @@ raw=read(source,'manifest.json',262144)
 if hashlib.sha256(raw).hexdigest()!=approved:raise SystemExit('unapproved manifest')
 m=json.loads(raw)
 if set(m)!={'contract','source','uid','gid','files','backend'}or m.get('contract')!='lvs.storage_thermal.offline_bundle.v1'or type(m.get('uid'))is not int or m['uid']!=uid or type(m.get('files'))is not dict or not 1<=len(m['files'])<=1024:raise SystemExit('invalid approved inventory')
+if not isinstance(m['source'],dict)or m['source'].get('digest')!=approved_source:raise SystemExit('source differs from independent approval')
 base=Path('/run/lvs-thermal-on-demand');trusted(base.parent)
 try:
  base.mkdir(mode=0o755);base.chmod(0o755)
@@ -93,7 +99,7 @@ if set(m['files'])!={('runtime/'+n)for n,h in records}|extras:raise SystemExit('
 required={'linux_validation_suite.py','Modules/lvs_core.py','native/cpu_stress_helper.c','native/memory_stress_helper.c'}
 fingerprint=hashlib.sha256(json.dumps(['lvs_execution_source_v1',records],sort_keys=True,separators=(',',':'),ensure_ascii=True).encode()).hexdigest()
 expected=dict(scope='lvs_execution_source_v1',algorithm='sha256',file_count=len(records),digest=fingerprint,status='complete',error_count=0)
-if m.get('source')!=expected or type(m['source'].get('file_count'))is not int or type(m['source'].get('error_count'))is not int or not required<={n for n,h in records}:raise SystemExit('execution-source approval mismatch before import')
+if fingerprint!=approved_source or m.get('source')!=expected or type(m['source'].get('file_count'))is not int or type(m['source'].get('error_count'))is not int or not required<={n for n,h in records}:raise SystemExit('execution-source approval mismatch before import')
 # No user code has run. All subsequent imports are protected approved bytes.
 root.chmod(0o755);sys.path.insert(0,str(root/'runtime'));sys.dont_write_bytecode=True
 from Modules.lvs_storage_thermal_transient import bootstrap_staged
@@ -130,17 +136,44 @@ def candidate():
 
 
 def session_inputs():
-    """Bind the explicit startup grant without discovering or building tools."""
+    """Bind the startup grant to exact source bytes and the fixed root stager."""
     if os.getuid() == 0:
         raise ValueError('Use LVS as the normal operator')
     from .lvs_source_provenance import collect_source_provenance
     provenance = collect_source_provenance(ROOT)
     source, git = provenance['source'], provenance['git']
-    if (source['status'] != 'complete' or git.get('scoped_commit_match') is not True
-            or git.get('tracked_worktree_state') != 'clean'):
-        raise ValueError('A clean, committed LVS source is required')
-    return dict(source=source, commit=git['commit'],
-                stager_sha256=hashlib.sha256(ROOT_STAGER.encode()).hexdigest())
+    if source['status'] != 'complete' or any(not (ROOT / name).is_file() for name in THERMAL_SOURCE_REQUIRED):
+        raise ValueError('The LVS execution-source snapshot is incomplete')
+    if git.get('status') == 'absent':
+        association, commit = 'absent', ''
+    elif git.get('scoped_commit_match') is True and git.get('tracked_worktree_state') == 'clean':
+        association, commit = 'verified', git['commit']
+    else:
+        raise ValueError('The Git checkout must match a clean, committed source snapshot')
+    # These two legacy preparation inputs are outside the published v1 source
+    # scope. Bind them to the grant separately without redefining that scope.
+    preparation_inputs = {}
+    for name in ('scripts/storage_thermal_prepare.py', 'scripts/storage_thermal_acceptance.py'):
+        path = ROOT / name
+        before = path.lstat()
+        if not stat.S_ISREG(before.st_mode) or before.st_size > 1024 * 1024:
+            raise ValueError('Invalid Thermal Assist preparation source: ' + name)
+        with path.open('rb') as stream:
+            data = stream.read(1024 * 1024 + 1)
+        after = path.lstat()
+        if (len(data) != before.st_size or (before.st_ino, before.st_dev, before.st_mtime_ns, before.st_size) !=
+                (after.st_ino, after.st_dev, after.st_mtime_ns, after.st_size)):
+            raise ValueError('Thermal Assist preparation source changed: ' + name)
+        preparation_inputs[name] = hashlib.sha256(data).hexdigest()
+    return dict(source=source, commit=commit, git_association=association,
+                stager_sha256=hashlib.sha256(ROOT_STAGER.encode()).hexdigest(), preparation_inputs=preparation_inputs)
+
+
+def source_review_text(value):
+    association = ('Verified local Git commit ' + value['commit'] if value['commit']
+                   else 'Git association unavailable for this source copy')
+    return (association + '\nExecution source SHA-256 ' + value['source']['digest'] +
+            '\nThis fingerprint identifies the bytes. Approve only if you independently trust this source and its tools.')
 
 
 class PreparationUnavailable(ValueError):
@@ -230,7 +263,7 @@ def platform_status():
 
 def prepare_candidate(*, previous=None):
     """Build an unprivileged candidate using existing qualification helpers."""
-    from scripts.storage_thermal_prepare import prepare
+    from scripts.storage_thermal_prepare import LAUNCHER, prepare
     from . import lvs_storage_thermal_fio as bundled
     inputs = session_inputs()
     source = inputs['source']
@@ -264,6 +297,9 @@ def prepare_candidate(*, previous=None):
         expected_compiler = tools['compiler']
         if (hashlib.sha256(raw).hexdigest() != result['manifest_sha256'] or m['source'] != source
                 or m['files']['runtime/build/fio'] != fio_hash
+                or m['files']['launch.py'] != hashlib.sha256(LAUNCHER.encode()).hexdigest()
+                or m['files']['runtime/scripts/storage_thermal_acceptance.py'] !=
+                inputs['preparation_inputs']['scripts/storage_thermal_acceptance.py']
                 or build['fio_path'] != str(fio.resolve())
                 or any(build['compiler'][key] != value for key, value in expected_compiler.items())):
             raise ValueError('Prepared authority mismatch')
@@ -301,10 +337,10 @@ def approval_text(value):
     """Concise approval with an exact identity and a full local evidence path."""
     return (
         'Authorize a temporary privileged Thermal Assist helper for internal data drives?\n'
-        f"Commit {value['commit']}\nExecution source SHA-256 {value['source']['digest']}\n"
+        f"{source_review_text(value)}\n"
         f"Prepared manifest SHA-256 {value['manifest_sha256']}\n"
         f"Qualified {value['build']['fio_version']}; native guard and bootstrap verified.\n"
-        'Approve only if you trust this source and its tools. Approval applies to these exact bytes in this LVS session.\n'
+        'Approval applies to these exact bytes in this LVS session.\n'
         f"Full compiler, tool and file evidence: {value['bundle']}"
     )
 
@@ -316,7 +352,8 @@ def approval_identity(value):
 
 def start(value):
     """Only after foreground exact-source approval and existing sudo validation."""
-    command=[tool('sudo'),'-n',tool('python3'),'-I','-B','-c',ROOT_STAGER,value['bundle'],value['manifest_sha256'],str(os.getuid())]
+    command=[tool('sudo'),'-n',tool('python3'),'-I','-B','-c',ROOT_STAGER,
+             value['bundle'],value['manifest_sha256'],str(os.getuid()),value['source']['digest']]
     # Keep sudo on the original terminal for tty-scoped timestamps. A terminal
     # interrupt may cancel the caller, but must not kill the startup transaction.
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})

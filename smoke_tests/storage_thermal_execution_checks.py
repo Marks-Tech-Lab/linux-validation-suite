@@ -135,6 +135,7 @@ def run_thermal_frontend_authorization_checks():
     from Modules.lvs_privileged import PrivilegedTelemetryManager
     from linux_validation_suite_tui import prompt_enhanced_telemetry
     manager = Mock()
+    manager.review_thermal_source.return_value = 'Execution source SHA-256 fixture'
     settings = SimpleNamespace(privileged_helper_enabled=False)
     owner = SimpleNamespace(privileged_telemetry=manager, settings_manager=SimpleNamespace(settings=settings))
     for answer in ('n', 'y'):
@@ -155,11 +156,12 @@ def run_thermal_frontend_authorization_checks():
          patch.object(telemetry, '_prepare_session', side_effect=AssertionError('sudo reprompt')), \
          patch.object(telemetry, '_start_keepalive'), \
          patch('shutil.which', return_value='/usr/bin/sudo'), \
-         patch('Modules.lvs_storage_thermal_transient.session_inputs', return_value={'source':'pinned'}):
+         patch('Modules.lvs_storage_thermal_transient.session_inputs', return_value={'source':{'digest':'pinned'},'commit':'','git_association':'absent'}):
         assert telemetry.enable_enhanced_telemetry()
         assert telemetry.thermal_session_inputs is None
+        assert 'pinned' in telemetry.review_thermal_source()
         assert telemetry.authorize_supported_features()
-        assert telemetry.thermal_session_inputs == {'source':'pinned'}
+        assert telemetry.thermal_session_inputs['source']['digest'] == 'pinned'
     settings=SimpleNamespace(privileged_helper_enabled=True)
     telemetry=PrivilegedTelemetryManager(settings)
     with patch('os.geteuid',return_value=1000),patch('shutil.which',return_value='/usr/bin/sudo'),patch.object(telemetry,'_sudo_noninteractive_ready',return_value=False),patch.object(telemetry,'_prepare_session',side_effect=AssertionError('background prompt')):

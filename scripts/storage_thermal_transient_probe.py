@@ -161,7 +161,7 @@ def _run_selected_fixture(hook, command):
         tools={name: manifest['files'][name] for name in TRANSIENT_TOOLS})))
     def invoke():
         return subprocess.run(['/usr/bin/python3', '-I', '-B', '-c', ROOT_STAGER,
-            str(bundle), digest(manifest_path), '1000'], env=dict(ENV, SUDO_UID='1000'),
+            str(bundle), digest(manifest_path), '1000', manifest['source']['digest']], env=dict(ENV, SUDO_UID='1000'),
             capture_output=True, text=True, timeout=90, umask=0o077)
 
     staged = invoke()
@@ -423,7 +423,7 @@ def run(bundle,identity,proof_only=False,concurrent_only=False):
     source_input=Path('/control/user-source');shutil.copytree(bundle,source_input)
     for item in (source_input,*source_input.rglob('*')):os.chown(item,1000,1000)
     def invoke(source=source_input,approval=approved):
-        return subprocess.run(['/usr/bin/python3','-I','-B','-c',ROOT_STAGER,str(source),approval,'1000'],env=dict(ENV,SUDO_UID='1000'),capture_output=True,text=True,timeout=90,umask=0o077)
+        return subprocess.run(['/usr/bin/python3','-I','-B','-c',ROOT_STAGER,str(source),approval,'1000',m['source']['digest']],env=dict(ENV,SUDO_UID='1000'),capture_output=True,text=True,timeout=90,umask=0o077)
     def start():
         result=invoke()
         if result.returncode:raise RuntimeError(result.stderr[-5000:])

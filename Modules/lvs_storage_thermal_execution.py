@@ -285,7 +285,7 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
                 if session_inputs() != approved:
                     operator_reason = 'LVS source changed; restart LVS to authorize again'
             except (OSError, ValueError, KeyError, RuntimeError) as exc:
-                operator_reason = 'A verified LVS checkout is required for privileged Thermal Assist'
+                operator_reason = 'A complete authorized LVS snapshot is required for privileged Thermal Assist'
                 diagnostic = traceback.format_exc()
         if operator_reason:
             plans = {
@@ -304,7 +304,7 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
             approval = prepare_candidate(previous=previous) if isinstance(previous, dict) else prepare_candidate()
             if manager is None:raise ValueError('Privilege manager unavailable')
             if session_only:
-                if any(approval.get(name) != approved[name] for name in ('source', 'commit', 'stager_sha256')):
+                if any(approval.get(name) != value for name, value in approved.items()):
                     raise ValueError('Prepared source does not match the authorized session')
             else:
                 manager.thermal_source_approval = approval_text(approval)

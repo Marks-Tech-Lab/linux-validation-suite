@@ -40,6 +40,7 @@ class PrivilegedCliAdapter:
             print("CPU package power and DIMM identity may be limited.")
             return
         print("\n" + SESSION_PRIVILEGE_PROMPT)
+        print(self.manager.review_thermal_source())
         try:
             choose = getattr(self, "_choose_cli_menu", None)
             raw = choose("Authorize [y/N]: ", SESSION_PRIVILEGE_CHOICES) if choose else self._input("Authorize [y/N]: ")

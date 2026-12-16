@@ -283,7 +283,7 @@ def run(bundle,identity):
     source=Path('/control/new-source');shutil.copytree(bundle,source)
     for p in (source,*source.rglob('*')):os.chown(p,1000,1000)
     def startup():
-        r=subprocess.run(['/usr/bin/python3','-I','-B','-c',ROOT_STAGER,str(source),approved,'1000'],env=dict(ENV,SUDO_UID='1000'),capture_output=True,text=True,timeout=90)
+        r=subprocess.run(['/usr/bin/python3','-I','-B','-c',ROOT_STAGER,str(source),approved,'1000',json.loads((source/'manifest.json').read_text())['source']['digest']],env=dict(ENV,SUDO_UID='1000'),capture_output=True,text=True,timeout=90)
         assert r.returncode==0,r.stderr[-5000:];return json.loads(r.stdout)
     def until(check,seconds=70):
         end=time.monotonic()+seconds
@@ -292,7 +292,7 @@ def run(bundle,identity):
             time.sleep(.2)
     # Unknown stale socket is never erased by startup.
     stale=Path('/run/lvs-thermal/1000.sock');s=socket.socket(socket.AF_UNIX);s.bind(str(stale));s.close();inode=stale.stat().st_ino
-    r=subprocess.run(['/usr/bin/python3','-I','-B','-c',ROOT_STAGER,str(source),approved,'1000'],env=dict(ENV,SUDO_UID='1000'),capture_output=True,text=True,timeout=90)
+    r=subprocess.run(['/usr/bin/python3','-I','-B','-c',ROOT_STAGER,str(source),approved,'1000',json.loads((source/'manifest.json').read_text())['source']['digest']],env=dict(ENV,SUDO_UID='1000'),capture_output=True,text=True,timeout=90)
     assert r.returncode and stale.stat().st_ino==inode;stale.unlink();proof['unknown_stale_socket_rejected']=True
     started=startup();until(lambda:stale.exists());first=Path(started['root'])
     # Competing migration/rollback cannot interrupt an active transient helper.
@@ -325,7 +325,7 @@ def run(bundle,identity):
     # never be erased or rolled back to restart the legacy service.
     unresolved=RecoveryScope(marker);unresolved.enter(evidence_directory='/control/unconfirmed');unresolved.close()
     denied(lambda:migration.rollback(approval))
-    r=subprocess.run(['/usr/bin/python3','-I','-B','-c',ROOT_STAGER,str(source),approved,'1000'],env=dict(ENV,SUDO_UID='1000'),capture_output=True,text=True,timeout=90)
+    r=subprocess.run(['/usr/bin/python3','-I','-B','-c',ROOT_STAGER,str(source),approved,'1000',json.loads((source/'manifest.json').read_text())['source']['digest']],env=dict(ENV,SUDO_UID='1000'),capture_output=True,text=True,timeout=90)
     assert r.returncode
     fresh=subprocess.check_output(['/usr/bin/python3','-I','-B','-c',"import sys,json;from pathlib import Path;sys.path.insert(0,'/lvs');from Modules.lvs_storage_thermal_recovery import read_state;print(json.dumps(read_state(Path('/var/lib/lvs-thermal/storage_thermal_recovery_required.json'))))"],env=ENV,text=True)
     proof['fresh_final_recovery']=json.loads(fresh);assert proof['fresh_final_recovery']['state']=='ARMED'

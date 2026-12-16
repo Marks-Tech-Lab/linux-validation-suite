@@ -20,19 +20,32 @@ stages remain rejected.
 
 The startup privilege prompt explicitly covers enhanced telemetry and the
 trusted on-demand Thermal Assist helper. A telemetry-only grant or an existing
-sudo timestamp is insufficient. Startup captures the clean committed source and
-bootstrap identity without discovering or building Thermal Assist tools. With an
-enabled stage, both frontends use **Review and run** to verify the source again,
+sudo timestamp is insufficient. Startup displays the exact observed source
+fingerprint before consent and binds it to the fixed bootstrap and preparation
+sources. A trusted extracted release or copied LVS directory can be used offline
+with no Git metadata. When Git metadata is present, LVS verifies the scoped
+association and clean tracked state. The fingerprint identifies the bytes.
+The operator approves the source only after establishing trust in the release
+or copy independently. With an enabled stage, both frontends use **Review and run** to verify the source again,
 select a verified fio source and native toolchain, qualify the exact prepared
 bytes and reuse session credentials noninteractively. Changed source, changed
 tools after preparation or expired sudo leave Thermal Assist unavailable for that
 run. Restarting LVS allows a fresh decision.
 
-The privileged bootstrap independently verifies the exact prepared manifest and
-its files. Full source, compiler, tool and file evidence is retained in
+Before importing the protected snapshot, the privileged bootstrap verifies the
+approved source fingerprint, exact prepared manifest, and every listed file. Full source, compiler, tool and file evidence is retained in
 `build/thermal-on-demand/<snapshot>/bundle/` in `preparation.json`,
 `manifest.json` and the associated checksum list. Run evidence retains the resulting readiness and
 provenance. The TUI displays progress without suspending Textual.
+
+When a stage is blocked before I/O admission, the normal manifest, parsed JSON,
+text and standalone HTML retain its BLOCKED / NOT_RUN / not_admitted disposition.
+There is no worker report to publish through the protected launcher. For stages
+with genuine fio evidence, the same reports keep per-drive final active
+duration, read count and bytes, assigned rates, achieved rates and stop reasons.
+Activity fields remain unavailable wherever evidence is absent. These fio totals
+describe Thermal Assist reads. Total physical-device I/O and kernel busy time
+are separate measurements.
 
 LVS uses qualified, trusted `/usr/bin/fio` if it reports 3.42. If it is absent
 or reports an older or newer version, LVS builds the [pinned bundled fio
@@ -248,3 +261,22 @@ thermal result records an error at the emergency limit, with whole-run
 interruption governed by the existing fail-threshold setting. Worker
 execution evidence remains independent. Firmware-reported values remain
 diagnostic.
+
+## Short copied-source confirmation
+
+Use a disposable copy of LVS without Git metadata and prepare its managed
+Python environment from an offline wheelhouse. From that copy, use the normal
+CLI or TUI startup grant and **Review and run**. Use one short Thermal Assist-only
+stage with one positively identified internal data drive, required temperature
+monitoring, and a low read-only budget. Leave system-drive authorization off.
+Keep the run directory and copied LVS workspace away from the test target.
+The authorized review must show exactly the intended eligible drive before
+starting. Existing legacy ownership, canonical recovery, and topology blockers
+remain authoritative.
+
+A bounded confirmation should verify committed admission, nonzero fio reads,
+active duration and assigned/achieved rates, recorded temperature and provider,
+orderly cleanup, and consistent text, JSON and HTML output. If the operator
+cannot authorize the protected runtime or verify canonical recovery, stop
+before admission and record the blocker. Regular-file tool qualification is
+preparation evidence only.

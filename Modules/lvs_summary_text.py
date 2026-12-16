@@ -91,23 +91,27 @@ class SummaryTextBuilder:
         # propagate to the caller rather than fabricating a valid primary report.
         auxiliary_lines = []
         try:
+            from .lvs_storage_thermal_reporting import activity_projection, activity_status
             for segment in result.get("Segments", []):
                 thermal = segment.get("StorageThermal") if isinstance(segment, dict) else None
                 if thermal:
-                    auxiliary_lines.append(f"Storage Thermal Assist {segment.get('Label', '-')}: {thermal.get('auxiliary_outcome', 'NOT_RUN')}; "
-                                 f"executed {len(thermal.get('executed_devices', []))} drive(s); "
-                                 "heating effectiveness not accepted; see separate storage evidence.")
+                    status = activity_status(activity_projection(thermal))
+                    exercised = len(thermal.get("executed_devices", []))
+                    auxiliary_lines.append(
+                        f"Storage Thermal Assist {segment.get('Label', '-')}: {status}. "
+                        f"Exercised drives: {exercised}."
+                    )
             auxiliary = result.get("StorageThermalSummary")
             if isinstance(auxiliary, dict):
                 from .lvs_storage_thermal_results import summary_text as thermal_summary_text
-                auxiliary_lines.append(thermal_summary_text(auxiliary))
+                auxiliary_lines.append(thermal_summary_text(auxiliary, include_drive_details=not report.get("StageOutcomes")))
         except Exception as exc:
             from .lvs_storage_thermal_results import reporting_error, reporting_error_text
             auxiliary = reporting_error('combined auxiliary summary rendering', exc)
             result['StorageThermalSummary'] = auxiliary
             auxiliary_lines = [reporting_error_text(auxiliary)]
         lines.extend(auxiliary_lines)
-        self._append_stage_summaries(lines, report)
+        self._append_stage_summaries(lines, report, result.get("Segments") or [])
         self._append_action_items(lines, report)
         self._append_export_contract(lines, result)
         return "\n".join(lines).rstrip() + "\n"
@@ -228,7 +232,7 @@ class SummaryTextBuilder:
         lines.append(f"Verification passes: {worker_summary.get('VerificationPasses', 0)}")
         lines.append("")
 
-    def _append_stage_summaries(self, lines: List[str], report: Dict[str, Any]) -> None:
+    def _append_stage_summaries(self, lines: List[str], report: Dict[str, Any], segments=()) -> None:
         stage_outcomes = report.get("StageOutcomes") if isinstance(report.get("StageOutcomes"), list) else []
         if not stage_outcomes:
             return
@@ -241,6 +245,11 @@ class SummaryTextBuilder:
             lines.append(f"{index}. {label}")
             lines.append(f"   Verdict: {stage.get('Verdict') or '-'}")
             lines.append(f"   Outcome: {stage.get('OutcomeClass') or '-'}")
+            if index <= len(segments) and isinstance(segments[index - 1], dict):
+                from .lvs_storage_thermal_reporting import activity_projection, activity_text
+                thermal = segments[index - 1].get("StorageThermal")
+                if thermal and thermal.get("requested") is not False:
+                    lines.extend("   " + line for line in activity_text(activity_projection(thermal)))
             purpose = self._format_stage_purpose(stage.get("PrimaryPurpose"))
             backend_confidence = self._format_stage_purpose(stage.get("BackendConfidence"))
             if purpose != "-":

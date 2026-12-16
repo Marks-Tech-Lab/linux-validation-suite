@@ -111,7 +111,7 @@ def guest_lifecycle():
     def invoke(source=SOURCE):
         return subprocess.run(
             ['/usr/bin/python3', '-I', '-B', '-c', ROOT_STAGER, str(source),
-             digest(source / 'manifest.json'), '1000'], env=dict(ENV, SUDO_UID='1000'),
+             digest(source / 'manifest.json'), '1000', json.loads((SOURCE / 'manifest.json').read_text())['source']['digest']], env=dict(ENV, SUDO_UID='1000'),
             capture_output=True, text=True, timeout=90, umask=0o077)
 
     def lookup(name):

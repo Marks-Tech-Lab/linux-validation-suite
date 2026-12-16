@@ -28,6 +28,7 @@ def prompt_enhanced_telemetry(service: SuiteAppService) -> None:
     if not sys.stdin.isatty():
         return
     print("\n" + SESSION_PRIVILEGE_PROMPT)
+    print(service.privileged_telemetry.review_thermal_source())
     try:
         raw = TerminalInputAdapter().choose("Authorize [y/N]: ", SESSION_PRIVILEGE_CHOICES)
     except (BackRequested, EOFError, KeyboardInterrupt):

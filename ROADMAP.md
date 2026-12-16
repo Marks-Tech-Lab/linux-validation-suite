@@ -315,6 +315,20 @@ Storage Benchmark v1 aggregate reshaping is outside Phase 3 and Phase 4. Any
 such change requires a separately approved, versioned benchmark-contract
 milestone and does not authorize new storage testing, comparison, or reporting.
 
+### Deferred continuous per-drive activity reporting
+
+Add an **Activity Avg** row to the compact stage overview. Show CPU and GPU
+utilization in percent and storage activity in IOPS. Expanded per-drive stage
+details should show measured kernel busy percentage, read and write IOPS,
+read and write throughput, min/avg/max, sample coverage, and interactive stage
+charts. Bind observations to physical identity and the measured stage interval,
+and handle missing observations and counter resets explicitly.
+
+Keep kernel busy time, total device traffic including other I/O, configured
+Thermal Assist intensity, and fio's auxiliary workload counters separate.
+Report storage in measured units. The existing final fio counter projection
+does not require continuous block-device sampling.
+
 ## Adopted CPU ISA Stress Roadmap
 
 LVS is a **hardware stress and stability validation suite**, not an exhaustive

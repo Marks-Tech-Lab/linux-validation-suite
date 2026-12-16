@@ -930,6 +930,11 @@ class ThermalStageSession:
         self.evidence['io_admission_state']='committed' if committed else 'unconfirmed' if uncertain or not trusted else 'not_admitted'
         starts=[d.get('started_monotonic') for d in self.evidence.get('devices',[]) if d.get('started_monotonic') is not None]
         self.evidence['startup_seconds_to_first_worker']=max(0,min(starts)-self.started) if starts else None
+        if self.evidence['auxiliary_outcome'] == 'NOT_RUN' and self.evidence['io_admission_state'] == 'not_admitted':
+            # The primary owns this disposition, and saves it in the ordinary
+            # manifest and parsed results.
+            self.evidence['evidence_publication']='primary_artifacts'
+            return self.evidence
         self.evidence['evidence_directory']=str(self.directory)
         try:
             from .lvs_storage_thermal_recovery import evidence_operation

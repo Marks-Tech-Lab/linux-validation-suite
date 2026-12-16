@@ -1166,6 +1166,7 @@ def _strict_warnings(segments: List[Dict[str, Any]], stages: List[Dict[str, Any]
 
 def compile_report_data(run_dir: Path | str, *, generated_at: Optional[str] = None) -> Dict[str, Any]:
     """Compile one completed result directory without hardware or network access."""
+    from .lvs_storage_thermal_reporting import activity_projection
     root = Path(run_dir)
     if not root.is_dir():
         raise ValueError(f"run directory does not exist: {root}")
@@ -1238,6 +1239,10 @@ def compile_report_data(run_dir: Path | str, *, generated_at: Optional[str] = No
             warnings.append(item)
             stage["warnings"].append(item)
 
+        thermal = window.get("storage_thermal_summary")
+        if stage["index"] < len(segments):
+            thermal = thermal or segments[stage["index"]].get("StorageThermal")
+        stage["storage_thermal_activity"] = activity_projection(thermal)
         if stage["index"] < len(segments):
             drive_rows = (segments[stage["index"]].get("Temperatures", {}).get("Storage", {}).get("Drives", []))
             stage["drive_temperatures"] = [row for row in drive_rows if isinstance(row, dict) and row.get("PhysicalDriveId")]

@@ -1298,6 +1298,23 @@ stageSelect&&stageSelect.addEventListener('change',syncExplorerFromStageSelect);
 })();'''
 
 
+def _thermal_activity_details(stages):
+    from .lvs_storage_thermal_reporting import activity_text
+    sections = []
+    for stage in stages:
+        activity = stage.get("storage_thermal_activity")
+        if not isinstance(activity, dict):
+            continue
+        status, *lines = activity_text(activity)
+        label = stage.get("label") or stage.get("display_label") or stage.get("stage_id")
+        bullets = "".join(f"<li>{_escape(line)}</li>" for line in (*activity["reasons"], *lines))
+        sections.append(f'<details><summary>{_escape(label)} · {_escape(status)}</summary><ul>{bullets}</ul></details>')
+    if not sections:
+        return ""
+    return ('<section class="panel"><h2>Thermal Assist auxiliary activity</h2>'
+            '<p>Final fio read activity for each physical drive.</p>' + "".join(sections) + '</section>')
+
+
 def _drive_temperature_details(stages):
     from .lvs_compat_export_helpers import build_storage_temperature_tests
 
@@ -1386,6 +1403,7 @@ html,body{max-width:100%;min-width:0}.shell{width:calc(100% - 48px);max-width:16
   {stage_evidence}
   <div class="section-heading"><h2>Stage overview</h2><span class="section-note">Primary per-stage temperatures, clocks, and power</span></div><div class="stage-grid" aria-live="polite">{stage_cards}{stage_details}</div>
   {_drive_temperature_details(stages)}
+  {_thermal_activity_details(stages)}
   {telemetry_explorer}
   {_component_mapping(components_list, hardware)}
   {_reference_tables(report.get("hardware_references", {}), components_list, report.get("chart_catalog", {}), stages)}
