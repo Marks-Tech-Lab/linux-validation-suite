@@ -86,7 +86,12 @@ include temperature ranges, first and last observations, coverage and
 per-drive thermal assessments. An observed emergency temperature contributes
 a system thermal failure independently of primary worker execution. Unavailable
 telemetry stays unassessed. CSV, text, parsed data, and standalone reports use
-the same physical-drive records. [Telemetry and configuration](storage_thermal_on_demand.md#drive-temperatures-in-ordinary-runs)
+the same physical-drive records. Passive Bazzite confirmation reconciled nine
+drives through raw CSV, parsed results, standalone HTML and interactive charts.
+Eight drives used hwmon and the SAS HDD used SMART. The SAS observation was
+counted once across five covered rows. Physical sampling stayed below warning
+thresholds. Individual overtemperature failure was verified in automated
+report tests. [Telemetry and configuration](storage_thermal_on_demand.md#drive-temperatures-in-ordinary-runs)
 
 ## Temperature policy
 

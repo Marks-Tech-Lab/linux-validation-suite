@@ -1,6 +1,7 @@
 # v0.5.5-alpha release readiness
 
-Enterprise physical qualification is complete and the release is ready for packaging. The accepted
+Enterprise workload qualification and the passive mixed-source drive telemetry
+confirmation are complete. The release is ready for tag disposition review. The accepted
 v0.5.4-alpha data-drive, mixed-media, and native Bazzite Samsung system-drive
 evidence remains the baseline. [Accepted v0.5.4-alpha scope](release_notes_v0.5.4-alpha.md)
 
@@ -68,3 +69,21 @@ allows a 30-second idle interval before shutdown. The revised post-run probe
 waits up to 45 seconds for the two transient unit types, then applies the full
 canonical recovery checks. The original witness and failed capture, journal,
 activity verification, privileged CLEAN record and successful replay are retained in the private qualification archive.
+
+## Passive individual-drive telemetry confirmation
+
+The Bazzite bench produced a six-sample ordinary telemetry window without a
+workload. Eight hwmon drives each recorded six distinct observations. The SAS
+HDD reported 26°C through identity-validated SMART with a 65°C diagnostic
+firmware trip. Its one distinct observation covered five rows, including four
+cached rows, and the first row was pending. The nine drive assessments passed
+within the observed window. No drive was marked exercised.
+
+Reconciliation matched raw readings and timestamps to individual stage
+minimums, averages, maximums, first and last readings, sample counts and
+coverage. It checked physical identities, sources, secondary channels, thermal
+assessments, standalone HTML and its embedded interactive chart payload. The
+failed initial attempt and successful confirmation are preserved separately in
+the private archive. Individual overtemperature failure and unassessed
+telemetry are covered by the automated report fixture. The passive bench
+confirmation exercised temperatures below policy thresholds.
