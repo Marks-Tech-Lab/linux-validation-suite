@@ -33,12 +33,13 @@ class TopologyFixture:
         self.resolver=ThermalTargets(self.sys,self.dev,self.proc,self.udev,self.hwmon)
 
     def disk(self,name='sda',serial='SERIAL-A',transport='sata',rotating=1):
-        route='pci/ata1/host1/target1/disk' if transport=='sata' else 'pci/usb1/disk' if transport=='usb' else 'virtual/block'
+        minor = len(list(self.sys.iterdir()))
+        route=f'pci/ata{minor+1}/host1/target1/disk' if transport=='sata' else 'pci/usb1/disk' if transport=='usb' else 'virtual/block'
         node=self.root/route/'block'/name;node.mkdir(parents=True)
         (self.sys/name).symlink_to(node,target_is_directory=True)
         (node/'device').symlink_to(node.parent.parent,target_is_directory=True)
         for d in ('holders','slaves','queue'):(node/d).mkdir()
-        for file,value in {'size':'65536','dev':f'8:{len(list(self.sys.iterdir()))-1}','removable':'0',
+        for file,value in {'size':'65536','dev':f'8:{minor}','removable':'0',
                            'queue/logical_block_size':'512','queue/rotational':str(rotating),
                            'device/model':'Fixture','device/serial':serial}.items():
             (node/file).write_text(value)
@@ -82,6 +83,71 @@ def run_thermal_target_discovery_checks():
         usb=next(r for r in rows if r['transport']=='usb')
         assert all(not selected(usb,configured_fixture(selection=g)) for g in ('all_internal','sata_sas','nvme','hdd','ssd'))
         assert selected(usb,configured_fixture(selection='individual',device_ids=(usb['device_id'],))) and not usb['eligible']
+
+
+def run_thermal_physical_identity_conflict_checks():
+    with tempfile.TemporaryDirectory() as root:
+        fixture = TopologyFixture(root)
+        first = fixture.disk('sda', serial='INDEPENDENT-A')
+        fixture.disk('sdb', serial='INDEPENDENT-B')
+        fixture.disk('sdf', serial='', transport='usb')
+        fixture.disk('sr0', serial='', transport='usb')
+        for dev in ('8:2', '8:3'):
+            (fixture.udev / f'b{dev}').write_text('E:ID_BUS=usb\nE:ID_SERIAL_SHORT=07213829A505D108\n')
+        config = configured_fixture(access_mode='shared_readonly_opt_in', aggregate_iops_limit=100,
+                                    aggregate_bps_limit=8 * 1024**2)
+        runner = ThermalRunner('/bin/true', '/bin/true', targets=fixture.resolver,
+                               source=lambda: {}, budget=lambda: dict(memory_budget=2**30, fd_limit=256),
+                               temperature_reader=lambda row: dict(value_c=30, complete=True))
+        with patch.object(fixture.resolver, 'check_btrfs'), patch(
+                'Modules.lvs_storage_thermal_runner.capability', return_value={'status': 'available'}):
+            plan = runner.inspect(config)
+            assert plan['status'] == 'READY' and not plan['partial_coverage'], plan
+            independent = ['serial:sata:INDEPENDENT-A', 'serial:sata:INDEPENDENT-B']
+            assert plan['runnable_devices'] == independent
+            usb = [d for d in plan['devices'] if d['device_id'] == 'serial:usb:07213829A505D108']
+            assert [d['identity']['name'] for d in usb] == ['sdf', 'sr0']
+            for record in usb:
+                assert record['state'] == 'discovered' and not record['selected']
+                assert any('virtual/USB' in reason for reason in record['reasons'])
+                assert any(all(str(fixture.dev / name) in reason for name in ('sdf', 'sr0'))
+                           for reason in record['reasons'])
+
+            third = fixture.disk('sdc', serial='COLLISION-1')
+            fourth = fixture.disk('sdd', serial='COLLISION-2')
+            for node in (third, fourth):
+                (node / 'wwid').write_text('naa.5000deadbeef')
+            plan = runner.inspect(config)
+            assert plan['runnable_devices'] == independent and plan['partial_coverage']
+            assert plan['blocked_devices'] == ['wwn:naa.5000deadbeef']
+            assert all(target['state'] == 'blocked' for target in plan['targets'][2:])
+            assert all('wwn:naa.5000deadbeef' in ' '.join(target['reasons']) for target in plan['targets'][2:])
+            rejects(lambda: fixture.resolver.revalidate(plan['targets'][2]))
+            rejects(lambda: runner.run(config, plan, fixture.root))
+
+            # A shared kernel endpoint is also unsafe when it appears under two names.
+            (fixture.sys / 'sde').symlink_to(first, target_is_directory=True)
+            (fixture.dev / 'sde').symlink_to(fixture.dev / 'sda')
+            plan = runner.inspect(config)
+            assert plan['runnable_devices'] == independent[1:]
+            assert [command['device_id'] for command in plan['commands']] == independent[1:]
+            alias = next(row for row in plan['devices'] if row['identity']['name'] == 'sde')
+            assert any('canonical sysfs path' in reason for reason in alias['reasons'])
+            assert any('kernel device number' in reason for reason in alias['reasons'])
+
+            # Explicit system identity ambiguity cannot be accepted as a partial plan.
+            system_config = replace(config, system_device_ids=(independent[0],), control_plane_colocation=True)
+            blocked = runner.plan(system_config, fixture.resolver.discover(access_mode=config.access_mode),
+                                  {'status': 'available'})
+            assert blocked['status'] == 'BLOCKED' and not blocked['commands']
+            assert blocked['reasons'] == [f'Requested system physical identity is ambiguous: {independent[0]}']
+
+            # Conflicting kernel paths for mounted ancestry still fail closed.
+            (third / 'dev').write_text('8:0')
+            (fixture.proc / 'self/mountinfo').write_text('1 0 8:0 / / rw - ext4 /dev/sda rw\n')
+            blocked = runner.inspect(config)
+            assert blocked['status'] == 'BLOCKED' and not blocked['commands']
+            assert any('ambiguous block ancestry' in reason for row in blocked['devices'] for reason in row['reasons'])
 
 
 def run_thermal_exclusive_open_checks():

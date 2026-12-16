@@ -1,7 +1,7 @@
 """Thermal inventory, authoritative stack ancestry and guarded descriptor handoff."""
 from __future__ import annotations
 
-from collections import Counter
+from collections import defaultdict
 import fcntl
 import hashlib
 import os
@@ -24,6 +24,30 @@ from .lvs_telemetry_storage_sources import (
 
 MOUNT_NAMESPACE_UNVERIFIED = 'mount namespace proof unavailable; authorized native-host discovery required'
 ZFS_PRIVILEGE_PENDING = 'imported ZFS membership requires authorized native-host discovery'
+
+
+def physical_identity_conflicts(records):
+    """Report overlapping identity claims without treating any path as authoritative."""
+    claims = defaultdict(list)
+    for index, row in enumerate(records):
+        identity = row['identity']
+        claims['physical ID', row['device_id']].append(index)
+        if identity.get('sysfs'):
+            claims['canonical sysfs path', identity['sysfs']].append(index)
+        major, minor = identity.get('major', -1), identity.get('minor', -1)
+        if major >= 0 and minor >= 0:
+            claims['kernel device number', f'{major}:{minor}'].append(index)
+        if identity.get('serial'):
+            claims['transport/serial', f"{row['transport']}:{identity['serial']}"].append(index)
+    conflicts = defaultdict(list)
+    for (kind, value), indices in claims.items():
+        if len(indices) < 2:
+            continue
+        endpoints = ', '.join(records[i]['identity']['path'] for i in indices)
+        reason = f'Ambiguous physical identity: {kind} {value} shared by {endpoints}'
+        for index in indices:
+            conflicts[index].append(reason)
+    return conflicts
 
 
 def text(path: Path, default: str = '') -> str:
@@ -116,7 +140,14 @@ class ThermalTargets:
             mounts = parse_mountinfo(raw_mounts)
             if not any(str(m.mount_point)=='/' for m in mounts):
                 raise ValueError('root mount is not visible')
-            bydev = {text(n/'dev'):n.name for n in self.sys_class.iterdir() if text(n/'dev')}
+            endpoints = defaultdict(set)
+            for node in self.sys_class.iterdir():
+                if dev := text(node/'dev'):
+                    endpoints[dev].add(node.resolve())
+            # A mounted or swap endpoint must resolve to one canonical kernel path.
+            bydev = {dev: next(iter(paths)).name for dev, paths in endpoints.items() if len(paths) == 1}
+            ambiguous_endpoints = {dev: ', '.join(str(path) for path in sorted(paths))
+                                   for dev, paths in endpoints.items() if len(paths) > 1}
             try:
                 self.zfs_ownership=self.imported_zfs(bydev)
             except (OSError, ValueError, RuntimeError) as error:
@@ -164,6 +195,9 @@ class ThermalTargets:
                         try:members |= path_members(path,(*seen,mount))
                         except (OSError,ValueError) as error:raise ValueError(f'{kind} layer {path}: {error}') from error
                     return members
+                if mount.major_minor in ambiguous_endpoints:
+                    raise ValueError(f'ambiguous block ancestry for {mount.major_minor}: '
+                                     f'{ambiguous_endpoints[mount.major_minor]}')
                 if mount.filesystem=='btrfs':
                     resolver=StorageTargetResolver(sys_class_block=self.sys_class,sys_fs_btrfs=self.sys_fs_btrfs)
                     members=resolver._mount_leaves_with_source(mount)[0]
@@ -207,6 +241,8 @@ class ThermalTargets:
                 if stat.S_ISREG(st.st_mode):
                     members=path_members(path,())
                 else:
+                    if key in ambiguous_endpoints:
+                        raise ValueError(f'ambiguous swap ancestry for {key}: {ambiguous_endpoints[key]}')
                     if key not in bydev:raise ValueError('swap physical membership unresolved')
                     name=bydev[key]
                     if name.startswith('zram'):
@@ -483,10 +519,9 @@ class ThermalTargets:
                                 and set(topology_problems)<={MOUNT_NAMESPACE_UNVERIFIED,ZFS_PRIVILEGE_PENDING},
                                 mount_namespace_unverified_only=topology_problems == [MOUNT_NAMESPACE_UNVERIFIED],
                                 eligible=not reasons, reasons=reasons, sensors=self.sensors(node)))
-        duplicates = Counter(r['device_id'] for r in records)
-        for row in records:
-            if duplicates[row['device_id']]>1:
-                row['eligible']=False;row['reasons'].append('duplicate/ambiguous physical identity')
+        for index, reasons in physical_identity_conflicts(records).items():
+            records[index]['eligible'] = False
+            records[index]['reasons'].extend(reasons)
         return records
 
     def revalidate(self, expected: dict) -> dict:

@@ -67,7 +67,8 @@ from smoke_tests.storage_thermal_emergency_policy_checks import run_generic_emer
 from smoke_tests.storage_thermal_smart_checks import run_thermal_smart_checks
 from smoke_tests.storage_thermal_stack_checks import run_thermal_stack_checks
 from smoke_tests.storage_thermal_runner_checks import (
-    run_thermal_target_discovery_checks, run_thermal_exclusive_open_checks,
+    run_thermal_target_discovery_checks, run_thermal_physical_identity_conflict_checks,
+    run_thermal_exclusive_open_checks,
     run_thermal_supervisor_completion_checks, run_thermal_monitoring_and_approval_checks,
     run_thermal_cancellation_and_race_checks, run_thermal_persistence_and_ui_checks,
     run_thermal_io_and_cleanup_failure_checks, run_thermal_reporting_and_resource_checks,
@@ -29928,6 +29929,7 @@ def main() -> int:
         run_storage_thermal_native_guard_checks,
         run_storage_thermal_descriptor_binding_checks,
         run_thermal_target_discovery_checks,
+        run_thermal_physical_identity_conflict_checks,
         run_thermal_exclusive_open_checks,
         run_thermal_supervisor_completion_checks,
         run_thermal_monitoring_and_approval_checks,

@@ -20,7 +20,7 @@ from .lvs_storage_thermal import (
 )
 from .lvs_storage_thermal_backend import capability, guard_command, guard_environment, executable_identity
 from .lvs_storage_thermal_launch import OwnedProcess, group_gone
-from .lvs_storage_thermal_targets import ThermalTargets, selected, temperature
+from .lvs_storage_thermal_targets import ThermalTargets, physical_identity_conflicts, selected, temperature
 from .lvs_profile_report_artifacts import atomic_preflight_json
 from .lvs_source_provenance import collect_source_provenance
 from .lvs_system_memory_budget import system_memory_budget_bytes
@@ -192,16 +192,22 @@ class ThermalRunner:
         ThermalConfig(**config.to_dict())
         if config.access_mode!='exclusive':
             backend=dict(backend,active_storage_supported=True,system_storage_supported=bool(config.system_device_ids),physical_acceptance=False,shared_access='experimental_opt_in')
-        ids=list(config.device_ids) if config.selection=='individual' else [r['device_id'] for r in rows if selected(r,config)]
+        ids=list(config.device_ids) if config.selection=='individual' else list(dict.fromkeys(
+            r['device_id'] for r in rows if selected(r,config)))
+        conflicts = physical_identity_conflicts(rows)
+        ambiguous_ids = {rows[index]['device_id'] for index in conflicts}
+        ambiguous_system = ambiguous_ids.intersection(config.system_device_ids)
         if config.system_device_ids:
             proven={r['device_id'] for r in rows if r.get('system_drive') is True and r.get('system_authorization') and r.get('topology_complete')}
-            if not set(config.system_device_ids)<=proven:
+            if set(config.system_device_ids) - ambiguous_system - proven:
                 raise ValueError('Requested system physical identities are not authoritatively resolved')
         unmonitored_candidates=[]
         devices=[];planned=[]
-        for row in rows:
+        for index, row in enumerate(rows):
             chosen=selected(row,config);why=list(row['reasons']);rate={};reading={};temperature_policy={}
-            if chosen:
+            if index in conflicts:
+                why = list(dict.fromkeys(why + conflicts[index]))
+            elif chosen:
                 if (row.get('system_authorization',{}).get('postexec_required')or backend.get('postexec_confidentiality')is not None) and (backend.get('postexec_confidentiality')or{}).get('status')!='verified':why.append('final-exec worker confidentiality unavailable')
                 if backend.get('status')!='available':why+=backend.get('reasons') or ['backend unavailable']
                 try:
@@ -248,7 +254,8 @@ class ThermalRunner:
             devices.append(ThermalDevice(missing,{},'blocked',True,False,['selected stable identity not present']))
         capacity=self.budget();running=sum(d.state=='ready' for d in devices)
         requested_memory=running*(16*1024**2+config.block_size)  # conservative provisional overhead reserve, recorded
-        issues=[]
+        issues=[f'Requested system physical identity is ambiguous: {device_id}'
+                for device_id in sorted(ambiguous_system)]
         rates=[d.rate for d in devices if d.state=='ready']
         if config.aggregate_iops_limit is not None and sum(r['effective_iops'] for r in rates)>config.aggregate_iops_limit:issues.append('aggregate IOPS budget exceeded; reduce selection/intensities or explicitly revise budget')
         if config.aggregate_bps_limit is not None and sum(r['effective_bps'] for r in rates)>config.aggregate_bps_limit:issues.append('aggregate bandwidth budget exceeded; reduce selection/intensities or explicitly revise budget')
@@ -269,6 +276,8 @@ class ThermalRunner:
         if commands and not issues and backend.get('status')=='available':
             decision.update(status='READY',runnable_devices=[c['device_id'] for c in commands],
                             reasons=['blocked members require explicit eligible-subset confirmation'] if any(d.state=='blocked' and d.selected for d in devices) else [])
+        elif issues:
+            decision['reasons'] = issues
         decision.update(shared_access_experimental=config.access_mode!='exclusive',
                         access_contract=('shared_readonly_v1' if config.access_mode!='exclusive' else 'exclusive_inactive_v1'),
                         aggregate_scope='LVS requested workload limits, not kernel/background/initialization I/O or other applications',

@@ -5,6 +5,7 @@ shared providers remain experimental and require explicit authorization.
 """
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
 import math
 from typing import Any
@@ -215,10 +216,15 @@ def readiness(config: ThermalConfig, devices: list[ThermalDevice], backend: dict
     ThermalConfig(**config.to_dict())
     for device in devices:
         device.validate()
-    if len({d.device_id for d in devices}) != len(devices):
-        raise ValueError('duplicate physical targets')
     runnable = [d.device_id for d in devices if d.selected and d.state == 'ready']
-    blocked = [d.device_id for d in devices if d.selected and d.state == 'blocked']
+    blocked = list(dict.fromkeys(d.device_id for d in devices if d.selected and d.state == 'blocked'))
+    # Keep all conflicting inventory endpoints for diagnostics, outside execution.
+    repeated_ids = {device_id for device_id, count in Counter(d.device_id for d in devices).items() if count > 1}
+    executable_ids = {d.device_id for d in devices if d.state not in ('blocked', 'discovered')}
+    command_ids = [command['device_id'] for command in commands or []]
+    if (repeated_ids & executable_ids or repeated_ids.intersection(command_ids)
+            or len(set(command_ids)) != len(command_ids)):
+        raise ValueError('ambiguous physical target in execution plan')
     ok = bool(runnable) and not blocked and backend.get('status') == 'available'
     return dict(contract_id='lvs.storage_thermal.readiness', contract_version=VERSION,
                 status='READY' if ok and launch_implemented and commands else 'BLOCKED',
