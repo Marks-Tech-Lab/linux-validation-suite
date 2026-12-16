@@ -24,7 +24,7 @@ stays active. [Operator workflow](storage_thermal_on_demand.md)
 | Witness | Reviewed endpoints | Evidence |
 | --- | --- | --- |
 | Enterprise data | Mounted XFS and NTFS3 SATA HDDs, a SATA SSD shared by an active ext4 LVM volume and ZFS, and the Toshiba SAS HDD in a separate ZFS pool | Authenticated physical reads and associated monitoring verified on all four targets. Canonical recovery is CLEAN. The separate 80-second witness floor was unmet on all four targets. |
-| Linux RAID10 | Four known physical members of the mounted ext4 md array | Kernel membership and running synchronization verified. Controlled measurement requires `sync_action=idle` and `degraded=0`. |
+| Linux RAID10 | Four physical members of the mounted ext4 md array | Healthy idle array verified before the run. All four members passed the authenticated active-duration, read-only, budget and temperature checks. Canonical host recovery needs a fresh privileged observation after transient shutdown. |
 
 ### Retained enterprise data run
 
@@ -51,18 +51,20 @@ row and stopped before reporting the other targets. The corrected replay retains
 the duration failure and reports all four authenticated read results. Originals,
 the replay and checksums are archived in `results/Archived/enterprise-bazzite-20261215`.
 
-### Pending RAID10 witness
+### Retained RAID10 witness
 
-The operator enters sudo locally and uses ordinary LVS startup and **Review and
-run**. The RAID-only preset uses a 96-second stage to leave time for four guarded
-starts and cleanup. It keeps 8 IOPS per physical member, 64 KiB read-only
-requests, required monitoring, the 80-second active floor, and the existing
-90-second active ceiling. The command is gated on an idle, healthy array.
+The 96-second stage on `8fc2f398a97ce1e4ae946e02d81093f56bdfd017` left 84
+configured seconds per worker. Each member completed 84.001 seconds, 672 reads
+and 44,040,192 bytes at 7.9999 IOPS. The authorized caps were 8 IOPS and 524,288
+bytes/s per member, with aggregates of 32 IOPS and 2,097,152 bytes/s. All four
+used hwmon, with peak temperatures of 38°C, 35°C, 38°C and 38°C in member order
+`sda` through `sdd`. Worker writes, discards, flushes and I/O errors were zero.
+Native admission revocation, worker cleanup and production terminal replay passed.
 
-```sh
-ssh -t -o StrictHostKeyChecking=yes lvs-native '~/LVS-Enterprise-Thermal/.physical-acceptance/enterprise/operator-v2.sh raid'
-```
-
-Select the named preset and verify its four listed identities. Exit LVS normally.
-The wrapper captures same-boot recovery and checks authenticated reads, exact
-physical coverage, revocation and canonical `CLEAN` before accepting the run.
+The first recovery probe ran while the transient helper and identity reservation
+were still active. The journal records both stopping successfully at 09:37:32
+EST, and both units were inactive on the subsequent SSH inspection. The helper
+allows a 30-second idle interval before shutdown. The revised post-run probe
+waits up to 45 seconds for the two transient unit types, then applies the full
+canonical recovery checks. The original witness and failed capture, journal,
+and activity verification are in `results/Archived/enterprise-bazzite-raid-20261216`.
