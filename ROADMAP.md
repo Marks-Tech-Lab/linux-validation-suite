@@ -72,10 +72,10 @@ has been adopted here. This roadmap edit authorizes no implementation or campaig
    explicitly enables shared read-only access, automatic budgets and required
    monitoring in the seven production profiles and all 41 stages. Run-local
    system-drive selection and per-media temperature defaults are software-verified.
-   The v0.5.5-alpha candidate adds local md, linear LVM and imported ZFS physical
+   The [v0.5.5-alpha release](docs/release_notes_v0.5.5-alpha.md) adds local md, linear LVM and imported ZFS physical
    membership, SMART temperature fallback, and bounded run-local acknowledgment
-   for unavailable telemetry. Prepared-bench physical qualification is tracked
-   separately from the accepted v0.5.4-alpha evidence.
+   for unavailable telemetry. Physical qualification covers RAID10, XFS, NTFS3, linear LVM, imported ZFS
+   and SAS SMART temperature fallback on the prepared Bazzite bench.
    Legacy exclusive HDD remains available. Shared execution is not automatic
    production eligibility or physical acceptance. Historical Gate 2B-4A adds disposable
    mounted-device research only. The causal follow-up confirms the direct-read

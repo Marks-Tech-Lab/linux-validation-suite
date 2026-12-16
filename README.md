@@ -34,9 +34,8 @@ available on each host.
 
 The public repository is
 [`Marks-Tech-Lab/linux-validation-suite`](https://github.com/Marks-Tech-Lab/linux-validation-suite),
-with `main` as the published branch. Version `v0.5.4-alpha` adds scoped native
-system-drive Thermal Assist qualification on Bazzite and records the accepted
-data-drive and mixed-media results. See [the release scope and limitations](docs/release_notes_v0.5.4-alpha.md).
+with `main` as the published branch. Version `v0.5.5-alpha` adds qualified enterprise storage support and SMART
+temperature fallback to Thermal Assist. [Release scope and limitations](docs/release_notes_v0.5.5-alpha.md)
 
 The `v0.2.0-alpha` tag contains the Storage Health and Storage Benchmark
 baseline. The `v0.3.0-alpha` release builds on that historical boundary. See
@@ -260,7 +259,7 @@ internal data drives use shared read-only access. The seven production profiles
 enable automatic budgets and required monitoring. In Stage Overrides, one
 run-local system-drive choice can cover all enabled shared stages and preserves
 automatic data selection. Privileged readiness and final confirmation still
-apply. The v0.5.5-alpha candidate extends physical selection to qualified Linux
+apply. Version v0.5.5-alpha extends physical selection to qualified Linux
 md, linear LVM, and imported ZFS layouts. Native temperature sensors take
 precedence over SMART fallback. Run review can acknowledge bounded operation for
 specific drives when telemetry is unavailable. Configurable LVS warning and stop
@@ -443,7 +442,7 @@ Available workflows include:
   location. Results, archived profiles, sensor logs, and derived hardware state
   remain excluded.
 
-The runtime version is `0.5.4-alpha`. Passing smoke runs capture expected
+The runtime version is `0.5.5-alpha`. Passing smoke runs capture expected
 interactive output. Failures retain their assertion diagnostics.
 
 Private migration export asks explicitly whether configured upload credentials
@@ -470,10 +469,10 @@ The coordinated canonical `parsed_results.json` migration remains deferred;
 New feature fields must continue to follow the forward-only snake_case and
 semantic-unit policy in `OUTPUT_CONTRACT_INDEX.md`.
 
-## Release Notes — v0.5.4-alpha
+## Release Notes — v0.5.5-alpha
 
-See [the scoped Thermal Assist release](docs/release_notes_v0.5.4-alpha.md)
-and [the historical v0.5.3-alpha qualification](docs/release_notes_v0.5.3-alpha.md).
+See [the enterprise Thermal Assist release](docs/release_notes_v0.5.5-alpha.md)
+and [the prior v0.5.4-alpha qualification](docs/release_notes_v0.5.4-alpha.md).
 
 Normal direct project copying and execution require no provenance stamp,
 packaging step, Git metadata or network access. The recorded physical-source

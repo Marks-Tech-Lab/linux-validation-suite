@@ -3,11 +3,11 @@
 The public repository is
 [`Marks-Tech-Lab/linux-validation-suite`](https://github.com/Marks-Tech-Lab/linux-validation-suite).
 The published branch is `main`, mirrored at `origin/main`. The MIT License is
-included. Version `v0.5.4-alpha` covers scoped native Bazzite system-drive
-Thermal Assist and the accepted data-drive and mixed-media results. It preserves
+included. Version `v0.5.5-alpha` covers qualified enterprise Thermal Assist alongside the
+previously accepted system-drive, data-drive and mixed-media results. It preserves
 the hardware-scalability, safety and output-compatibility boundaries.
 Physical coverage is specific to tested configurations. See
-[current release scope](docs/release_notes_v0.5.4-alpha.md) and
+[current release scope](docs/release_notes_v0.5.5-alpha.md) and
 [historical x86-64 and AArch64 acceptance](docs/release_notes_v0.5.3-alpha.md).
 
 Release preparation commits and annotated Git tags are pushed to the public

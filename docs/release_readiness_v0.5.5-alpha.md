@@ -1,10 +1,10 @@
 # v0.5.5-alpha release readiness
 
-Release packaging is pending enterprise physical acceptance. The accepted
+Enterprise physical qualification is complete and the release is ready for packaging. The accepted
 v0.5.4-alpha data-drive, mixed-media, and native Bazzite Samsung system-drive
 evidence remains the baseline. [Accepted v0.5.4-alpha scope](release_notes_v0.5.4-alpha.md)
 
-The candidate uses guarded physical reads for qualified Linux md, linear LVM,
+The release uses guarded physical reads for qualified Linux md, linear LVM,
 and imported ZFS, including mixed ownership on a single drive. It retains the
 seven production profiles and their 41 stages, automatic aggregate budgets,
 50% automatic data intensity, and 25% intensity for an explicitly authorized
@@ -24,7 +24,7 @@ stays active. [Operator workflow](storage_thermal_on_demand.md)
 | Witness | Reviewed endpoints | Evidence |
 | --- | --- | --- |
 | Enterprise data | Mounted XFS and NTFS3 SATA HDDs, a SATA SSD shared by an active ext4 LVM volume and ZFS, and the Toshiba SAS HDD in a separate ZFS pool | Authenticated physical reads and associated monitoring verified on all four targets. Canonical recovery is CLEAN. The separate 80-second witness floor was unmet on all four targets. |
-| Linux RAID10 | Four physical members of the mounted ext4 md array | Healthy idle array verified before the run. All four members passed the authenticated active-duration, read-only, budget and temperature checks. Canonical host recovery needs a fresh privileged observation after transient shutdown. |
+| Linux RAID10 | Four physical members of the mounted ext4 md array | Healthy idle array verified before the run. All four members passed the authenticated active-duration, read-only, budget and temperature checks. Same-boot canonical CLEAN recovery confirmed after transient shutdown. |
 
 ### Retained enterprise data run
 
@@ -67,4 +67,4 @@ EST, and both units were inactive on the subsequent SSH inspection. The helper
 allows a 30-second idle interval before shutdown. The revised post-run probe
 waits up to 45 seconds for the two transient unit types, then applies the full
 canonical recovery checks. The original witness and failed capture, journal,
-and activity verification are in `results/Archived/enterprise-bazzite-raid-20261216`.
+activity verification, privileged CLEAN record and successful replay are in `results/Archived/enterprise-bazzite-raid-20261216`.
