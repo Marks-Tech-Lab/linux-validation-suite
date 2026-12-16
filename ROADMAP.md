@@ -3,7 +3,7 @@
 This roadmap is the project-status source for completed, deferred, and
 undecided work. Deferred or possible work is not committed release scope.
 
-## Status And Authoritative Development Waves — 2026-11-04
+## Status And Development Priorities
 
 `[x]` marks only the named checkpoint in its stated scope. Proposal/design,
 implementation, software validation and physical acceptance are separate gates;
@@ -40,14 +40,7 @@ acceptance. Existing historical sections retain their original release scope.
 6. [x] Publish [v0.5.5-alpha](docs/release_notes_v0.5.5-alpha.md) and close its
    storage qualification within the recorded physical acceptance boundary.
 
-### Authoritative current development queue — seven waves
-
-This is the **single authoritative current priority queue**. ISA and dynamic-stress
-sections below retain detailed scope, gates and evidence; their local ordering
-operates within these waves, not as competing immediate priorities. Planned work
-is not implemented, software-validated or physically accepted merely because it
-has been adopted here. The Environment Manager correction is the checkpoint
-before Wave 3.
+### Completed foundation milestones — historical Waves 1 and 2
 
 1. [x] **Python Environment Lifecycle — complete for implementation/software scope.**
    Implemented, software-validated and committed, including guided Python
@@ -105,34 +98,55 @@ before Wave 3.
    This is **not a storage benchmark or data-integrity test** and does not expand
    or replace the accepted Storage Health/Storage Benchmark baselines.
 
-   [x] **Environment Manager usability and containment correction — software checkpoint before Wave 3.**
-   Reconcile the November 4 Python lifecycle and November 20 containment
-   requirements in the existing [Environment Manager contract](docs/environment_manager.md).
-   Completion requires one reviewed setup/repair plan with truthful recovery and
-   one-operation Google prerequisite handling, read-only Python and Thermal Assist
-   readiness, explicit approval for report/build operations, preserved noninteractive
-   interfaces and privileged recovery controls, and focused transcript and consolidated
-   software verification. Results: 24/24 focused checks, 558/558 consolidated
-   smoke checks and 81/81 profiles valid. Broader real-host deployment remains
-   a separate gate.
-   This corrective milestone is accepted. The existing local migration
-   implementation requires a future design and usability review. Migration
-   redesign is deferred, and ISA development proceeds independently of that
-   review.
+### Authoritative current development queue
 
-3. [ ] **ARM64 ISA completion — planned remaining implementations.**
+The priorities below govern new work. The detailed ISA and dynamic-stress
+sections retain their scope, gates, and acceptance evidence. Complete priorities
+2 and 3 before resuming ISA development.
+
+1. [x] **Environment Manager usability and containment correction — accepted and closed.**
+   The correction reconciled the November 4 Python lifecycle and November 20
+   containment requirements in the [Environment Manager contract](docs/environment_manager.md).
+   It delivered one reviewed setup or repair plan with recovery, Google Drive
+   prerequisite handling in one operation, read-only Python and Thermal Assist
+   readiness, and explicit approval for report or build operations. The
+   noninteractive interfaces and privileged recovery controls are preserved.
+   Accepted software evidence includes 24/24 focused checks, 558/558 consolidated
+   smoke checks, and 81/81 valid profiles. Broader real-host deployment remains
+   a separate gate with the limitations recorded in the contract.
+2. [ ] **System Dependency Management — complete and integrate with `setup.sh`.**
+   First implement read-only capability and provider resolution. Identify
+   installed, functional package managers and verify the authoritative
+   management context for mutable hosts, containers, and immutable or managed
+   images. Distribution identity and command presence are signals only.
+   Controlled package installation requires subsequent approval. Until then,
+   retain advisory-only guidance for system packages. Integrate the approved
+   workflow into the simplified `setup.sh` experience and preserve its
+   lightweight POSIX bootstrap, contained Python environment, and concise
+   numbered choices with an informed approval for the proposed changes.
+3. [ ] **Migration Manager — review the design, then implement the approved redesign.**
+   Hold a separate maintainer design review before implementation. Evaluate the
+   existing local migration implementation against the original usability,
+   portability, containment, and configuration-transfer requirements. Review what
+   configuration and user data should transfer across installations, how the
+   operator previews and approves changes, and how private data, credentials,
+   and recovery are handled. The existing architecture and workflows are inputs
+   to the review. The maintainer must approve the target design before redesign
+   begins. Preserve the current transfer and recovery protections during review
+   and design.
+4. [ ] **ARM64 ISA completion — planned remaining implementations.**
    Implement **SVE BF16** first, followed by **SVE2 QRDMLA (`sve2_qrdmla`)**, Spark first,
    with separate arithmetic/integrity and sustained-stress gates. Confirm current
    capabilities and the actual tested VL on GB10 Spark, then Snapdragon shared
    helper/baseline compatibility and supported execution or truthful negative-
    capability rejection as appropriate. Preserve all completed ARM64 acceptance;
    Spark's 128-bit evidence does not accept wider VLs or Snapdragon SVE execution.
-4. [ ] **x86-64 ISA completion — planned remaining implementations.**
+5. [ ] **x86-64 ISA completion — planned remaining implementations.**
    AVX-512 BF16, AVX-512 FP16 and dedicated AMX INT8/BF16/FP16 work, with each AMX
    subfeature independently capability/compiler/OS-state gated. Preserve committed,
    physically accepted VNNI and general x86 scope. ISA availability alone does not
    establish arithmetic acceptance, sustained effectiveness or Auto promotion.
-5. [ ] **GPU Power-Limit Control — planned separate utility.**
+6. [ ] **GPU Power-Limit Control — planned separate utility.**
    Narrowly scoped control with CLI/TUI integration, based on actual supported
    controls, permissions, ranges and authoritative physical GPU identity. Require
    explicit confirmation, verification of the applied value, restoration of the
@@ -141,13 +155,6 @@ before Wave 3.
    separate from dynamic workloads; it does not authorize automatic limit tuning
    during calibration or stress runs. Existing lab guidance remains a reference,
    not evidence that this utility is already implemented or accepted.
-6. [ ] **System Dependency Management — planned, separately gated phases.**
-   Detect **installed and functional** package managers and establish the correct
-   host-management context, including host versus container and immutable/image-
-   based systems. Neither distro identity nor a command's presence alone proves
-   a usable package manager. First implement **read-only capability/provider
-   resolution**; controlled package installation requires separate subsequent
-   approval. Preserve Wave 1's advisory-only system-package boundary until then.
 7. [ ] **Existing Dynamic-Stress Roadmap — resume the detailed sequence below.**
    GPU **1A → 1B → 1C**, CPU **milestone 2**, coordinated platform **milestone 3**,
    substantial storage/network review **4**, then reporting modernization **5**.
@@ -155,14 +162,15 @@ before Wave 3.
    output compatibility and safety boundaries. Wave 2's thermal assist is a bounded
    precursor, not adoption of the later substantial storage/network expansion.
 
-Within waves 3/4, prioritize worthwhile arithmetic/execution differences rather
-than implementing every available extension. Spark success does not substitute
+Within the ARM64 and x86-64 ISA priorities, focus on worthwhile differences in
+arithmetic and execution. Spark success does not substitute
 for Snapdragon portability or separately supported execution. Existing optional
 and hardware-gated candidates do not become mandatory release prerequisites.
-Before advancing with an unmet prerequisite, explicitly record any approved
-responsible deferral: unavailable capability/hardware, evidence gap, risk and
-reopening condition. A deferral is never physical acceptance. Published releases
-and completed hardware campaigns remain closed within their documented boundaries.
+For hardware or evidence gates eligible for an approved deferral, record the
+unavailable capability or hardware, evidence gap, risk, and reopening condition.
+Physical acceptance still requires evidence from the relevant hardware. Published
+releases and completed hardware campaigns remain closed within their documented
+boundaries.
 
 ## Published In v0.5.3-alpha
 
@@ -464,10 +472,10 @@ these results establish useful sustained verified activity within the tested
 configurations, not maximum power, universal stress superiority or automatic
 ISA promotion. The established VNNI durations remain intact without imposing a
 600-second campaign on every future instruction flavor. This physical campaign
-is closed. Remaining ARM64 work follows Spark/Snapdragon ordering within wave 3;
-the seven-wave queue above determines when that work resumes.
+is closed. Remaining ARM64 work follows Spark/Snapdragon ordering under
+priority 4 of the authoritative queue.
 
-Remaining adopted specialized x86 work is assigned to wave 4, after wave 3:
+Remaining adopted specialized x86 work follows ARM64 ISA completion at priority 5:
 
 - [ ] AVX-512 BF16.
 - [ ] AVX-512 FP16.
@@ -534,7 +542,7 @@ change published in v0.5.3-alpha affects only the deliberate highest-vector
 intent. Ordinary Auto stays NEON/scalar and Power Auto excludes SVE. A wider
 inherited VL is software-validated, never thereby declared physically accepted.
 
-### AArch64 specialized stress flavors — wave 3, Spark first
+### AArch64 specialized stress flavors — priority 4, Spark first
 
 The adopted ARM64 scope is deliberately finite:
 
@@ -597,7 +605,7 @@ The adopted ARM64 scope is deliberately finite:
 
 SVE2/DotProd/NEON I8MM/FP16/FHM/BF16 and SVE I8MM are committed and accepted
 within their recorded boundaries. SVE BF16 and SVE2 QRDMLA remain planned
-implementations in wave 3.
+implementations under priority 4.
 Both physical gates PASS on Spark and Snapdragon for DotProd, I8MM, FP16/FHM and
 BF16; existing SVE2 and baseline acceptance remain unchanged.
 Prioritize on Spark by demonstrated capability and worthwhile
@@ -655,8 +663,8 @@ peaked at 84.4/89.9 C; clocks and package power were unavailable. Kernel visibil
 on both remains limited by denied `dmesg` and empty filtered journal captures.
 
 No further DotProd physical repetition is required. Unfinished adopted ARM64
-work belongs to wave 3, Spark first, then supported Snapdragon compatibility and
-acceptance; the seven-wave queue determines its overall priority. SVE/SVE2,
+work belongs to priority 4, Spark first, then supported Snapdragon compatibility and
+acceptance; the authoritative queue determines when that work resumes. SVE/SVE2,
 VNNI and generic selection behavior remain unchanged.
 
 **SVE I8MM implementation (committed, physically accepted on Spark):**
@@ -718,10 +726,9 @@ checks and 29 integration imports. Its complete 370-file source fingerprint is
 Native workloads and capability/selection/safety/lifecycle policies are unchanged.
 This snapshot is software-validated separately, not claimed as physically executed.
 SVE I8MM, effective-readiness persistence and the final SVE2 scope amendment are
-committed in `90b547d15e3bedc5087730c9959b6219a0d47c4d`. Within wave 3,
-SVE BF16 precedes the remaining SVE2 QRDMLA work, Spark first; this is not the
-immediate project priority ahead of wave 2. Accepted prior ISA and explicit-only
-boundaries remain unchanged.
+committed in `90b547d15e3bedc5087730c9959b6219a0d47c4d`. At priority 4,
+SVE BF16 precedes the remaining SVE2 QRDMLA work, Spark first. Accepted prior ISA
+and explicit-only boundaries continue to apply.
 
 **NEON BF16 implementation (committed, physically accepted):**
 The [BF16 contract](docs/neon_bf16_contract.md) defines an experimental explicit-only
@@ -845,7 +852,7 @@ domain; it does not establish maximum power or superiority of one instruction
 family. No deliberate physical corruption injection is claimed.
 
 No further FP16/FHM physical repetition is required. Remaining adopted ARM64
-work belongs to wave 3, Spark first, then supported Snapdragon compatibility and
+work belongs to priority 4, Spark first, then supported Snapdragon compatibility and
 acceptance. Reproduction procedures and exact execution/diagnostic paths remain
 in the contract.
 
@@ -908,7 +915,7 @@ No further I8MM physical repetition is required. This milestone remains
 experimental and explicit-only, committed in
 `787c9ae255f81ad2aab4326b2721e740510767d3`, outside published v0.5.3-alpha.
 No Auto/vector-intent or measured Power Auto promotion is made. Remaining adopted
-ARM64 work stays Spark-first within wave 3, followed by supported Snapdragon
+ARM64 work stays Spark-first under priority 4, followed by supported Snapdragon
 compatibility/acceptance; no additional ISA family is adopted here.
 
 **Committed SVE2 integer workload (Spark physically accepted):**
@@ -992,7 +999,7 @@ exact folders, compilation evidence and limited kernel/power visibility.
 This closes current-helper Snapdragon portability, not future specialized NEON
 acceptance or SVE2 execution on Snapdragon. No additional physical repetition is
 required for this milestone. Unfinished specialized ARM64 development is assigned
-to wave 3, Spark first, then supported Snapdragon compatibility/acceptance.
+to priority 4, Spark first, then supported Snapdragon compatibility/acceptance.
 Existing Auto, vector intents, measured Power Auto and accepted FP32/FMA/VNNI behavior remain
 unchanged.
 
@@ -1050,7 +1057,7 @@ nor physical acceptance at untested vector lengths or on other implementations.
 No dedicated SVE2 histogram, complex arithmetic, permutation, crypto,
 narrowing/packing or additional DSP-family stress workloads are planned. Existing
 accepted functionality, the pending SVE BF16 milestone and finite ARM64 scope
-otherwise remain unchanged; Spark-first ordering applies within wave 3.
+otherwise remain unchanged; Spark-first ordering applies under priority 4.
 
 ### Exclusions and hardware-gated evaluation candidates
 
@@ -1116,14 +1123,13 @@ earlier brief GPU transient-load/spike-hammer note.
 
 ### Milestone Status And Dependencies
 
-This detailed sequence is wave 7 of the authoritative queue above, not a competing
-immediate priority. Every new workload remains proposed, with design approval and
-implementation separately gated. No proposed preset below is an existing
-profile, command or menu entry.
+This detailed sequence is priority 7 of the authoritative queue above. Every new
+workload remains proposed, with design approval and implementation separately
+gated. No proposed preset below is an existing profile, command or menu entry.
 
 | Milestone | Dependency / purpose | Proposal recorded | Design approved | Implemented | Software-validated | Physically accepted |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1A — Calibrated sustained high-power GPU foundation | After waves 1–6 complete or approved deferrals; establish repeatable verified high demand | [x] | [ ] | [ ] | [ ] | [ ] |
+| 1A — Calibrated sustained high-power GPU foundation | After prior priorities, with applicable gates closed or hardware and evidence deferrals explicitly approved. Establish repeatable verified high demand | [x] | [ ] | [ ] | [ ] | [ ] |
 | 1B — High-amplitude GPU power transitions | Accept 1A's high-demand foundation before transitioning into/out of it | [x] | [ ] | [ ] | [ ] | [ ] |
 | 1C — GPU OC/UV and workload-diversity stability | Build on accepted 1A/1B; stepped, seeded and mixed operating-region coverage | [x] | [ ] | [ ] | [ ] | [ ] |
 | 2 — CPU core-count / burst / hotspot hammer | After milestone 1; reuse proven native ISA/verification and authoritative topology | [x] | [ ] | [ ] | [ ] | [ ] |
@@ -1231,13 +1237,13 @@ Common gates for new stress milestones (all remain outstanding):
 Design decisions still open: empirical backend/candidate choice; calibration
 confidence and sensor-poor fallback; verification cost versus phase fidelity;
 safe defaults; interrupted-run verdict presentation; and the acceptance matrix.
-Follow the seven-wave priority queue above; Spark → Snapdragon ordering applies
-within wave 3, followed by x86 work in wave 4 and utilities in waves 5/6. Agree
-which prerequisite gates must close and explicitly approve justified deferrals
-before starting wave 7's 1A; do not silently waive specialized ISA or wider-SVE
-evidence requirements. Wider
-VLs and other implementations remain physically unaccepted until suitable
-hardware is available; a recorded deferral is not acceptance. The published
+Follow the authoritative priority queue above. ARM64 proceeds Spark → Snapdragon
+under priority 4, followed by x86-64 ISA at priority 5 and the GPU power-limit
+utility at priority 6. Before starting priority 7 milestone 1A, agree which
+hardware and evidence gates must close and explicitly approve any justified
+deferrals. Specialized ISA and wider-SVE evidence requirements continue to apply.
+Physical acceptance of wider VLs and other implementations requires evidence on
+suitable hardware. The published
 v0.5.3-alpha campaign stays closed, while future releases retain their own
 release-readiness obligations.
 Existing deferred Phase 3/4 output migration remains separately gated; early
@@ -1246,7 +1252,7 @@ evidence groundwork does not authorize changing the legacy compatibility format.
 ## Deferred Hardware Modules
 
 - Substantial storage/network expansion beyond the current Storage Health and
-  Storage Benchmark baselines remains deferred to wave 7's milestone 4 planning.
+  Storage Benchmark baselines remains deferred to priority 7 milestone 4 planning.
   The optional read-only Storage Thermal Assist in wave 2 is a separate, bounded
   thermal-validation aid, not a benchmark, integrity test or adoption of that expansion.
 - Broaden AArch64 OpenCL driver/loader portability through one shared resolver
@@ -1261,14 +1267,14 @@ evidence groundwork does not authorize changing the legacy compatibility format.
 - Additional CPU architectures and platform-specific hardware support require
   separate implementation and validation; x86_64 and AArch64 are the current
   supported architecture contract.
-- NIC/network testing implementation remains deferred candidate scope: wave 7's
+- NIC/network testing implementation remains deferred candidate scope: priority 7
   milestone 4 adopts a review, not implementation. Reconsidering it requires
   deliberate planning for loopback
   connectors, an operator-provided `iperf3` server or external peer, a
   known-good network path, and the time to validate execution and safety
   boundaries.
 - `Files/nvidia_persistence.md` remains operator/lab guidance for current NVIDIA
-  persistence and power-limit procedures. Wave 5 now plans a separate CLI/TUI
+  persistence and power-limit procedures. Priority 6 plans a separate CLI/TUI
   GPU Power-Limit Control utility; it is not implemented or accepted. Discover
   actual supported NVIDIA/AMD/Intel controls rather than assuming vendor support
   or treating this lab document as an implemented feature design.
@@ -1285,7 +1291,7 @@ evidence groundwork does not authorize changing the legacy compatibility format.
 - Existing compatibility-sensitive field names and established contract IDs.
 - Dynamic profile sidecar stage labels.
 - Raw vendor/backend property spelling inside documented raw boundaries.
-- Retain `Files/nvidia_persistence.md` as operator/lab guidance. Wave 5's planned
+- Retain `Files/nvidia_persistence.md` as operator/lab guidance. Priority 6's planned
   utility requires its own design and gates; this file is not that design.
 
 ### Historical integrated Thermal Assist implementation gate
