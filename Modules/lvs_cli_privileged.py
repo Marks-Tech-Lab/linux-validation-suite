@@ -45,15 +45,15 @@ class PrivilegedCliAdapter:
             choose = getattr(self, "_choose_cli_menu", None)
             raw = choose("Authorize [y/N]: ", SESSION_PRIVILEGE_CHOICES) if choose else self._input("Authorize [y/N]: ")
         except (BackRequested, EOFError, KeyboardInterrupt):
+            self.manager.decline_thermal_authorization(startup=True)
             print("\nEnhanced telemetry skipped.")
             return
         if raw.strip().lower() not in {"y", "yes"}:
+            self.manager.decline_thermal_authorization(startup=True)
             print("Enhanced telemetry skipped. CPU package power and DIMM identity may be limited.")
             return
-        if self.manager.authorize_supported_features():
-            print("Privileged LVS session enabled.")
-        else:
-            print("Enhanced telemetry unavailable; continuing with normal-user telemetry.")
+        self.manager.authorize_supported_features(startup=True)
+        print(self.manager.startup_authorization_message())
 
     def ensure_ready(self, context: str = "this operation") -> bool:
         settings = self.settings_manager.settings

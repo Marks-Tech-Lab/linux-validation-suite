@@ -32,6 +32,9 @@ TRANSIENT_TOOLS = frozenset('runtime/build/' + name for name in (
 ))
 MAX_PACKET=8*1024**2
 MAX_CLIENTS=4
+# Per-drive SMART fallbacks are serial during review and can each take 2 s.
+# Leave room for a larger drive inventory, stack probes and backend qualification.
+INSPECTION_TIMEOUT = 180
 
 
 def require(value,reason):
@@ -102,11 +105,17 @@ def rpc(op,**payload):
     try:
         with connect(15) as conn:
             conn.sendall(b'J');send(conn,dict(operation=op,**payload))
+            if op == 'inspect':
+                conn.settimeout(INSPECTION_TIMEOUT)
             result=receive(conn)
             if result.get('error'):raise OSError(result['error'])
             return result
     except (EOFError,ValueError,KeyError,TypeError) as exc:
         raise OSError('Installed runtime unavailable or invalid response: '+str(exc)) from exc
+    except TimeoutError as exc:
+        if op == 'inspect':
+            raise OSError('Thermal Assist inspection did not finish before its bounded deadline') from exc
+        raise
 
 
 def preview(config, *, expected_runtime=None, generation=None):
@@ -191,18 +200,24 @@ def read_terminal(session):return rpc('terminal',session=token(session))
 
 def proxy(channel,admission_fd):
     """Owned unprivileged relay; root only receives existing descriptor authority."""
+    from .lvs_storage_thermal_stage import send_initialization_error
     read_fd,write_fd=map(int,channel.split(':'));parent=os.getppid()
     # TERM closes the authenticated connection rather than abandoning a root job.
     stopped=[False]
     for sig in (signal.SIGTERM,signal.SIGHUP,signal.SIGINT):signal.signal(sig,lambda *_:stopped.__setitem__(0,True))
-    with connect() as conn:
-        descriptors=array.array('i',[read_fd,write_fd,admission_fd])
-        conn.sendmsg([b'F'],[(socket.SOL_SOCKET,socket.SCM_RIGHTS,descriptors)])
-        conn.settimeout(None)
-        while not stopped[0] and os.getppid()==parent:
-            if select.select([conn],[],[],.1)[0]:
-                result=receive(conn)
-                return 0 if result.get('clean') is True else 1
+    try:
+        with connect() as conn:
+            descriptors=array.array('i',[read_fd,write_fd,admission_fd])
+            conn.sendmsg([b'F'],[(socket.SOL_SOCKET,socket.SCM_RIGHTS,descriptors)])
+            conn.settimeout(None)
+            while not stopped[0] and os.getppid()==parent:
+                if select.select([conn],[],[],.1)[0]:
+                    result=receive(conn)
+                    if result.get('error'):
+                        send_initialization_error(write_fd, result['error'])
+                    return 0 if result.get('clean') is True else 1
+    except (OSError, ValueError, EOFError) as exc:
+        send_initialization_error(write_fd, exc)
     return 1
 
 

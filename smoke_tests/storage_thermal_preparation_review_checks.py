@@ -257,14 +257,18 @@ def run_thermal_review_frontend_checks():
 
     class Cli(RunSetupReviewLoopMixin):pass
 
-    for answer in ('u', 'b'):
+    from Modules.lvs_privileged import PrivilegedTelemetryManager
+
+    for answer, startup_grant in (('u', True), ('b', True), ('u', False)):
         profile, stage = fixture()
         lease = Mock()
         setup = SimpleNamespace(profile_path=Path('fixture'), profile=profile, labels=['CPU'],
                                 metadata=RunMetadata(), heatsoak_minutes=0)
         app = Cli()
-        app.privileged_telemetry = Mock(thermal_session_inputs=approved)
-        app.privileged_telemetry.sudo_noninteractive_ready.return_value = True
+        manager = PrivilegedTelemetryManager(SimpleNamespace(privileged_helper_enabled=startup_grant))
+        if startup_grant:
+            manager.thermal_session_inputs = approved
+        app.privileged_telemetry = manager
         app.run_launcher = RunLaunchCoordinator(Mock())
         action = FrontendActionSpec('u','run_selected')
         controller = Mock()
@@ -273,15 +277,21 @@ def run_thermal_review_frontend_checks():
         controller.action_for_choice.return_value = action
         controller.is_cancel_choice.side_effect = lambda choice: choice == 'b'
         controller.handle_action.return_value = setup.metadata
-        keys = iter(('u', answer))
+        keys = iter(('u', answer) if startup_grant else ('u', '1', answer))
         app._input = lambda prompt: next(keys)
-        with runtime(stage, lease, startup=True) as (start, preview), redirect_stdout(io.StringIO()) as out:
+        with runtime(stage, lease, startup=True) as (start, preview), redirect_stdout(io.StringIO()) as out, \
+             patch.object(manager, 'sudo_noninteractive_ready', return_value=True), \
+             patch.object(manager, 'enable_enhanced_telemetry', return_value=True) as authorize, \
+             patch.object(manager, 'start_keepalive'):
             result = app._run_setup_review_loop(controller, setup, profile, ['CPU'])
         assert (result is not None) == (answer == 'u')
         assert 'Thermal Assist, stage 1 — ready:' in out.getvalue()
         assert 'fixture-manifest' not in out.getvalue()
         start.assert_called_once()
         preview.assert_called_once()
+        assert authorize.call_count == (0 if startup_grant else 1)
+        if result is not None:
+            assert next(iter(profile._thermal_execution_preparation['plans'].values()))['authorization']['status'] == 'granted'
         with execution_scope(profile):pass
         lease.close.assert_called_once()
 
@@ -307,14 +317,14 @@ def run_thermal_review_frontend_checks():
     app.run_flow = SimpleNamespace(prepare_setup_run=preflight)
     with runtime(stage, lease, 'zero', startup=True), redirect_stdout(io.StringIO()) as out:
         assert app._run_setup_review_loop(controller, setup, profile, ['Storage'], readiness=object()) is None
-    app._input.assert_called_once()
+    assert app._input.call_count == 2
     assert 'cannot run' in out.getvalue()
     lease.close.assert_called_once()
     assert not hasattr(profile, '_thermal_execution_preparation')
 
     try:
         from textual.app import App as TextualApp
-        from textual.widgets import Label, ListItem, ListView
+        from textual.widgets import Input, Label, ListItem, ListView
         from Modules.lvs_tui_app import LinuxValidationSuiteTui
         from Modules.lvs_tui_event_adapter import TuiEventAdapterMixin
         from Modules.lvs_tui_run_execution_adapter import TuiRunExecutionAdapterMixin
@@ -328,11 +338,17 @@ def run_thermal_review_frontend_checks():
         BINDINGS = [('u','run_selected','Run'), ('escape','cancel_setup_input','Cancel')]
         confirm_run = LinuxValidationSuiteTui.confirm_run
         action_cancel_setup_input = TuiEventAdapterMixin.action_cancel_setup_input
+        _commit_setup_input = TuiEventAdapterMixin._commit_setup_input
+        _clear_setup_input = TuiEventAdapterMixin._clear_setup_input
+        _apply_input_state = LinuxValidationSuiteTui._apply_input_state
+        _apply_input_reset_state = LinuxValidationSuiteTui._apply_input_reset_state
         on_list_view_selected = TuiEventAdapterMixin.on_list_view_selected
         _select_run_setup_action = TuiRunSetupAdapterMixin._select_run_setup_action
         setup_actions = [FrontendActionSpec('x', 'unused'), FrontendActionSpec('u', 'run_selected')]
         def compose(self):
             yield ListView(ListItem(Label('Other setting')), ListItem(Label('Review and run')))
+            yield Input(id='setup-input', disabled=True)
+        def _focus_items(self):self.query_one(ListView).focus()
         def _handle_sync_run_setup_action(self, action):pass
         def _prepare_run_confirmation_flow(self, **kwargs):
             from Modules.lvs_storage_thermal_execution import execution_plan
@@ -343,7 +359,11 @@ def run_thermal_review_frontend_checks():
         def _set_detail(self, value):self.detail=value
         def _set_status(self, value):self.operator_status=value
         def _start_confirmed_run(self):self.run_in_progress=True
-        def suspend(self):raise AssertionError('Unexpected terminal handoff')
+        @contextmanager
+        def suspend(self):
+            assert self.expect_suspension
+            self.suspensions += 1
+            yield
 
     async def tui():
         async def wait_for_review(app):
@@ -355,16 +375,21 @@ def run_thermal_review_frontend_checks():
             await asyncio.wait_for(poll(), 5)
             app._thermal_preparation_task.result()
 
-        for answer, coverage in (('enter','ready'), ('escape','partial'), ('escape','zero'),
+        for answer, coverage in (('enter','ready'), ('authorize','ready'), ('authorize-password','ready'),
+                                 ('proceed-limited','partial'), ('escape','partial'), ('escape','zero'),
                                  ('escape','failure'), ('escape','recovery'), ('blocked','zero'),
                                  ('cancel-preparation','ready')):
             profile, stage = fixture()
             lease=Mock()
-            manager=Mock(thermal_session_inputs=approved)
-            manager.sudo_noninteractive_ready.return_value=True
+            needs_authorization = answer in ('authorize', 'authorize-password')
+            manager = PrivilegedTelemetryManager(SimpleNamespace(privileged_helper_enabled=not needs_authorization))
+            if not needs_authorization:
+                manager.thermal_session_inputs = approved
             path=Path('fixture')
             setup=SimpleNamespace(profile_path=path, profile=profile, heatsoak_minutes=0)
             app=App()
+            app.expect_suspension = answer == 'authorize-password'
+            app.suspensions = 0
             app.blocked_only = answer == 'blocked'
             if app.blocked_only:
                 stage.modules.cpu.enabled = False
@@ -384,7 +409,15 @@ def run_thermal_review_frontend_checks():
                 entered.set()
                 assert resume.wait(5)
                 return candidate
+            credentials = not app.expect_suspension
+            def enable_telemetry():
+                nonlocal credentials
+                credentials = True
+                return True
             with runtime(stage,lease,coverage,startup=coverage=='ready') as (start, _), \
+                 patch.object(manager, 'sudo_noninteractive_ready', side_effect=lambda: credentials), \
+                 patch.object(manager, 'enable_enhanced_telemetry', side_effect=enable_telemetry) as authorize, \
+                 patch.object(manager, 'start_keepalive'), \
                  patch('builtins.input',side_effect=AssertionError('terminal prompt')):
                 async with app.run_test(size=(100,36)) as pilot:
                     if answer == 'cancel-preparation':
@@ -410,19 +443,34 @@ def run_thermal_review_frontend_checks():
                         await pilot.press('down', 'up', 'down', 'enter')
                     else:
                         await pilot.press('u')
+                    if needs_authorization:
+                        assert app.pending_input_field == '__thermal_authorization'
+                        assert 'fixture-source' in app.detail
+                        app.query_one(Input).value = '1'
+                        await app._commit_setup_input()
+                        authorize.assert_called_once()
+                        assert app.suspensions == int(app.expect_suspension)
                     await wait_for_review(app)
                     if answer == 'blocked':
                         assert not app.confirm_run and not app.run_in_progress
                         assert 'cannot run' in app.detail
+                        assert 'Retry Thermal Assist preparation' in app.detail and 'Proceed with' not in app.detail
+                        await pilot.press('escape')
                         assert not hasattr(profile, '_thermal_execution_preparation')
                         continue
                     assert not app.run_in_progress and app.confirm_run, app.detail
                     assert len(app.screen_stack)==1 and 'Thermal Assist, stage 1' in app.detail
                     assert 'fixture-manifest' not in app.detail
-                    await pilot.press(answer)
-                    assert app.run_in_progress == (answer=='enter')
+                    if answer == 'proceed-limited':
+                        assert 'Proceed with the coverage shown' in app.detail and app.pending_input_field == '__thermal_limited'
+                        app.query_one(Input).value = '1'
+                        await app._commit_setup_input()
+                    else:
+                        await pilot.press('u' if needs_authorization else answer)
+                    should_run = needs_authorization or answer in ('enter', 'proceed-limited')
+                    assert app.run_in_progress == should_run
                     assert not app.confirm_run
-                    if answer=='enter':
+                    if should_run:
                         lease.close.assert_not_called()
                         with execution_scope(profile):pass
                     if coverage in ('ready','partial'):lease.close.assert_called_once()

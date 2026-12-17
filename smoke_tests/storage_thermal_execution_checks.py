@@ -167,6 +167,35 @@ def run_thermal_frontend_authorization_checks():
     with patch('os.geteuid',return_value=1000),patch('shutil.which',return_value='/usr/bin/sudo'),patch.object(telemetry,'_sudo_noninteractive_ready',return_value=False),patch.object(telemetry,'_prepare_session',side_effect=AssertionError('background prompt')):
         assert not telemetry.ensure_ready(allow_prompt=False)
 
+    from tempfile import TemporaryDirectory
+    from Modules.linux_validation_suite_service import SuiteAppService
+    inputs = dict(source={'digest': 'pinned'}, commit='', git_association='absent')
+    with TemporaryDirectory() as root, patch(
+            'Modules.lvs_storage_thermal_transient.session_inputs', return_value=inputs):
+        from pathlib import Path
+        service = SuiteAppService(settings_path=Path(root) / 'settings.json', orchestrator_factory=Mock())
+        manager = service.privileged_telemetry
+        with patch('os.geteuid', return_value=1000), patch('shutil.which', return_value='/usr/bin/sudo'), \
+             patch('sys.stdin.isatty', return_value=True), \
+             patch('Modules.lvs_cli_input.TerminalInputAdapter.choose', return_value='Y'), \
+             patch.object(manager, '_sudo_noninteractive_ready', return_value=True) as sudo, \
+             patch.object(manager, '_start_keepalive'), patch('sys.stdout', new_callable=io.StringIO) as out:
+            prompt_enhanced_telemetry(service)
+            assert 'Thermal Assist source approved' in out.getvalue()
+            service.reload()
+            assert service.privileged_telemetry is manager
+            assert service.settings is manager.settings and service.settings.privileged_helper_enabled
+            assert manager.thermal_session_inputs == inputs and manager.thermal_review_prompt() is None
+            assert manager.thermal_startup_authorization['status'] == 'granted'
+            sudo.return_value = False
+            assert 'expired' in manager.thermal_review_prompt()
+            with patch.object(manager, '_prepare_session', return_value=True):
+                assert not manager.authorize_supported_features()
+            assert manager.thermal_session_inputs is None
+            assert manager.thermal_authorization == {
+                'status': 'failed', 'reason': 'sudo validation could not be reused noninteractively'}
+            assert manager.thermal_startup_authorization['status'] == 'granted'
+
 
 def run_thermal_prepared_executor_checks():
     from pathlib import Path

@@ -277,7 +277,8 @@ def run_thermal_gitless_source_checks():
             initial = t.session_inputs()
             assert initial['git_association'] == 'absent' and initial['commit'] == ''
             manager = PrivilegedTelemetryManager(SimpleNamespace())
-            with patch.object(manager, 'enable_enhanced_telemetry', return_value=True):
+            with patch.object(manager, 'enable_enhanced_telemetry', return_value=True), \
+                 patch.object(manager, 'sudo_noninteractive_ready', return_value=True):
                 assert manager.authorize_supported_features()  # telemetry alone
                 assert manager.thermal_session_inputs is None
                 prompt = manager.review_thermal_source()

@@ -18,25 +18,35 @@ remains unavailable. Timed Thermal Assist-only stages can reach confirmation wit
 a deferred candidate, but require real readiness before execution; genuinely empty
 stages remain rejected.
 
-The startup privilege prompt explicitly covers enhanced telemetry and the
-trusted on-demand Thermal Assist helper. A telemetry-only grant or an existing
-sudo timestamp is insufficient. Startup displays the exact observed source
-fingerprint before consent and binds it to the fixed bootstrap and preparation
-sources. A trusted extracted release or copied LVS directory can be used offline
+The startup privilege prompt covers enhanced telemetry and the trusted
+on-demand Thermal Assist helper. A successful grant stays in the running LVS
+session when settings reload. **Review and run** reuses a valid grant or
+offers foreground authorization when the grant is missing or its sudo
+credentials have expired. A telemetry-only grant or an existing sudo
+timestamp still requires explicit Thermal Assist consent. LVS displays the
+exact observed fingerprint before consent and binds it to the fixed bootstrap
+and preparation sources. A trusted extracted release or copied LVS directory can be used offline
 with no Git metadata. When Git metadata is present, LVS verifies the scoped
 association and clean tracked state. The fingerprint identifies the bytes.
 The operator approves the source only after establishing trust in the release
 or copy independently. With an enabled stage, both frontends use **Review and run** to verify the source again,
 select a verified fio source and native toolchain, qualify the exact prepared
-bytes and reuse session credentials noninteractively. Changed source, changed
-tools after preparation or expired sudo leave Thermal Assist unavailable for that
-run. Restarting LVS allows a fresh decision.
+bytes and reuse session credentials noninteractively. Review shows the drives
+that will run and the reasons for blocked or excluded drives. If coverage is
+reduced, the technician can accept the displayed scope, retry preparation, or
+return to setup. Changed source requires a new review of the exact bytes.
+Changed platform tools still require renewed preparation under the existing
+tool and runtime verification rules. Inspection allows up to 180 seconds for
+read-only topology, backend, and per-drive temperature checks. Drive
+workloads remain inactive during review.
 
 Before importing the protected snapshot, the privileged bootstrap verifies the
 approved source fingerprint, exact prepared manifest, and every listed file. Full source, compiler, tool and file evidence is retained in
 `build/thermal-on-demand/<snapshot>/bundle/` in `preparation.json`,
 `manifest.json` and the associated checksum list. Run evidence retains the resulting readiness and
-provenance. The TUI displays progress without suspending Textual.
+provenance, including the startup and run-review authorization disposition.
+Preparation runs in the background in the TUI. Only an actual foreground sudo
+prompt needs the terminal temporarily.
 
 When a stage is blocked before I/O admission, the normal manifest, parsed JSON,
 text and standalone HTML retain its BLOCKED / NOT_RUN / not_admitted disposition.

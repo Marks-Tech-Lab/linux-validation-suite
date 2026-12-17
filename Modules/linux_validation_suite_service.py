@@ -67,6 +67,10 @@ class SuiteAppService(
         self._rebuild_runtime_components()
 
     def _rebuild_runtime_components(self) -> None:
+        if hasattr(self, "privileged_telemetry"):
+            self.privileged_telemetry.bind_settings(self.settings)
+        else:
+            self.privileged_telemetry = PrivilegedTelemetryManager(self.settings)
         runtime = build_runtime_services(
             settings=self.settings,
             settings_path=self.settings_path,
@@ -78,7 +82,6 @@ class SuiteAppService(
             summary_exporter=SummaryTextBuilder(),
         )
         runtime.bind_to(self)
-        self.privileged_telemetry = PrivilegedTelemetryManager(self.settings)
         self.heatsoak_manager = HeatsoakManager(self.orchestrator)
         self.profile_edit_presenter = ProfileEditPresenter(
             self.profile_editor,

@@ -199,6 +199,16 @@ def recovery_blocker(marker):
     return ''
 
 
+def send_initialization_error(write_fd, reason):
+    """Carry a bounded diagnostic over the already-owned stage control pipe."""
+    packet = (json.dumps(dict(initialization_error=str(reason)[:480])) + '\n').encode()
+    try:
+        os.set_blocking(write_fd, False)
+        os.write(write_fd, packet)  # smaller than Linux PIPE_BUF, so never a partial packet
+    except OSError:
+        pass
+
+
 class StageChannel:
     """Two anonymous pipes: local control only, no socket/network dependency."""
     def __init__(self, read_fd, write_fd):
@@ -644,6 +654,7 @@ class ThermalStageSession:
         self.channel=None;self.pending=b'';self.incoming=b''
         self.closed_ns=None;self.primary_end_ns=None
         self.ready_seen=False
+        self.initialization_rejection = ''
         self.admitted=False;self.stopping=False;self.expired_before_admission=False
         self.lease_id=uuid4().hex
         from .lvs_storage_thermal_results import run_identity
@@ -688,7 +699,9 @@ class ThermalStageSession:
         if self.clock()>=self.deadline:
             self.evidence=not_run('Stage ended before auxiliary startup',readiness=self.plan);return
         if self.plan.get('status')!='READY':
-            self.evidence=not_run('No eligible runnable storage; see readiness reasons',readiness=self.plan);return
+            reason = self.plan.get('operator_reason') or next(
+                iter(self.plan.get('reasons') or ()), 'No eligible runnable storage')
+            self.evidence=not_run(reason,readiness=self.plan);return
         if self.installed_runtime and self.plan.get('execution_ready') is not True:
             self.evidence=not_run('Final run-local Thermal Assist preparation required',readiness=self.plan);return
         if self.plan.get('requires_consent') and not consent_valid(self.plan,{decision_key(self.plan):self.plan.get('coverage_consent') or {}}):
@@ -748,6 +761,12 @@ class ThermalStageSession:
                     if packets>32:raise ValueError('Control packet rate exceeds per-poll budget')
                     line,self.incoming=self.incoming.split(b'\n',1);message=json.loads(line)
                     if not isinstance(message,dict):raise ValueError('Control packet must be an object')
+                    if isinstance(message.get('initialization_error'), str):
+                        if self.ready_seen:
+                            raise ValueError('Unexpected initialization rejection after permission')
+                        self.initialization_rejection = 'Storage initialization rejected: ' + message['initialization_error'][:480]
+                        self.request_stop(self.initialization_rejection)
+                        return
                     if message.get('snapshot') and message.get('lease')==self.lease_id:
                         snapshot=message['snapshot']
                         if not isinstance(snapshot,dict) or not isinstance(snapshot.get('devices'),list):
@@ -876,7 +895,11 @@ class ThermalStageSession:
                 self._read_terminal()
                 if self.supervisor_forced_kill:self._latch_cleanup('Forced supervisor shutdown; descendant cleanup unconfirmed')
                 if not self.admitted and self.process.group_cleanup_confirmed():
-                    if self.expired_before_admission and not self.fault and not self.terminal_read:
+                    if self.initialization_rejection and not self.terminal_read and self.evidence.get('cleanup_confirmed') is not False:
+                        self.evidence=not_run(self.initialization_rejection,readiness=self.plan)
+                        self.evidence['execution_context']=dict(self.context)
+                        self.terminal_read=True
+                    elif self.expired_before_admission and not self.fault and not self.terminal_read:
                         self.evidence=not_run('Stage ended/cancelled during auxiliary initialization; no I/O admission',readiness=self.plan)
                         self.evidence['execution_context']=dict(self.context)
                         self.terminal_read=True
@@ -897,7 +920,11 @@ class ThermalStageSession:
                 for h in self.handles:h.close()
             if self.fault:
                 self.evidence['adapter_error'] = self.fault
-                if not self.evidence.get('failure'):self.evidence['failure'] = self.fault
+                recorded_rejection = (self.evidence.get('status') == 'not_run'
+                                      and self.fault == self.initialization_rejection
+                                      and self.fault in self.evidence.get('reasons', ()))
+                if not recorded_rejection and not self.evidence.get('failure'):
+                    self.evidence['failure'] = self.fault
             if self.evidence.get('cleanup_confirmed') is False or any(not d.get('cleanup_confirmed') for d in self.evidence.get('devices',[])):
                 self._latch_cleanup('Native storage process cleanup unconfirmed')
         if self.admission is not None:
@@ -1175,6 +1202,8 @@ def channel_worker(fd, *, runtime=None, descriptors=None):
                 dict(error_result('Stage worker/finalization exception: '+str(exc),cleanup_confirmed=False)
                 if worker_entered else not_run(str(exc)),execution_context=request.get('execution_context')))
             except OSError:pass
+        else:
+            send_initialization_error(channel.write_fd, exc)
         return 1
     finally:channel.close()
 

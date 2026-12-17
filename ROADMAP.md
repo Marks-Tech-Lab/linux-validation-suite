@@ -108,7 +108,9 @@ A normal production run from a Git-less copy reached privileged inspection
 and retained the blocked result in the primary artifacts. The physical
 identity correction keeps conflicting endpoints out of admission while
 allowing independently verified targets to proceed under the existing
-coverage approval. Successful drive admission and execution from the
+coverage approval. Thermal Assist now retains startup source authorization
+across settings reloads and offers authorization and coverage review before
+launch. Successful drive admission and execution from the
 [portable deployment](docs/storage_thermal_on_demand.md#portable-deployment-and-production-confirmation)
 remain pending normal production testing.
 

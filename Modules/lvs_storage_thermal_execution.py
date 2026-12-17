@@ -217,9 +217,37 @@ def confirmation_summary(profile, plans):
                 else:
                     reason = 'Preparation unavailable'
             lines.append(f'{label} — {reason}.')
+        for reason in plan.get('reasons', ()):
+            if reason not in ('Execution readiness pending Review and run', plan.get('operator_reason')):
+                lines.append(f'  {reason}')
+        for device in plan.get('devices', ()):
+            if device['device_id'] in ready:
+                continue
+            identity_info = device.get('identity') or {}
+            path = identity_info.get('path') or device['device_id']
+            if not device.get('selected'):
+                reason = device.get('reasons') or [
+                    'System drive requires separate authorization' if device.get('system_drive') else 'Outside requested drive selection']
+                state = 'Excluded'
+            else:
+                reason = device.get('reasons') or ['No nonzero workload rate or runnable plan']
+                state = 'Blocked' if device.get('state') == 'blocked' else 'Unavailable'
+            lines.append(f"  {state} {path} — {'; '.join(reason)}")
+        if not ready and not plan.get('devices'):
+            lines.append('  Drive eligibility unavailable because privileged inspection did not complete.')
     if lines and (diagnostics := getattr(profile, '_thermal_preparation_diagnostics', None)):
         lines.append(f'Diagnostics: {diagnostics}')
     return '\n'.join(lines)
+
+
+def limited_coverage(profile, plans):
+    from .lvs_storage_thermal_consent import effective_monitoring_plan
+    for plan in plans.values():
+        effective = effective_monitoring_plan(profile, plan)
+        if (effective.get('status') != 'READY' or not effective.get('runnable_devices')
+                or effective.get('partial_coverage')):
+            return True
+    return False
 
 
 def prepare(profile, manager, authorize, *, status=None, session_only=False, cancel_check=None):
@@ -270,22 +298,31 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
                     'Thermal Assist prerequisites could not be verified. Review diagnostics')
     ready = any(p.get('status') in {'READY', 'DEFERRED'} for p in plans.values())
     startup=any(p.get('on_demand_startup')for p in plans.values());approval=None;lease=None
+    authorization = getattr(manager, 'thermal_authorization', None)
+    startup_authorization = getattr(manager, 'thermal_startup_authorization', None)
+    if not isinstance(authorization, dict):
+        authorization = dict(status='missing', reason='No Thermal Assist source approval was recorded')
+    if isinstance(startup_authorization, dict):
+        authorization = dict(authorization, startup=startup_authorization)
     if ready and session_only:
         from .lvs_storage_thermal_transient import session_inputs
         approved = getattr(manager, 'thermal_session_inputs', None)
         operator_reason = None
         diagnostic = ''
         if not isinstance(approved, dict):
-            operator_reason = 'Privileged Thermal Assist unavailable in this session'
+            operator_reason = authorization['reason']
             diagnostic = getattr(manager, 'thermal_session_unavailable', '')
         elif not manager.sudo_noninteractive_ready():
-            operator_reason = 'Session credentials expired; restart LVS to authorize again'
+            operator_reason = 'Session credentials expired; retry Thermal Assist authorization'
+            authorization = dict(authorization, status='expired', reason=operator_reason)
         else:
             try:
                 if session_inputs() != approved:
-                    operator_reason = 'LVS source changed; restart LVS to authorize again'
+                    operator_reason = 'LVS source changed; retry Thermal Assist authorization'
+                    authorization = dict(authorization, status='expired', reason=operator_reason)
             except (OSError, ValueError, KeyError, RuntimeError) as exc:
                 operator_reason = 'A complete authorized LVS snapshot is required for privileged Thermal Assist'
+                authorization = dict(authorization, status='failed', reason=operator_reason)
                 diagnostic = traceback.format_exc()
         if operator_reason:
             plans = {
@@ -330,16 +367,20 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
                 elif not session_only and authorize is not None:
                     authorized = bool(authorize())
                 elif session_only and not sudo_ready:
-                    unavailable = 'Session credentials expired; restart LVS to authorize again'
+                    unavailable = 'Session credentials expired; retry Thermal Assist authorization'
+                    authorization = dict(authorization, status='expired', reason=unavailable)
                 if authorized and approval is not None:
                     manager.thermal_approved_identity = approval_identity(approval)
                     manager.thermal_approved_candidate = approval
             if authorized:
+                authorization = dict(authorization, status='granted',
+                                     reason='Exact-source approval and sudo credentials established')
                 manager.start_keepalive()
         except (OSError, RuntimeError) as exc:
             authorized = False
             reason = 'Thermal Assist authorization unavailable. Review diagnostics'
             diagnostic = traceback.format_exc()
+            authorization = dict(authorization, status='failed', reason=reason)
     if authorized and startup:
         check_cancel()
         interrupted = False
@@ -448,6 +489,10 @@ def _prepare(profile, manager, authorize, status, session_only, check_cancel):
             plans[key(stage)] = preparation_failure(plans.get(identity, {}), exc,
                                                     'Thermal Assist readiness could not be verified. Review diagnostics')
     plans = {identity: plans[identity] for identity in schedule(profile) if identity is not None}
+    for plan in plans.values():
+        plan['authorization'] = deepcopy(authorization)
+        if 'unmonitored_alternative' in plan:
+            plan['unmonitored_alternative']['authorization'] = deepcopy(authorization)
     ready_plans = [p for plan in plans.values() for p in (plan, plan.get('unmonitored_alternative') or {}) if p.get('status') == 'READY']
     if authorized and lease is None and any((p.get('installed_runtime') or {}).get('runtime_mode') == 'lvs.thermal.transient.data.v1' for p in ready_plans):
         try:

@@ -780,6 +780,51 @@ def run_thermal_blocked_artifact_checks():
         html = render_report_html(report)
         assert 'BLOCKED / NOT_RUN / not_admitted' in html
 
+    from Modules import lvs_storage_thermal_runtime as runtime
+    from Modules.lvs_storage_thermal_stage import channel_worker
+    from unittest.mock import MagicMock, Mock, call
+    with patch.object(runtime, 'connect') as connect, patch.object(runtime, 'send'), \
+         patch.object(runtime, 'receive', return_value={}) as receive:
+        connection = MagicMock()
+        connect.return_value.__enter__.return_value = connection
+        runtime.rpc('inspect', configuration={})
+        connection.settimeout.assert_called_once_with(runtime.INSPECTION_TIMEOUT)
+        connection.reset_mock()
+        runtime.rpc('health')
+        connection.settimeout.assert_not_called()
+        assert receive.call_args_list == [call(connection), call(connection)]
+        receive.side_effect = TimeoutError()
+        try:
+            runtime.rpc('inspect', configuration={})
+        except OSError as exc:
+            assert 'inspection did not finish' in str(exc)
+        else:
+            raise AssertionError('inspection timeout omitted')
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        s = stage()
+        session = ThermalStageSession(s, blocked(s), root)
+        parent, child = StageChannel.pair()
+        session.channel = parent
+        session.process = Mock()
+        session.process.poll.return_value = 1
+        session.process.group_cleanup_confirmed.return_value = True
+        parent.setblocking(False)
+        parent.send(b'{}\n')
+        policy = Mock()
+        policy.request.side_effect = ValueError('configuration/window mismatch (fixture)')
+        assert channel_worker(f'{child.read_fd}:{child.write_fd}', runtime=policy) == 1
+        session.poll()
+        assert not session.admitted and 'configuration/window mismatch' in session.fault
+        assert not session.directory.exists()
+        with patch.object(session, '_read_terminal'), patch(
+                'Modules.lvs_storage_thermal_recovery.evidence_operation') as publish:
+            result = session.finish()
+        assert (result['auxiliary_outcome'], result['io_admission_state']) == ('NOT_RUN', 'not_admitted')
+        assert 'configuration/window mismatch' in result['reasons'][0]
+        publish.assert_not_called()
+
 
 def run_thermal_activity_reporting_checks():
     from Modules.lvs_report_data import compile_report_data

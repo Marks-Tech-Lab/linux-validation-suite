@@ -82,7 +82,8 @@ class TuiRunExecutionAdapterMixin:
         self._set_status(presentation.status)
 
     def action_run_selected(self) -> None:
-        if getattr(self, '_thermal_preparing', False):
+        if (getattr(self, '_thermal_preparing', False)
+                or getattr(self, 'pending_input_field', None) in {'__thermal_authorization', '__thermal_limited'}):
             return
         if self.view_mode == "settings":
             self._set_detail(self.service.toggle_bool_setting_text("google_drive_move_to_uploaded_on_success"))
@@ -120,10 +121,7 @@ class TuiRunExecutionAdapterMixin:
                 return
             if can_run and request is not None and any(
                     stage.enabled and stage.modules.storage_thermal.enabled for stage in request.setup.profile.stages):
-                self._thermal_preparing = True
-                self._thermal_review_cancelled = False
-                self._thermal_preparation_task = asyncio.create_task(
-                    self._prepare_thermal_review(request))
+                self._begin_thermal_review(request)
                 return
             self.confirm_run = can_run
             presentation = run_confirmation_presentation(
@@ -179,20 +177,62 @@ class TuiRunExecutionAdapterMixin:
     def _discard_thermal_review(self):
         review = self.__dict__.pop('_thermal_review', None) or self.__dict__.pop('_thermal_pending_review', None)
         self.__dict__.pop('_thermal_pending_requests', None)
+        self.__dict__.pop('_thermal_authorization_request', None)
         if review:
             from Modules.lvs_storage_thermal_execution import release_preparation
             release_preparation(review[0].setup.profile)
 
+    def _begin_thermal_review(self, request):
+        manager = self.service.privileged_telemetry
+        prompt = manager.thermal_review_prompt()
+        if isinstance(prompt, str):
+            self._apply_input_state(tui_input_state(
+                '__thermal_authorization', placeholder='1 authorize, Enter/2 continue, 3 return',
+                detail=prompt + '\n\n1. Authorize Thermal Assist\n'
+                '2. Continue review without authorization [default]\n3. Return to setup',
+                enabled=True, focus=True))
+            self._thermal_authorization_request = request
+            return
+        self._start_thermal_preparation(request)
+
+    def _start_thermal_preparation(self, request):
+        self._thermal_preparing = True
+        self._thermal_review_cancelled = False
+        self._thermal_preparation_task = asyncio.create_task(self._prepare_thermal_review(request))
+
+    def _answer_thermal_authorization(self, choice):
+        request = self.__dict__.pop('_thermal_authorization_request', None)
+        if request is None or request.setup is not self.run_setup or choice not in {'', '1', '2'}:
+            self._set_detail('Run review cancelled.')
+            return
+        manager = self.service.privileged_telemetry
+        if choice == '1':
+            from textual.app import SuspendNotSupported
+            try:
+                if manager.sudo_noninteractive_ready():
+                    manager.authorize_supported_features()
+                else:
+                    with self.suspend():
+                        try:
+                            manager.authorize_supported_features()
+                        except KeyboardInterrupt:
+                            manager.decline_thermal_authorization()
+            except SuspendNotSupported:
+                manager.fail_thermal_authorization('This terminal cannot host a foreground sudo prompt')
+        else:
+            manager.decline_thermal_authorization()
+        self._start_thermal_preparation(request)
+
     def _prompt_thermal_coverage(self, requests):
         from .lvs_storage_thermal_stage import consent_text
-        self._thermal_pending_requests = requests
         self._apply_input_state(tui_input_state(
             '__thermal_coverage', placeholder='1 approve, Enter/2 monitored only, 3 cancel run',
             detail=consent_text(requests) + '\n\n1. Approve bounded unmonitored activity\n'
             '2. Continue with eligible monitored drives [default]\n3. Cancel run', enabled=True, focus=True))
+        self._thermal_pending_requests = requests
 
     def _show_thermal_run_confirmation(self, request, plans):
-        from Modules.lvs_storage_thermal_execution import confirmation_summary, readiness_scope
+        from Modules.lvs_storage_thermal_execution import confirmation_summary, limited_coverage, readiness_scope
         profile = request.setup.profile
         with readiness_scope(profile, profile.__dict__.get('_thermal_execution_preparation', {})):
             final = self._prepare_run_confirmation_flow(save_blocked_report=True)
@@ -211,10 +251,20 @@ class TuiRunExecutionAdapterMixin:
         )
         self._set_detail(presentation.detail)
         self._set_status('Review and run')
-        if can_run:
+        limited = limited_coverage(profile, plans)
+        if limited:
+            choices = ('1. Proceed with the coverage shown\n' if can_run else '')
+            self._apply_input_state(tui_input_state(
+                '__thermal_limited', placeholder=('1 proceed, ' if can_run else '') + '2 retry, Enter/3 return',
+                detail=self.service.run_setup_summary_text(self.run_setup) + '\n\n' + readiness_text + '\n\n'
+                + confirmation_summary(profile, plans) + '\n\nThermal Assist coverage is reduced.\n'
+                + choices + '2. Retry Thermal Assist preparation\n3. Return to setup [default]',
+                enabled=True, focus=True))
+        if can_run or limited:
             self._thermal_review = (request, plans)
-            self.confirm_run = True
-        return can_run
+            if can_run:
+                self.confirm_run = True
+        return can_run or limited
 
     async def _prepare_thermal_review(self, request):
         from Modules.lvs_storage_thermal_execution import (
@@ -246,8 +296,8 @@ class TuiRunExecutionAdapterMixin:
                 return
             requests = unmonitored_requests(request.setup.profile, plans)
             if requests:
-                self._thermal_pending_review = (request, plans)
                 self._prompt_thermal_coverage(requests)
+                self._thermal_pending_review = (request, plans)
                 handed_off = True
             else:
                 handed_off = self._show_thermal_run_confirmation(request, plans)

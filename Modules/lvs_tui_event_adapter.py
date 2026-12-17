@@ -380,8 +380,9 @@ class TuiEventAdapterMixin:
             self._thermal_review_cancelled = True
             self._set_detail('Run review cancelled. Finishing helper cleanup…')
             return
-        if getattr(self, 'pending_input_field', None) == '__thermal_coverage':
+        if getattr(self, 'pending_input_field', None) in {'__thermal_coverage', '__thermal_authorization', '__thermal_limited'}:
             self._clear_setup_input(focus_items=True)
+            self.confirm_run = False
             self._discard_thermal_review()
             self._set_detail('Run review cancelled.')
             return
@@ -505,12 +506,36 @@ class TuiEventAdapterMixin:
         if not self.pending_input_field:
             return
         input_widget = self.query_one("#setup-input")
+        if self.pending_input_field == "__thermal_authorization":
+            choice = input_widget.value.strip()
+            request = self.__dict__.pop('_thermal_authorization_request', None)
+            self._clear_setup_input(focus_items=True)
+            self._thermal_authorization_request = request
+            self._answer_thermal_authorization(choice)
+            return
+        if self.pending_input_field == "__thermal_limited":
+            choice = input_widget.value.strip()
+            can_run = self.confirm_run
+            review = self.__dict__.pop('_thermal_review', None)
+            self._clear_setup_input(focus_items=True)
+            if choice == '1' and can_run and review is not None and review[0].setup is self.run_setup:
+                self._thermal_review = review
+                self.confirm_run = True
+                self.action_run_selected()
+                return
+            if review is not None:
+                from .lvs_storage_thermal_execution import release_preparation
+                release_preparation(review[0].setup.profile)
+            if choice == '2' and review is not None and review[0].setup is self.run_setup:
+                self.action_run_selected()
+            else:
+                self._set_detail('Run review cancelled.')
+            return
         if self.pending_input_field == "__thermal_coverage":
             value = input_widget.value.strip()
-            self._clear_setup_input(focus_items=True)
             pending_review = self.__dict__.pop('_thermal_pending_review', None)
             requests = self.__dict__.pop('_thermal_pending_requests', [])
-            self.confirm_run = False
+            self._clear_setup_input(focus_items=True)
             if value in {"", "1", "2"}:
                 from .lvs_storage_thermal_stage import record_unmonitored_decision
                 if pending_review is None:

@@ -32,15 +32,15 @@ def prompt_enhanced_telemetry(service: SuiteAppService) -> None:
     try:
         raw = TerminalInputAdapter().choose("Authorize [y/N]: ", SESSION_PRIVILEGE_CHOICES)
     except (BackRequested, EOFError, KeyboardInterrupt):
+        service.privileged_telemetry.decline_thermal_authorization(startup=True)
         print("\nEnhanced telemetry skipped.")
         return
     if raw.strip().lower() not in {"y", "yes"}:
+        service.privileged_telemetry.decline_thermal_authorization(startup=True)
         print("Enhanced telemetry skipped. CPU package power and DIMM identity may be limited.")
         return
-    if service.privileged_telemetry.authorize_supported_features():
-        print("Privileged LVS session enabled.")
-    else:
-        print("Enhanced telemetry unavailable; continuing with normal-user telemetry.")
+    service.privileged_telemetry.authorize_supported_features(startup=True)
+    print(service.privileged_telemetry.startup_authorization_message())
 
 
 def main() -> int:

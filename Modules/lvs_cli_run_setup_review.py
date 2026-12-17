@@ -33,7 +33,7 @@ class RunSetupReviewLoopMixin:
         from .lvs_cli_preflight_summary import compact_cli_preflight_summary
         from .lvs_run_launch import RunLaunchRequest
         from .lvs_storage_thermal_execution import (
-            confirm_system_execution, confirmation_summary, preparation_current, readiness_scope, release_preparation,
+            confirm_system_execution, confirmation_summary, limited_coverage, preparation_current, readiness_scope, release_preparation,
             unmonitored_requests,
         )
         from .lvs_storage_thermal_stage import consent_text, record_unmonitored_decision
@@ -43,9 +43,11 @@ class RunSetupReviewLoopMixin:
             clear_cli_screen()
             print("\nReview Run Settings")
             print(review_controller.overview_text())
+            limited = reviewed is not None and limited_coverage(profile, reviewed)
             if reviewed is not None:
                 print(confirmation_summary(profile, reviewed))
-                print('Select Review and run again to start.')
+                print('Thermal Assist coverage is reduced. Select Proceed to accept the listed coverage.'
+                      if limited else 'Select Review and run again to start.')
             actions = review_controller.action_specs()
             print("\nActions")
             print("-------")
@@ -53,7 +55,10 @@ class RunSetupReviewLoopMixin:
             for action in actions:
                 detail = f": {action.detail}" if str(action.detail or "").strip() else ""
                 key = str(action.key).lower()
-                choices[key] = f"{key.upper()}. {action.label or action.target or action.action}{detail}"
+                label = 'Proceed with the coverage shown' if limited and action.action == 'run_selected' else action.label or action.target or action.action
+                choices[key] = f"{key.upper()}. {label}{detail}"
+            if limited:
+                choices['retry'] = 'RETRY. Retry Thermal Assist preparation'
             choices["b"] = "B. Back / Cancel"
             for label in choices.values():
                 print(label)
@@ -65,6 +70,10 @@ class RunSetupReviewLoopMixin:
                 return None
             if review_controller.is_cancel_choice(choice):
                 return None
+            if limited and choice == 'retry':
+                release_preparation(profile)
+                reviewed = None
+                choice = next(str(action.key).lower() for action in actions if action.action == 'run_selected')
             action = review_controller.action_for_choice(choice)
             if action is None:
                 print("Invalid selection.")
@@ -87,6 +96,18 @@ class RunSetupReviewLoopMixin:
                                         prepared.preflight_decision.report,
                                         report_dir=prepared.preflight_action.report_dir), end="")
                                     return None
+                            manager = self.privileged_telemetry
+                            prompt = manager.thermal_review_prompt()
+                            if isinstance(prompt, str):
+                                print(prompt)
+                                print('1. Authorize Thermal Assist\n2. Continue review without authorization [default]\n3. Return to setup')
+                                answer = self._input('Choose [2]: ').strip() or '2'
+                                if answer not in {'1', '2'}:
+                                    continue
+                                if answer == '1':
+                                    manager.authorize_supported_features()
+                                else:
+                                    manager.decline_thermal_authorization()
                             print('Preparing Thermal Assist for Review and run…')
                             reviewed = self.run_launcher.prepare_execution(
                                 RunLaunchRequest.from_setup(setup), privilege_manager=self.privileged_telemetry,
@@ -109,6 +130,12 @@ class RunSetupReviewLoopMixin:
                                     print('This configuration cannot run. Review the effective preflight report.')
                                     if final.preflight_action.report_dir:
                                         print(final.preflight_action.report_dir)
+                                    if limited_coverage(profile, reviewed):
+                                        print('1. Retry Thermal Assist preparation\n2. Return to menu [default]')
+                                        if self._input('Choose [2]: ').strip() == '1':
+                                            release_preparation(profile)
+                                            reviewed = None
+                                            continue
                                     return None
                             continue
                         if not confirm_system_execution(profile, reviewed):
