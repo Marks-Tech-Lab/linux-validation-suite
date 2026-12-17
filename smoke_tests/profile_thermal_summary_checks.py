@@ -52,12 +52,18 @@ def run_profile_thermal_summary_checks():
     stages = 0
     system_id = 'wwn:profile-system-fixture'
     system = dict(device_id=system_id, system_drive=True, internal=True, topology_complete=True)
-    for name in ('PL Validation', 'PL Validation 4hr', 'PL Validation 6hr', 'PL Validation 12hr',
+    for name in ('PL Validation', 'PL Validation 4hr', 'PL Validation 6hr', 'PL Validation 12hr', 'PL Validation 16hr',
                  'PL Validation 24hr', 'QA System Test Short v2', 'Power Test 5hr'):
         path = root/'profiles'/(name+'.json')
         original = path.read_bytes()
+        baseline_name = 'PL Validation 24hr.json' if name == 'PL Validation 16hr' else path.name
         baseline = json.loads(subprocess.check_output(
-            ['git', 'show', '3c807383413378e209be6af682e70a0bbfe2d2da:profiles/'+path.name], cwd=root))
+            ['git', 'show', '3c807383413378e209be6af682e70a0bbfe2d2da:profiles/'+baseline_name], cwd=root))
+        if name == 'PL Validation 16hr':
+            baseline['profile_name'] = name
+            baseline['stages'] = baseline['stages'][:12]
+            for stage in baseline['stages']:
+                stage['duration_seconds'] = 4800
         for stage in baseline['stages']:
             stage['modules']['storage_thermal'].update(
                 access_mode='shared_readonly_opt_in', budget_mode='automatic', monitoring='required')
@@ -86,10 +92,10 @@ def run_profile_thermal_summary_checks():
         set_run_system_drive(profile, None, [])
         assert all(not stage_config(stage).system_device_ids for stage in profile.stages)
         assert path.read_bytes() == original
-    assert stages == 41
+    assert stages == 53
     plain_path = root/'profiles/Quick Test.json'
     plain = loader.load_profile(plain_path)
     assert not any(stage.modules.storage_thermal.enabled for stage in plain.stages)
     assert 'Storage Thermal Assist' not in profile_summary_text(plain_path, plain, loader.load_segment_labels(plain_path, plain), loader.menu_group_label)
-    print('  7 production profiles, 41 stages: migrated defaults, preserved workloads, run-local consent and automatic data selection')
+    print('  8 production profiles, 53 stages: preserved workloads, run-local consent and automatic data selection')
     return examples

@@ -1,0 +1,694 @@
+{
+  "profile_name": "PL Validation 16hr",
+  "profile_type": "validation_schedule",
+  "menu_group": "standard",
+  "defaults": {
+    "telemetry_interval_seconds": 2,
+    "trim_start_seconds": 30,
+    "trim_end_seconds": 30,
+    "strict_threshold_recommendation_warnings": null
+  },
+  "stages": [
+    {
+      "id": "segment_1",
+      "name": "Combined",
+      "duration_seconds": 4800,
+      "enabled": true,
+      "modules": {
+        "storage_thermal": {
+          "enabled": true,
+          "access_mode": "shared_readonly_opt_in",
+          "budget_mode": "automatic",
+          "monitoring": "required",
+          "selection": "all_internal",
+          "intensity_percent": 50,
+          "system_intensity_percent": 25
+        },
+        "cpu": {
+          "enabled": true,
+          "mode": "extreme",
+          "load": "steady",
+          "power_auto": true,
+          "instruction_set": "auto",
+          "threads": "all",
+          "priority": "high",
+          "dataset": "large"
+        },
+        "memory": {
+          "enabled": false,
+          "allocation_percent": 80,
+          "instruction_set": "auto",
+          "priority": "normal",
+          "threads": "all"
+        },
+        "gpu_3d": {
+          "enabled": true,
+          "mode": "steady",
+          "intensity": "extreme",
+          "gpus": "all",
+          "allocation_percent": 0,
+          "priority": "high",
+          "backend_preference": "auto",
+          "compute_variant": "stress_hash"
+        },
+        "vram": {
+          "enabled": false,
+          "allocation_percent": 80,
+          "gpus": "all",
+          "priority": "normal",
+          "backend_preference": "auto"
+        }
+      },
+      "normalization": {
+        "trim_start_seconds": 30,
+        "trim_end_seconds": 30
+      },
+      "strict_threshold_recommendation_warnings": null,
+      "display_label": "Power (CPU + GPU)"
+    },
+    {
+      "id": "segment_2",
+      "name": "Combined",
+      "duration_seconds": 4800,
+      "enabled": true,
+      "modules": {
+        "storage_thermal": {
+          "enabled": true,
+          "access_mode": "shared_readonly_opt_in",
+          "budget_mode": "automatic",
+          "monitoring": "required",
+          "selection": "all_internal",
+          "intensity_percent": 50,
+          "system_intensity_percent": 25
+        },
+        "cpu": {
+          "enabled": true,
+          "mode": "normal",
+          "load": "steady",
+          "instruction_set": "auto",
+          "instruction_intent": "baseline_vector",
+          "threads": "all",
+          "priority": "normal",
+          "dataset": "large"
+        },
+        "memory": {
+          "enabled": true,
+          "allocation_percent": 90,
+          "instruction_set": "auto",
+          "priority": "normal",
+          "threads": "all"
+        },
+        "gpu_3d": {
+          "enabled": false,
+          "mode": "steady",
+          "intensity": "extreme",
+          "gpus": "all",
+          "allocation_percent": 0,
+          "priority": "normal",
+          "backend_preference": "auto",
+          "compute_variant": "stress_hash"
+        },
+        "vram": {
+          "enabled": true,
+          "allocation_percent": 80,
+          "gpus": "all",
+          "priority": "high",
+          "backend_preference": "auto"
+        }
+      },
+      "normalization": {
+        "trim_start_seconds": 30,
+        "trim_end_seconds": 30
+      },
+      "strict_threshold_recommendation_warnings": null,
+      "display_label": "Baseline SIMD (CPU + RAM/VRAM)"
+    },
+    {
+      "id": "segment_3",
+      "name": "Combined",
+      "duration_seconds": 4800,
+      "enabled": true,
+      "modules": {
+        "storage_thermal": {
+          "enabled": true,
+          "access_mode": "shared_readonly_opt_in",
+          "budget_mode": "automatic",
+          "monitoring": "required",
+          "selection": "all_internal",
+          "intensity_percent": 50,
+          "system_intensity_percent": 25
+        },
+        "cpu": {
+          "enabled": true,
+          "mode": "normal",
+          "load": "steady",
+          "instruction_set": "auto",
+          "instruction_intent": "high_throughput_vector",
+          "threads": "all",
+          "priority": "high",
+          "dataset": "large"
+        },
+        "memory": {
+          "enabled": true,
+          "allocation_percent": 90,
+          "instruction_set": "auto",
+          "priority": "normal",
+          "threads": "all"
+        },
+        "gpu_3d": {
+          "enabled": false,
+          "mode": "steady",
+          "intensity": "extreme",
+          "gpus": "all",
+          "allocation_percent": 0,
+          "priority": "normal",
+          "backend_preference": "auto",
+          "compute_variant": "stress_hash"
+        },
+        "vram": {
+          "enabled": false,
+          "allocation_percent": 80,
+          "gpus": "all",
+          "priority": "normal",
+          "backend_preference": "auto"
+        }
+      },
+      "normalization": {
+        "trim_start_seconds": 30,
+        "trim_end_seconds": 30
+      },
+      "strict_threshold_recommendation_warnings": null,
+      "display_label": "High-Throughput SIMD (CPU + RAM)"
+    },
+    {
+      "id": "segment_4",
+      "name": "Combined",
+      "duration_seconds": 4800,
+      "enabled": true,
+      "modules": {
+        "storage_thermal": {
+          "enabled": true,
+          "access_mode": "shared_readonly_opt_in",
+          "budget_mode": "automatic",
+          "monitoring": "required",
+          "selection": "all_internal",
+          "intensity_percent": 50,
+          "system_intensity_percent": 25
+        },
+        "cpu": {
+          "enabled": false,
+          "mode": "normal",
+          "load": "steady",
+          "instruction_set": "auto",
+          "threads": "all",
+          "priority": "normal",
+          "dataset": "large"
+        },
+        "memory": {
+          "enabled": false,
+          "allocation_percent": 80,
+          "instruction_set": "auto",
+          "priority": "normal",
+          "threads": "all"
+        },
+        "gpu_3d": {
+          "enabled": true,
+          "mode": "steady",
+          "intensity": "extreme",
+          "gpus": "all",
+          "allocation_percent": 0,
+          "priority": "normal",
+          "backend_preference": "auto",
+          "compute_variant": "stress_hash"
+        },
+        "vram": {
+          "enabled": true,
+          "allocation_percent": 80,
+          "gpus": "all",
+          "priority": "normal",
+          "backend_preference": "auto"
+        }
+      },
+      "normalization": {
+        "trim_start_seconds": 30,
+        "trim_end_seconds": 30
+      },
+      "strict_threshold_recommendation_warnings": null,
+      "display_label": "GPU (3D + VRAM)"
+    },
+    {
+      "id": "segment_5",
+      "name": "Combined",
+      "duration_seconds": 4800,
+      "enabled": true,
+      "modules": {
+        "storage_thermal": {
+          "enabled": true,
+          "access_mode": "shared_readonly_opt_in",
+          "budget_mode": "automatic",
+          "monitoring": "required",
+          "selection": "all_internal",
+          "intensity_percent": 50,
+          "system_intensity_percent": 25
+        },
+        "cpu": {
+          "enabled": true,
+          "mode": "extreme",
+          "load": "steady",
+          "power_auto": true,
+          "instruction_set": "auto",
+          "threads": "all",
+          "priority": "high",
+          "dataset": "large"
+        },
+        "memory": {
+          "enabled": false,
+          "allocation_percent": 80,
+          "instruction_set": "auto",
+          "priority": "normal",
+          "threads": "all"
+        },
+        "gpu_3d": {
+          "enabled": true,
+          "mode": "steady",
+          "intensity": "extreme",
+          "gpus": "all",
+          "allocation_percent": 0,
+          "priority": "high",
+          "backend_preference": "auto",
+          "compute_variant": "stress_hash"
+        },
+        "vram": {
+          "enabled": false,
+          "allocation_percent": 80,
+          "gpus": "all",
+          "priority": "normal",
+          "backend_preference": "auto"
+        }
+      },
+      "normalization": {
+        "trim_start_seconds": 30,
+        "trim_end_seconds": 30
+      },
+      "strict_threshold_recommendation_warnings": null,
+      "display_label": "Power (CPU + GPU)"
+    },
+    {
+      "id": "segment_6",
+      "name": "Combined",
+      "duration_seconds": 4800,
+      "enabled": true,
+      "modules": {
+        "storage_thermal": {
+          "enabled": true,
+          "access_mode": "shared_readonly_opt_in",
+          "budget_mode": "automatic",
+          "monitoring": "required",
+          "selection": "all_internal",
+          "intensity_percent": 50,
+          "system_intensity_percent": 25
+        },
+        "cpu": {
+          "enabled": true,
+          "mode": "normal",
+          "load": "steady",
+          "instruction_set": "auto",
+          "instruction_intent": "baseline_vector",
+          "threads": "all",
+          "priority": "normal",
+          "dataset": "large"
+        },
+        "memory": {
+          "enabled": true,
+          "allocation_percent": 90,
+          "instruction_set": "auto",
+          "priority": "normal",
+          "threads": "all"
+        },
+        "gpu_3d": {
+          "enabled": false,
+          "mode": "steady",
+          "intensity": "extreme",
+          "gpus": "all",
+          "allocation_percent": 0,
+          "priority": "normal",
+          "backend_preference": "auto",
+          "compute_variant": "stress_hash"
+        },
+        "vram": {
+          "enabled": true,
+          "allocation_percent": 80,
+          "gpus": "all",
+          "priority": "high",
+          "backend_preference": "auto"
+        }
+      },
+      "normalization": {
+        "trim_start_seconds": 30,
+        "trim_end_seconds": 30
+      },
+      "strict_threshold_recommendation_warnings": null,
+      "display_label": "Baseline SIMD (CPU + RAM/VRAM)"
+    },
+    {
+      "id": "segment_7",
+      "name": "Combined",
+      "duration_seconds": 4800,
+      "enabled": true,
+      "modules": {
+        "storage_thermal": {
+          "enabled": true,
+          "access_mode": "shared_readonly_opt_in",
+          "budget_mode": "automatic",
+          "monitoring": "required",
+          "selection": "all_internal",
+          "intensity_percent": 50,
+          "system_intensity_percent": 25
+        },
+        "cpu": {
+          "enabled": true,
+          "mode": "normal",
+          "load": "steady",
+          "instruction_set": "auto",
+          "instruction_intent": "high_throughput_vector",
+          "threads": "all",
+          "priority": "high",
+          "dataset": "large"
+        },
+        "memory": {
+          "enabled": true,
+          "allocation_percent": 90,
+          "instruction_set": "auto",
+          "priority": "normal",
+          "threads": "all"
+        },
+        "gpu_3d": {
+          "enabled": false,
+          "mode": "steady",
+          "intensity": "extreme",
+          "gpus": "all",
+          "allocation_percent": 0,
+          "priority": "normal",
+          "backend_preference": "auto",
+          "compute_variant": "stress_hash"
+        },
+        "vram": {
+          "enabled": false,
+          "allocation_percent": 80,
+          "gpus": "all",
+          "priority": "normal",
+          "backend_preference": "auto"
+        }
+      },
+      "normalization": {
+        "trim_start_seconds": 30,
+        "trim_end_seconds": 30
+      },
+      "strict_threshold_recommendation_warnings": null,
+      "display_label": "High-Throughput SIMD (CPU + RAM)"
+    },
+    {
+      "id": "segment_8",
+      "name": "Combined",
+      "duration_seconds": 4800,
+      "enabled": true,
+      "modules": {
+        "storage_thermal": {
+          "enabled": true,
+          "access_mode": "shared_readonly_opt_in",
+          "budget_mode": "automatic",
+          "monitoring": "required",
+          "selection": "all_internal",
+          "intensity_percent": 50,
+          "system_intensity_percent": 25
+        },
+        "cpu": {
+          "enabled": false,
+          "mode": "normal",
+          "load": "steady",
+          "instruction_set": "auto",
+          "threads": "all",
+          "priority": "normal",
+          "dataset": "large"
+        },
+        "memory": {
+          "enabled": false,
+          "allocation_percent": 80,
+          "instruction_set": "auto",
+          "priority": "normal",
+          "threads": "all"
+        },
+        "gpu_3d": {
+          "enabled": true,
+          "mode": "steady",
+          "intensity": "extreme",
+          "gpus": "all",
+          "allocation_percent": 0,
+          "priority": "normal",
+          "backend_preference": "auto",
+          "compute_variant": "stress_hash"
+        },
+        "vram": {
+          "enabled": true,
+          "allocation_percent": 80,
+          "gpus": "all",
+          "priority": "normal",
+          "backend_preference": "auto"
+        }
+      },
+      "normalization": {
+        "trim_start_seconds": 30,
+        "trim_end_seconds": 30
+      },
+      "strict_threshold_recommendation_warnings": null,
+      "display_label": "GPU (3D + VRAM)"
+    },
+    {
+      "id": "segment_9",
+      "name": "Combined",
+      "duration_seconds": 4800,
+      "enabled": true,
+      "modules": {
+        "storage_thermal": {
+          "enabled": true,
+          "access_mode": "shared_readonly_opt_in",
+          "budget_mode": "automatic",
+          "monitoring": "required",
+          "selection": "all_internal",
+          "intensity_percent": 50,
+          "system_intensity_percent": 25
+        },
+        "cpu": {
+          "enabled": true,
+          "mode": "extreme",
+          "load": "steady",
+          "power_auto": true,
+          "instruction_set": "auto",
+          "threads": "all",
+          "priority": "high",
+          "dataset": "large"
+        },
+        "memory": {
+          "enabled": false,
+          "allocation_percent": 80,
+          "instruction_set": "auto",
+          "priority": "normal",
+          "threads": "all"
+        },
+        "gpu_3d": {
+          "enabled": true,
+          "mode": "steady",
+          "intensity": "extreme",
+          "gpus": "all",
+          "allocation_percent": 0,
+          "priority": "high",
+          "backend_preference": "auto",
+          "compute_variant": "stress_hash"
+        },
+        "vram": {
+          "enabled": false,
+          "allocation_percent": 80,
+          "gpus": "all",
+          "priority": "normal",
+          "backend_preference": "auto"
+        }
+      },
+      "normalization": {
+        "trim_start_seconds": 30,
+        "trim_end_seconds": 30
+      },
+      "strict_threshold_recommendation_warnings": null,
+      "display_label": "Power (CPU + GPU)"
+    },
+    {
+      "id": "segment_10",
+      "name": "Combined",
+      "duration_seconds": 4800,
+      "enabled": true,
+      "modules": {
+        "storage_thermal": {
+          "enabled": true,
+          "access_mode": "shared_readonly_opt_in",
+          "budget_mode": "automatic",
+          "monitoring": "required",
+          "selection": "all_internal",
+          "intensity_percent": 50,
+          "system_intensity_percent": 25
+        },
+        "cpu": {
+          "enabled": true,
+          "mode": "normal",
+          "load": "steady",
+          "instruction_set": "auto",
+          "instruction_intent": "baseline_vector",
+          "threads": "all",
+          "priority": "normal",
+          "dataset": "large"
+        },
+        "memory": {
+          "enabled": true,
+          "allocation_percent": 90,
+          "instruction_set": "auto",
+          "priority": "normal",
+          "threads": "all"
+        },
+        "gpu_3d": {
+          "enabled": false,
+          "mode": "steady",
+          "intensity": "extreme",
+          "gpus": "all",
+          "allocation_percent": 0,
+          "priority": "normal",
+          "backend_preference": "auto",
+          "compute_variant": "stress_hash"
+        },
+        "vram": {
+          "enabled": true,
+          "allocation_percent": 80,
+          "gpus": "all",
+          "priority": "high",
+          "backend_preference": "auto"
+        }
+      },
+      "normalization": {
+        "trim_start_seconds": 30,
+        "trim_end_seconds": 30
+      },
+      "strict_threshold_recommendation_warnings": null,
+      "display_label": "Baseline SIMD (CPU + RAM/VRAM)"
+    },
+    {
+      "id": "segment_11",
+      "name": "Combined",
+      "duration_seconds": 4800,
+      "enabled": true,
+      "modules": {
+        "storage_thermal": {
+          "enabled": true,
+          "access_mode": "shared_readonly_opt_in",
+          "budget_mode": "automatic",
+          "monitoring": "required",
+          "selection": "all_internal",
+          "intensity_percent": 50,
+          "system_intensity_percent": 25
+        },
+        "cpu": {
+          "enabled": true,
+          "mode": "normal",
+          "load": "steady",
+          "instruction_set": "auto",
+          "instruction_intent": "high_throughput_vector",
+          "threads": "all",
+          "priority": "high",
+          "dataset": "large"
+        },
+        "memory": {
+          "enabled": true,
+          "allocation_percent": 90,
+          "instruction_set": "auto",
+          "priority": "normal",
+          "threads": "all"
+        },
+        "gpu_3d": {
+          "enabled": false,
+          "mode": "steady",
+          "intensity": "extreme",
+          "gpus": "all",
+          "allocation_percent": 0,
+          "priority": "normal",
+          "backend_preference": "auto",
+          "compute_variant": "stress_hash"
+        },
+        "vram": {
+          "enabled": false,
+          "allocation_percent": 80,
+          "gpus": "all",
+          "priority": "normal",
+          "backend_preference": "auto"
+        }
+      },
+      "normalization": {
+        "trim_start_seconds": 30,
+        "trim_end_seconds": 30
+      },
+      "strict_threshold_recommendation_warnings": null,
+      "display_label": "High-Throughput SIMD (CPU + RAM)"
+    },
+    {
+      "id": "segment_12",
+      "name": "Combined",
+      "duration_seconds": 4800,
+      "enabled": true,
+      "modules": {
+        "storage_thermal": {
+          "enabled": true,
+          "access_mode": "shared_readonly_opt_in",
+          "budget_mode": "automatic",
+          "monitoring": "required",
+          "selection": "all_internal",
+          "intensity_percent": 50,
+          "system_intensity_percent": 25
+        },
+        "cpu": {
+          "enabled": false,
+          "mode": "normal",
+          "load": "steady",
+          "instruction_set": "auto",
+          "threads": "all",
+          "priority": "normal",
+          "dataset": "large"
+        },
+        "memory": {
+          "enabled": false,
+          "allocation_percent": 80,
+          "instruction_set": "auto",
+          "priority": "normal",
+          "threads": "all"
+        },
+        "gpu_3d": {
+          "enabled": true,
+          "mode": "steady",
+          "intensity": "extreme",
+          "gpus": "all",
+          "allocation_percent": 0,
+          "priority": "normal",
+          "backend_preference": "auto",
+          "compute_variant": "stress_hash"
+        },
+        "vram": {
+          "enabled": true,
+          "allocation_percent": 80,
+          "gpus": "all",
+          "priority": "normal",
+          "backend_preference": "auto"
+        }
+      },
+      "normalization": {
+        "trim_start_seconds": 30,
+        "trim_end_seconds": 30
+      },
+      "strict_threshold_recommendation_warnings": null,
+      "display_label": "GPU (3D + VRAM)"
+    }
+  ]
+}

@@ -146,8 +146,8 @@ The normal screen contains:
 
 Profiles without an access setting retain the legacy `exclusive` default:
 inactive physical SATA/SAS HDDs only, excluding mounted drives, SSDs and NVMe.
-The seven designated production profiles explicitly request shared read-only
-access, automatic aggregate budgets and required monitoring in all 41 stages.
+The eight designated production profiles explicitly request shared read-only
+access, automatic aggregate budgets and required monitoring in all 53 stages.
 They retain automatic internal data selection, 50% data intensity and 25%
 system intensity. The guided On action explicitly
 selects `shared_readonly_opt_in`, supporting qualified internal data HDD/SSD/NVMe,

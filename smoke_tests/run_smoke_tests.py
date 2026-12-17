@@ -23313,6 +23313,7 @@ def test_cpu_instruction_intent_resolution_and_profile_conversion() -> None:
         "PL Validation 4hr.json": ["power_auto", "baseline_vector", "high_throughput_vector"],
         "PL Validation 6hr.json": ["power_auto", "baseline_vector", "high_throughput_vector"],
         "PL Validation 12hr.json": ["power_auto", "baseline_vector", "high_throughput_vector"] * 2,
+        "PL Validation 16hr.json": ["power_auto", "baseline_vector", "high_throughput_vector"] * 3,
         "PL Validation 24hr.json": ["power_auto", "baseline_vector", "high_throughput_vector"] * 4,
         "QA System Test Short v2.json": ["power_auto", "baseline_vector", "high_throughput_vector"],
         "Quick Test.json": ["power_auto", "baseline_vector", "highest_verified_vector"],

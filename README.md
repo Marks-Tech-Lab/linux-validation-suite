@@ -265,8 +265,10 @@ prerequisites above, users need no separate fio install for Thermal Assist.
 In setup, **Check system readiness** shows Thermal Assist prerequisites.
 
 Thermal Assist is auxiliary and non-gating for CPU/GPU/RAM verdicts. Qualified
-internal data drives use shared read-only access. The seven production profiles
-enable automatic budgets and required monitoring. At 50%, the provisional
+internal data drives use shared read-only access. Eight production profiles
+enable automatic budgets and required monitoring. **PL Validation 16hr** repeats
+the four-stage production sequence three times with 80-minute stages, for 16 hours
+of configured workload. At 50%, the provisional
 64 KiB/QD1 data-drive settings are 40 IOPS for HDDs, 1,024 IOPS for SATA/SAS
 SSDs, and 2,048 IOPS for NVMe SSDs. System-drive rates retain their
 conservative policy. In Stage Overrides, one

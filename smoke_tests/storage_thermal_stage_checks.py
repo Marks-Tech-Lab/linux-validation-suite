@@ -31,7 +31,8 @@ prepare_owned_launch(_LAUNCH_FIXTURE.name)
 
 ROOT=Path(__file__).resolve().parents[1]
 PROFILES={'PL Validation.json':4,'PL Validation 4hr.json':4,'PL Validation 6hr.json':4,
-          'PL Validation 12hr.json':8,'PL Validation 24hr.json':16,'QA System Test Short v2.json':4,'Power Test 5hr.json':1}
+          'PL Validation 12hr.json':8,'PL Validation 16hr.json':12,'PL Validation 24hr.json':16,
+          'QA System Test Short v2.json':4,'Power Test 5hr.json':1}
 
 
 def stage():
@@ -323,12 +324,20 @@ def run_thermal_stage_safety_propagation_checks():
 
 
 def run_thermal_stage_profile_inventory_checks():
+    from Modules.lvs_run_timing import RunTimingController
     from Modules.lvs_storage_thermal import MODERATE_POLICY, pilot_rate
 
+    loader = ProfileLoader(ROOT/'profiles')
     total=0
     for name,count in PROFILES.items():
         path=ROOT/'profiles'/name;current=json.loads(path.read_text())
-        before=json.loads(subprocess.check_output(['git','show','75c7ce439e26720a8aec9a73923248901fe42ea2:profiles/'+name]))
+        baseline_name = 'PL Validation 24hr.json' if name == 'PL Validation 16hr.json' else name
+        before=json.loads(subprocess.check_output(['git','show','75c7ce439e26720a8aec9a73923248901fe42ea2:profiles/'+baseline_name], cwd=ROOT))
+        if name == 'PL Validation 16hr.json':
+            before['profile_name'] = path.stem
+            before['stages'] = before['stages'][:12]
+            for stage in before['stages']:
+                stage['duration_seconds'] = 4800
         assert len(current['stages'])==count
         stripped=deepcopy(current)
         for s in stripped['stages']:
@@ -337,13 +346,24 @@ def run_thermal_stage_profile_inventory_checks():
                                  access_mode='shared_readonly_opt_in',budget_mode='automatic',monitoring='required')
             total+=1
         assert stripped==before,(name,'existing profile configuration changed')
-        loader=ProfileLoader(ROOT/'profiles');profile=loader.load_profile(path)
-        assert not ProfileValidator().validate(profile,loader.load_segment_labels(path,profile))['errors']
+        profile=loader.load_profile(path)
+        labels = loader.load_segment_labels(path, profile)
+        assert not ProfileValidator().validate(profile, labels)['errors']
+        if name == 'PL Validation 16hr.json':
+            expected = json.loads(path.with_name(baseline_name).read_text())
+            expected['profile_name'] = path.stem
+            expected['stages'] = expected['stages'][:count]
+            for stage in expected['stages']:
+                stage['duration_seconds'] = 4800
+            assert current == expected, '16-hour profile must preserve the 24-hour configuration'
+            timing = RunTimingController(0)
+            timing.configure(profile, labels)
+            assert timing.snapshot(0).estimated_run_remaining_seconds == 57600
         for stage in profile.stages:
             config = stage_config(stage)
             assert config.duration_seconds == stage.duration_seconds and config.policy == MODERATE_POLICY
             assert [pilot_rate(config, 'fixture', media)['effective_iops'] for media in ('hdd', 'ssd', 'nvme')] == [40, 1024, 2048]
-    assert total==41
+    assert total==53
 
 
 def _run_primary_with_aux(payload, fault=None, emergency=None, session_factory=None, real_clock=False, cancel_check=None, telemetry_interval=1):

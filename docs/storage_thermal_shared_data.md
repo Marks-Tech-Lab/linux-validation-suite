@@ -1,6 +1,6 @@
 # Shared read-only Thermal Assist for internal drives
 
-Seven production profiles use shared read-only Thermal Assist across 41 stages.
+Eight production profiles use shared read-only Thermal Assist across 53 stages.
 They select eligible internal data drives automatically and allow explicit
 run-local system-drive authorization. Other profiles keep their configured
 access provider. The legacy exclusive inactive-HDD path retains its mutation stops.

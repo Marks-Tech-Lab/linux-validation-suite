@@ -83,7 +83,7 @@ expires within the bounded session and is never stored in a saved profile.
 Changed unmonitored scope cannot inherit a short or previous approval. No measured
 thermal margin or heating claim accompanies unmonitored activity.
 
-All seven standard profiles retain required monitoring by default. Active boot/
+All eight standard profiles retain required monitoring by default. Active boot/
 system drives remain visible with 25% intent but blocked. This is a temporary
 backend-proof boundary: a separately validated active boot-drive read-only path
 is the first priority of Stage 2B-4, followed by other active-storage proofs. No
@@ -298,7 +298,7 @@ The summary's ERROR/STOPPED outcomes do not change the primary report Result or
 run-progress verdict. Successful reads never establish storage integrity, heating
 effectiveness or maximum-power superiority.
 
-Exactly seven active profiles request the module in **41 stages**:
+Eight standard production profiles request the module in **53 stages**:
 
 | Profile | Stages |
 | --- | ---: |
@@ -306,14 +306,15 @@ Exactly seven active profiles request the module in **41 stages**:
 | PL Validation 4hr | 4 |
 | PL Validation 6hr | 4 |
 | PL Validation 12hr | 8 |
+| PL Validation 16hr | 12 |
 | PL Validation 24hr | 16 |
 | QA System Test Short v2 | 4 |
 | Power Test 5hr | 1 |
 
-All pre-existing profile fields remain unchanged. Regression comparison strips
-only the intentional `storage_thermal` additions and compares each complete
-profile with commit `75c7ce439e26720a8aec9a73923248901fe42ea2`. No archived profile
-or historical result is edited.
+The 16-hour schedule inherits the first 12 stages of the 24-hour profile with
+80 minutes per stage. Regression coverage compares original profile fields with
+commit `75c7ce439e26720a8aec9a73923248901fe42ea2` and checks the 16-hour variant
+against the same 24-hour baseline with the new name, stage count, and durations.
 
 ## Scalability and physical acceptance boundary
 
