@@ -202,9 +202,10 @@ def device_completion_errors(row,configuration,plan):
     from .lvs_storage_thermal import result_successful,device_timing_errors
     if not result_successful(row):return ['Device lacks strict successful terminal evidence: '+str(row.get('device_id') if isinstance(row,dict) else '?')]
     errors=[]
-    expected={r['device_id']:r.get('identity') for r in plan.get('devices') or []}
-    if row['identity']!=expected.get(row['device_id']):errors.append('Device identity conflicts with readiness: '+row['device_id'])
-    planned=next((r for r in plan.get('devices',[]) if r.get('device_id')==row['device_id']),{})
+    matches = [r for r in plan.get('devices') or [] if r.get('device_id') == row['device_id']]
+    if len(matches) != 1 or row['identity'] != matches[0].get('identity'):
+        return ['Device identity conflicts with readiness: '+row['device_id']]
+    planned = matches[0]
     errors.extend(_rate_errors(row,configuration,planned,plan))
     errors.extend(device_timing_errors(row,(configuration or {}).get('duration_seconds')))
     if type(row.get('configured_duration_seconds')) is not int or row.get('configured_duration_seconds') != (configuration or {}).get('duration_seconds'):
@@ -227,13 +228,36 @@ def device_completion_errors(row,configuration,plan):
     return errors
 
 
+def _identity_list(value):
+    return (isinstance(value, list) and all(isinstance(item, str) and item.strip() for item in value)
+            and len(set(value)) == len(value))
+
+
+def _readiness_identity_errors(plan, executed):
+    from .lvs_storage_thermal import ambiguous_execution_identities
+    inventory = plan.get('devices') or []
+    if not isinstance(inventory, list) or any(
+            not isinstance(row, dict) or not isinstance(row.get('device_id'), str) or not row['device_id'].strip()
+            for row in inventory):
+        return ['Malformed readiness device evidence']
+    commands = plan.get('commands', [])
+    runnable = plan.get('runnable_devices', [])
+    if not isinstance(commands, list) or any(not isinstance(command, dict) for command in commands):
+        return ['Malformed readiness commands']
+    command_ids = [command.get('device_id') for command in commands]
+    if not _identity_list(command_ids) or not _identity_list(runnable):
+        return ['Readiness commands and runnable targets must contain distinct stable device identities']
+    conflicts = ambiguous_execution_identities(((row['device_id'], row.get('state')) for row in inventory),
+                                               (*executed, *command_ids, *runnable))
+    return ['Ambiguous physical target in execution evidence: ' + ', '.join(sorted(conflicts))] if conflicts else []
+
+
 def successful_terminal_errors(payload, readiness=None):
     """Reconcile aggregate success against the authoritative device contract.
 
     This validates evidence, never changes underlying observations or primary
     verdicts. Blocked/nonselected and zero-rate rows need no execution record.
     """
-    from .lvs_storage_thermal import result_successful
     if payload.get('verdict') not in ('PASS','WARN'): return []
     errors=[]
     configured=(payload.get('configuration') or {}).get('duration_seconds')
@@ -246,8 +270,7 @@ def successful_terminal_errors(payload, readiness=None):
     if not isinstance(rows,list) or not rows:
         return errors+['Aggregate success lacks executed device records']
     def ids(value, label):
-        if (not isinstance(value,list) or any(not isinstance(v,str) or not v for v in value)
-                or len(set(value))!=len(value)):
+        if not _identity_list(value):
             errors.append(label+' must contain distinct stable device identities');return set()
         return set(value)
     executed=ids(payload.get('executed_devices'),'executed_devices')
@@ -258,9 +281,9 @@ def successful_terminal_errors(payload, readiness=None):
     if not executed<=requested:errors.append('Executed devices were not requested')
     plan=readiness if readiness is not None else payload.get('stage_readiness') or payload.get('readiness') or {}
     planned=plan.get('devices') or []
-    if not isinstance(planned,list) or any(not isinstance(r,dict) for r in planned):
-        return errors+['Malformed readiness device evidence']
-    ids([r.get('device_id') for r in planned],'readiness devices')
+    identity_errors = _readiness_identity_errors(plan, executed | records)
+    if identity_errors:
+        return errors + identity_errors
     selected={r.get('device_id') for r in planned if r.get('selected')}
     eligible={r.get('device_id') for r in planned if r.get('selected') and r.get('state') in ('ready','running','completed')}
     if requested!=selected:errors.append('Requested identities conflict with selected readiness coverage')
@@ -300,7 +323,8 @@ def ownership_errors(payload, context=None, expected=None):
     if any(type(pid) is not int or pid<1 for pid in pids) or len(set(pids))!=len(pids):errors.append('Missing or duplicate native worker identity')
     devices=payload.get('devices') or []
     committed=[w for w in workers if w.get('io_admission')=='committed']
-    if {w.get('pid') for w in committed}!={d.get('pid') for d in devices}:errors.append('Worker identities do not reconcile with device records')
+    if len(committed) != len(devices) or {w.get('pid') for w in committed}!={d.get('pid') for d in devices}:
+        errors.append('Worker identities do not reconcile with device records')
     for w in workers:
         if w.get('launch_failed'):errors.append('Native bootstrap launch failed')
         if w.get('io_admission')!='committed':errors.append('Uncommitted native bootstrap cannot establish successful execution')
@@ -342,6 +366,13 @@ def validate_terminal(payload, readiness=None, context=None, observation=None):
     errors+=successful_terminal_errors(payload,readiness)
     source=(readiness.get('source_provenance') or {}).get('source') or {}
     success=payload.get('verdict') in ('PASS','WARN') or any(d.get('state')=='completed' for d in payload.get('devices',[]))
+    if payload.get('verdict') not in ('PASS','WARN') and execution_facts(payload):
+        executed = payload.get('executed_devices', [])
+        recorded = [d.get('device_id') for d in payload.get('devices', [])]
+        if not _identity_list(executed) or not _identity_list(recorded):
+            errors.append('Executed and recorded devices must contain distinct stable device identities')
+        else:
+            errors += _readiness_identity_errors(readiness, executed + recorded)
     if success:errors.extend(_source_errors(readiness.get('source_provenance'),None,'Readiness',required=True))
     errors.extend(_source_errors(payload.get('source_provenance'),source,'Root initial',required=success))
     # V1 derived auxiliary records can omit the redundant endpoint. Its presence
@@ -431,15 +462,19 @@ def normalize(payload, *, requested=None, readiness=None):
     plan = result.get('stage_readiness') or result.get('readiness') or {}
     rows = plan.get('devices') or []
     executed = {d['device_id']:d for d in result.get('devices',[]) if d.get('device_id')}
+    claimed = list(result.get('executed_devices') or [])
     result['coverage'] = dict(
-        discovered=[d['device_id'] for d in rows],
-        selected=[d['device_id'] for d in rows if d.get('selected')],
-        eligible=[d['device_id'] for d in rows if d.get('state') in ('ready','running','completed')],
-        exercised=list(result.get('executed_devices') or []),
-        excluded=[dict(device_id=d['device_id'], reasons=d.get('reasons',[]), state=d.get('state'))
+        discovered=list(dict.fromkeys(d['device_id'] for d in rows)),
+        selected=list(dict.fromkeys(d['device_id'] for d in rows if d.get('selected'))),
+        eligible=list(dict.fromkeys(d['device_id'] for d in rows
+                                    if d.get('selected') and d.get('state') in ('ready','running','completed'))),
+        exercised=claimed,
+        excluded=[dict(device_id=d['device_id'], path=(d.get('identity') or {}).get('path'),
+                       reasons=d.get('reasons',[]), state=d.get('state'))
                   for d in rows if not d.get('selected') or d.get('state') in ('blocked','skipped')])
-    if result.get('session_errors'):
-        result['coverage']['claimed_exercised']=result['coverage']['exercised']
+    rejected = result.get('session_errors') or result.get('evidence_errors')
+    if rejected and claimed:
+        result['coverage']['claimed_exercised']=claimed
         result['coverage']['exercised']=[]
     result['drive_outcomes'] = []
     for identity in dict.fromkeys([d['device_id'] for d in rows]+list(executed)):
@@ -449,7 +484,7 @@ def normalize(payload, *, requested=None, readiness=None):
             drive_result=dict(devices=[drive],executed_devices=[identity],verdict='PASS' if drive.get('state')=='completed' else 'INCOMPLETE')
             if (drive.get('access_mode','exclusive')!='exclusive' or drive.get('temperature_status')!='monitored' or drive.get('temperature_warning')) and drive_result['verdict']=='PASS':drive_result['verdict']='WARN'
             device_errors=device_completion_errors(drive,result.get('configuration'),plan) if drive.get('state')=='completed' else []
-            outcome='ERROR' if result.get('session_errors') or device_errors else _outcome(drive_result, True, device=True)
+            outcome='ERROR' if rejected or device_errors else _outcome(drive_result, True, device=True)
         else:outcome='NOT_RUN';device_errors=[]
         result['drive_outcomes'].append(dict(device_id=identity,auxiliary_outcome=outcome,
             selected=bool(row.get('selected')), reasons=row.get('reasons',[]),evidence_errors=device_errors,

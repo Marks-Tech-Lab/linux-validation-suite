@@ -1,6 +1,7 @@
 """Standalone guarded duration supervisor; no profile or CPU/GPU stage integration."""
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import asdict, replace
 from datetime import datetime, timezone
 import hashlib
@@ -491,7 +492,10 @@ class ThermalRunner:
                     # One shared snapshot for all identities, not N discovery processes.
                     current=None
                     if now>=next_identity:
-                        current={r['device_id']:r for r in self.discover(config)};next_identity=now+5
+                        current = defaultdict(list)
+                        for entry in self.discover(config):
+                            current[entry['device_id']].append(entry)
+                        next_identity=now+5
                     capacity=self.budget()
                     if capacity['memory_budget']<=0:
                         emergency=True;stop_all=True
@@ -506,7 +510,11 @@ class ThermalRunner:
                             job['temperature_monitoring_lost'] = not temperature_complete(reading)
                             stop(job, fault, True)
                         self._record_temperature(job, reading)
-                        refreshed = current.get(row['device_id'], {}) if current is not None else None
+                        if current is None:
+                            refreshed = None
+                        else:
+                            matches = current.get(row['device_id'], ())
+                            refreshed = matches[0] if len(matches) == 1 else {}
                         if refreshed is not None and (not refreshed.get('eligible') or any(
                                 refreshed.get(key) != row.get(key) for key in ('identity', 'holder_proofs', 'storage_ownership'))):
                             stop(job,'device identity/topology changed',True);emergency=True;stop_all=True

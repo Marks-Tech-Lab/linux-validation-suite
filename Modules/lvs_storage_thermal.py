@@ -209,6 +209,17 @@ class ThermalDevice:
                 raise ValueError('system-drive execution has no approved backend')
 
 
+def ambiguous_execution_identities(inventory, referenced_ids=()):
+    """Conflicting endpoints can remain in inventory only outside execution."""
+    counts = Counter()
+    execution_ids = set(referenced_ids)
+    for device_id, state in inventory:
+        counts[device_id] += 1
+        if state not in ('blocked', 'discovered'):
+            execution_ids.add(device_id)
+    return {device_id for device_id in execution_ids if counts[device_id] > 1}
+
+
 def readiness(config: ThermalConfig, devices: list[ThermalDevice], backend: dict,
               *, source_provenance: dict | None = None, hardware_identity: dict | None = None,
               launch_implemented: bool = False, commands: list | None = None) -> dict:
@@ -219,10 +230,8 @@ def readiness(config: ThermalConfig, devices: list[ThermalDevice], backend: dict
     runnable = [d.device_id for d in devices if d.selected and d.state == 'ready']
     blocked = list(dict.fromkeys(d.device_id for d in devices if d.selected and d.state == 'blocked'))
     # Keep all conflicting inventory endpoints for diagnostics, outside execution.
-    repeated_ids = {device_id for device_id, count in Counter(d.device_id for d in devices).items() if count > 1}
-    executable_ids = {d.device_id for d in devices if d.state not in ('blocked', 'discovered')}
     command_ids = [command['device_id'] for command in commands or []]
-    if (repeated_ids & executable_ids or repeated_ids.intersection(command_ids)
+    if (ambiguous_execution_identities(((d.device_id, d.state) for d in devices), command_ids)
             or len(set(command_ids)) != len(command_ids)):
         raise ValueError('ambiguous physical target in execution plan')
     ok = bool(runnable) and not blocked and backend.get('status') == 'available'

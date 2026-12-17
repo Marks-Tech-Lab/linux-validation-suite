@@ -96,7 +96,8 @@ class SummaryTextBuilder:
                 thermal = segment.get("StorageThermal") if isinstance(segment, dict) else None
                 if thermal:
                     status = activity_status(activity_projection(thermal))
-                    exercised = len(thermal.get("executed_devices", []))
+                    coverage = thermal.get("coverage") or {}
+                    exercised = len(coverage.get("exercised", thermal.get("executed_devices", [])))
                     auxiliary_lines.append(
                         f"Storage Thermal Assist {segment.get('Label', '-')}: {status}. "
                         f"Exercised drives: {exercised}."

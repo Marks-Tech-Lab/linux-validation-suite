@@ -129,7 +129,8 @@ def inspect_stage(runner, config):
             result['reasons']=list(result.get('reasons') or [])+[reason]
             for row in result.get('devices',[])+result.get('targets',[]):
                 if row.get('state')=='ready':row.update(state='blocked',reasons=list(row.get('reasons') or [])+[reason])
-            result['blocked_devices']=[r['device_id'] for r in result.get('devices',[]) if r.get('selected') and r.get('state')=='blocked']
+            result['blocked_devices'] = list(dict.fromkeys(
+                r['device_id'] for r in result.get('devices', []) if r.get('selected') and r.get('state') == 'blocked'))
             result['eligibility_status']='BLOCKED'
     return result
 

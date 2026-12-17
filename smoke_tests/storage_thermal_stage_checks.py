@@ -644,6 +644,93 @@ def run_thermal_stage_auxiliary_reporting_checks():
     assert disabled['auxiliary_outcome']=='NOT_RUN' and not disabled['requested']
 
 
+def run_thermal_excluded_identity_completion_checks():
+    from Modules.lvs_storage_thermal_reporting import activity_projection
+    from Modules.lvs_storage_thermal_results import evidence_run, normalize, register_stage, summarize_run, validate_terminal
+
+    terminal = _auxiliary_cases()['COMPLETED_WITH_WARNINGS']
+    template = terminal['devices'][0]
+    plan = terminal['readiness']
+    terminal['configuration'] = dict(terminal['configuration'], access_mode='shared_readonly_opt_in', duration_seconds=584)
+    plan['configuration'] = dict(terminal['configuration'], duration_seconds=600)
+    terminal['stage_window_shortened'] = True
+    drives = []
+    inventory = []
+    workers = []
+    for index in range(4):
+        identity = {'path': f'/dev/sd{"abcd"[index]}', 'major': 8, 'minor': index * 16}
+        device_id = f'wwn:internal-{index}'
+        pid = 12345 + index
+        started = 106 + index
+        drive = dict(template, device_id=device_id, identity=identity, pid=pid,
+                     access_mode='shared_readonly_opt_in', started_monotonic=started, ended_monotonic=started + 584.1,
+                     configured_duration_seconds=584, fio_activity=dict(active_seconds=584),
+                     guard_evidence=dict(template['guard_evidence'], pid=pid),
+                     read_ios=8760, read_bytes=8760 * 65536, temperature_start_c=40, temperature_end_c=42,
+                     temperature_peak_c=42, temperature_sources=['smartctl'])
+        drives.append(drive)
+        inventory.append(dict(device_id=device_id, identity=identity, selected=True, state='ready', rate=drive['effective_rate']))
+        workers.append(dict(pid=pid, phase='committed', io_admission='committed', group_ready=True,
+                            descriptor_offered=True, cleanup_confirmed=True, reaped=True, exit_code=0,
+                            committed_monotonic_ns=int(started * 1e9)))
+    usb_id = 'serial:usb:07213829A505D108'
+    for path in ('/dev/sdf', '/dev/sr0'):
+        inventory.append(dict(device_id=usb_id, identity={'path': path}, selected=False, state='discovered',
+                              reasons=['Conflicting USB physical identity']))
+    ids = [drive['device_id'] for drive in drives]
+    plan.update(devices=inventory, runnable_devices=ids.copy())
+    terminal.update(devices=drives, requested_devices=ids.copy(), executed_devices=ids.copy(),
+                    stage_launch_ownership=dict(protocol='lvs-storage-thermal-stage-admission-v2',
+                                                lease_identity=[1, 2], cleanup_confirmed=True, workers=workers))
+    with evidence_run('/fixture') as run:
+        context = dict(run_id=run['run_id'], run_directory='/fixture', stage_id='s1', session_id='fixture-session',
+                       started_ns=100_000_000_000, deadline_ns=700_000_000_000, lease_identity=[1, 2])
+        terminal['execution_context'] = context
+        observed = dict(ownership=deepcopy(terminal['stage_launch_ownership']),
+                        observed_ns=702_000_000_000, closed_ns=700_000_000_000)
+        assert not validate_terminal(terminal, plan, context, observed)
+        window = SimpleNamespace(stage_id='s1', display_name='Power (CPU + GPU)', started_monotonic=100,
+                                 storage_thermal_summary=dict(terminal, io_admission_state='committed'))
+        register_stage(window, SimpleNamespace(plan=plan, context=context, terminal_observation=observed))
+        summary = summarize_run([window], run_dir='/fixture')
+    result = summary['stages'][0]['result']
+    assert result['auxiliary_outcome'] == 'COMPLETED_WITH_WARNINGS' and result['io_admission_state'] == 'committed'
+    assert result['coverage']['exercised'] == ids and result['coverage']['discovered'] == [*ids, usb_id]
+    assert [row['path'] for row in result['coverage']['excluded']] == ['/dev/sdf', '/dev/sr0']
+    assert result['cleanup_confirmed'] and result['terminal_published']
+    activity = activity_projection(result)['drives']
+    assert len(activity) == 5
+    assert activity[-1]['outcome'] == 'NOT_RUN' and activity[-1]['read_operations'] is None
+    for drive, metrics in zip(result['drive_outcomes'], activity):
+        if metrics['outcome'] == 'NOT_RUN':
+            continue
+        assert metrics['outcome'] == 'COMPLETED_WITH_WARNINGS'
+        assert metrics['read_operations'] == 8760 and metrics['active_seconds'] == 584
+        assert metrics['achieved_iops'] == 15 and metrics['achieved_bytes_per_second'] == 983040
+        assert drive['execution']['temperature_sources'] == ['smartctl'] and drive['execution']['temperature_peak_c'] == 42
+
+    for case in ('admitted identity collision', 'runnable collision', 'command collision', 'duplicate execution',
+                 'duplicate worker', 'lease mismatch'):
+        invalid = deepcopy(terminal)
+        readiness = invalid['readiness']
+        if case == 'admitted identity collision':
+            readiness['devices'][-1]['device_id'] = ids[0]
+        elif case == 'runnable collision':
+            readiness['runnable_devices'].append(usb_id)
+        elif case == 'command collision':
+            readiness['commands'] = [{'device_id': usb_id}]
+        elif case == 'duplicate execution':
+            invalid['executed_devices'].append(ids[0])
+        elif case == 'duplicate worker':
+            invalid['stage_launch_ownership']['workers'][-1]['pid'] = workers[0]['pid']
+        else:
+            invalid['stage_launch_ownership']['lease_identity'] = [1, 3]
+        errors = validate_terminal(invalid, readiness, context, observed)
+        assert errors, case
+        rejected = normalize(dict(invalid, session_errors=errors), readiness=readiness)
+        assert rejected['auxiliary_outcome'] == 'ERROR' and not rejected['coverage']['exercised'], case
+
+
 def run_thermal_stage_startup_isolation_checks():
     """Two-second primary, ten-second initializer: real sampling, no late I/O."""
     from Modules.lvs_storage_thermal_runner import group_gone

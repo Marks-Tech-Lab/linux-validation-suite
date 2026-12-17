@@ -110,9 +110,13 @@ identity correction keeps conflicting endpoints out of admission while
 allowing independently verified targets to proceed under the existing
 coverage approval. Thermal Assist now retains startup source authorization
 across settings reloads and offers authorization and coverage review before
-launch. Successful drive admission and execution from the
+launch. The December 17, 2026 12:05:24 PL Validation run from the
 [portable deployment](docs/storage_thermal_on_demand.md#portable-deployment-and-production-confirmation)
-remain pending normal production testing.
+admitted and completed four internal drives in the Power stage. Two excluded USB
+endpoints shared a reported identity. An in-memory replay of the saved native
+completion and ownership records under the corrected validator accepted all
+four drives with warnings for shared read-only execution and the shortened
+stage window. This confirmation covers the tested Git-less data-drive workflow.
 
 1. [x] **Environment Manager usability and containment correction — accepted and closed.**
    The correction reconciled the November 4 Python lifecycle and November 20
