@@ -274,13 +274,13 @@ def run_thermal_automatic_budget_checks():
     calls=[]
     def readiness(c):
         calls.append(c.to_dict());result=plan(c,rows())
-        result.update(status='READY' if c.aggregate_iops_limit==207 else 'BLOCKED',backend=dict(status='available'),
+        result.update(status='READY' if c.aggregate_iops_limit==3112 else 'BLOCKED',backend=dict(status='available'),
                       configuration=c.to_dict(),runnable_devices=[r['device_id']for r in rows()])
         return result
     with patch('Modules.lvs_storage_thermal_runtime.inspect',return_value=dict(status='DEFERRED')),patch('Modules.lvs_storage_thermal_runtime.preview',side_effect=readiness):
         plans=prepare(profile,manager,None)
-        assert len(plans)==1 and [c['aggregate_iops_limit']for c in calls]==[1,207]
-        assert all(s.modules.storage_thermal._resolved_aggregate_limits == (207, 207*65536) for s in profile.stages)
+        assert len(plans)==1 and [c['aggregate_iops_limit']for c in calls]==[1,3112]
+        assert all(s.modules.storage_thermal._resolved_aggregate_limits == (3112, 3112*65536) for s in profile.stages)
         assert set(plans)=={key(stage)}
         with execution_scope(profile):assert execution_plan(stage)['status']=='READY'
         # Changed intent cannot inherit old aggregate authority.
@@ -340,6 +340,50 @@ def run_thermal_automatic_runner_planning_checks():
         f.runner.budget=lambda:dict(memory_budget=1,memory_available=2,fd_limit=4)
         probe=f.runner.plan(config,f.rows,f.backend)
         assert automatic_limits(config,probe) is None # resource constraints are not hidden
+
+
+def run_thermal_moderate_budget_checks():
+    from dataclasses import replace
+    from Modules.lvs_storage_thermal import MODERATE_POLICY, POLICY
+    from smoke_tests.storage_thermal_runner_checks import RunnerFixture
+
+    with TemporaryDirectory() as directory:
+        kinds = ['hdd'] * 24 + ['ssd'] * 24 + ['nvme'] * 8
+        fixture = RunnerFixture(directory, len(kinds))
+        for row, kind in zip(fixture.rows, kinds):
+            row['drive_class'] = kind
+        config = ThermalConfig(policy=MODERATE_POLICY, access_mode='shared_readonly_opt_in',
+                               aggregate_iops_limit=1, aggregate_bps_limit=1)
+        probe = fixture.plan(config)
+        assert probe['status'] == 'BLOCKED' and not probe['commands']
+        limits = automatic_limits(config, probe)
+        assert limits == (41_920, 2620 * 1048576)
+        wrong_policy = deepcopy(probe)
+        wrong_policy['targets'][0]['rate']['policy'] = POLICY
+        reject(lambda: automatic_limits(config, wrong_policy))
+        ready_config = replace(config, aggregate_iops_limit=limits[0], aggregate_bps_limit=limits[1])
+        ready = fixture.plan(ready_config)
+        assert ready['status'] == 'READY' and len(ready['commands']) == 56
+        expected = {'hdd': 40, 'ssd': 1024, 'nvme': 2048}
+        assert all(row['rate']['effective_iops'] == expected[row['drive_class']] for row in ready['targets'])
+        for field in ('aggregate_iops_limit', 'aggregate_bps_limit'):
+            reduced = replace(ready_config, **{field: getattr(ready_config, field) - 1})
+            denied = fixture.plan(reduced)
+            assert denied['status'] == 'BLOCKED' and not denied['commands']
+        with patch.object(fixture.runner, 'budget', return_value=dict(memory_budget=128 * 1024**2, fd_limit=1024)):
+            denied = fixture.plan(ready_config)
+            assert 'insufficient available memory' in ' '.join(denied['reasons']) and not denied['commands']
+        with patch.object(fixture.runner, 'budget', return_value=dict(memory_budget=1024**3, fd_limit=128)):
+            denied = fixture.plan(ready_config)
+            assert 'insufficient file-descriptor budget' in ' '.join(denied['reasons']) and not denied['commands']
+        missing = fixture.rows[-1]
+        missing.update(eligible=False, reasons=['Fixture unqualified topology'])
+        partial = fixture.plan(ready_config)
+        assert partial['status'] == 'READY' and partial['partial_coverage']
+        assert partial['blocked_devices'] == [missing['device_id']]
+        assert len(partial['commands']) == 55
+        assert all(row['rate']['effective_iops'] == expected[row['drive_class']]
+                   for row in partial['targets'] if row['state'] == 'ready')
 
 
 def run_thermal_guided_tui_checks():

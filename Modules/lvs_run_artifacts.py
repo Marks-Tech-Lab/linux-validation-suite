@@ -277,6 +277,11 @@ def write_final_run_artifacts(
                    if "source_provenance" in manifest_payload else {}),
                 "profile": ProfileLoader.profile_payload(profile),
                 "storage_thermal_summary": thermal_summary,
+                "storage_activity_by_stage": [
+                    {"stage_id": window.stage_id, **segment["StorageActivity"]}
+                    for window, segment in zip(stage_windows, parser_output.get("Segments", []))
+                    if segment.get("StorageActivity")
+                ],
                 **({"profile_configurations": manifest_payload["profile_configurations"]}
                    if "profile_configurations" in manifest_payload else {}),
                 "run_metadata": asdict(metadata),

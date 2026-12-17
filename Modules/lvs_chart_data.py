@@ -15,6 +15,7 @@ from .lvs_output_contract_identity import (
     CHART_DATA_KIND,
     stamp_contract_identity,
 )
+from .lvs_storage_activity import activity_interval, metric_for_field
 
 
 # Measurements on 301/1,801/7,201/21,601-point synthetic series showed that the
@@ -24,6 +25,7 @@ PLOTTED_POINT_BUDGET = 1_800
 FAMILY_ORDER = (
     "Temperature", "Clock", "Power", "Utilization", "Memory / GPU memory",
     "Voltage", "Current", "Fan speed", "Fan duty", "Percentage",
+    "Storage busy time", "Storage IOPS", "Storage throughput",
 )
 
 Point = Tuple[float, float]
@@ -182,6 +184,10 @@ def _family(series: Mapping[str, Any]) -> Optional[str]:
         str(series.get(key) or "").lower() for key in ("source_label", "source", "provider")
     )
     component = str(series.get("component_id") or "")
+    storage = {"storage_busy": "Storage busy time", "storage_iops": "Storage IOPS",
+               "storage_throughput": "Storage throughput"}
+    if metric_class in storage:
+        return storage[metric_class]
     if metric_class == "temperature":
         return "Temperature"
     if metric_class == "clock":
@@ -212,6 +218,8 @@ def _display_unit(family: str, source_unit: str) -> Optional[Tuple[str, float]]:
     if family == "Clock":
         factors = {"hz": 1e-9, "khz": 1e-6, "mhz": 1e-3, "ghz": 1.0}
         return ("GHz", factors[source]) if source in factors else None
+    if family == "Storage throughput":
+        return ("MiB/s", 1 / 1048576) if source == "bytes_per_second" else None
     expected = {
         "Temperature": ({"c", "°c", "celsius"}, "°C"),
         "Power": ({"w", "watt", "watts"}, "W"),
@@ -220,6 +228,8 @@ def _display_unit(family: str, source_unit: str) -> Optional[Tuple[str, float]]:
         "Memory / GPU memory": ({"gib", "gb"}, "GiB" if source == "gib" else "GB"),
         "Voltage": ({"v", "volt", "volts"}, "V"),
         "Current": ({"a", "amp", "amps"}, "A"),
+        "Storage busy time": ({"percent"}, "%"),
+        "Storage IOPS": ({"iops"}, "IOPS"),
     }
     if family == "Fan speed":
         if source == "rpm":
@@ -258,6 +268,8 @@ def _component_label(component_id: str, components: Mapping[str, Mapping[str, An
 
 
 def _metric_label(series: Mapping[str, Any], family: str) -> str:
+    if activity := metric_for_field(str(series.get("field") or "")):
+        return activity[0]
     field = str(series.get("field") or "").lower()
     provider = str(series.get("provider") or "").lower()
     semantic = str(series.get("semantic_subtype") or "").lower()
@@ -447,7 +459,7 @@ def _is_primary(series: Mapping[str, Any], metric_label: str) -> bool:
     if "sensor_" in field:
         return False
     if component.startswith("storage:"):
-        return provider in {"storage_temp", "drive_telemetry"} and "sensor_" not in field
+        return provider in {"storage_temp", "drive_telemetry", "linux_diskstats"} and "sensor_" not in field
     if metric_label in {"Fan speed", "Fan duty"}:
         return component.startswith(("gpu:", "bmc:"))
     if str(series.get("semantic_subtype") or "") in {
@@ -526,6 +538,7 @@ def compile_chart_data(
             end = _finite(window.get("analysis_ended_monotonic"))
             valid = bool(window.get("analysis_window_valid")) and start is not None and end is not None and start <= end
             field_points: Dict[str, List[Point]] = {}
+            activity_ranges: Dict[str, list] = {}
             if valid:
                 for item in catalog:
                     field = str(item.get("field") or "")
@@ -547,6 +560,26 @@ def compile_chart_data(
                             if start <= observed <= end and start <= timestamp <= end:
                                 samples[observed] = values[field]
                         points = [(_compact_number(at - start), value) for at, value in sorted(samples.items())]
+                    elif metric_for_field(field):
+                        stem = field.rsplit("_activity_", 1)[0] + "_activity"
+                        points = []
+                        ranges = []
+                        for _, values in telemetry:
+                            if field not in values:
+                                continue
+                            interval = activity_interval(stem, values, start, end)
+                            if interval is None:
+                                continue
+                            stop, duration = interval
+                            left, right = stop - duration - start, stop - start
+                            if ranges and left < ranges[-1][1] - 1e-6:
+                                continue
+                            if ranges and abs(left - ranges[-1][1]) <= 1e-6:
+                                ranges[-1][1] = right
+                            else:
+                                ranges.append([left, right])
+                            points.append((_compact_number(right), values[field]))
+                        activity_ranges[field] = ranges
                     if points:
                         field_points[field] = [(float(t), value) for t, value in points]
             suppressed = _canonicalize_aliases(field_points, catalog)
@@ -565,6 +598,25 @@ def compile_chart_data(
                 component_label = _component_label(component_id, components)
                 converted = [(timestamp, value * factor) for timestamp, value in field_points[field]]
                 encoded = encode_series(converted, full_sample_limit=full_sample_limit, point_budget=point_budget)
+                if field in activity_ranges:
+                    # Point encoding keeps gaps unambiguous even in constant-rate segments.
+                    times = encoded["data"].get("t")
+                    if times is None:
+                        kept = extrema_reduce(converted, point_budget)
+                        encoded = encode_series(kept, full_sample_limit=len(kept), point_budget=point_budget)
+                        encoded["original_sample_count"] = len(converted)
+                        encoded["reduction"] = {"method": "elapsed_time_first_min_max_last", "point_budget": point_budget}
+                        times = encoded["data"]["t"]
+                    ranges = iter(activity_ranges[field])
+                    left, right = next(ranges)
+                    used = []
+                    for timestamp in times:
+                        while timestamp > right + 1e-6:
+                            left, right = next(ranges)
+                        bounds = [_compact_number(left), _compact_number(right)]
+                        if not used or used[-1] != bounds:
+                            used.append(bounds)
+                    encoded["measured_ranges"] = used
                 primary = _is_primary(item, metric_label)
                 core_match = re.fullmatch(r"cpu:core:(\d+)", component_id)
                 component_meta = components.get(component_id, {})

@@ -108,6 +108,7 @@ from .lvs_telemetry_sensor_io import (
 )
 from .lvs_telemetry_storage_sources import discover_storage_temp_sources, read_storage_temperature_path, read_storage_temps
 from .lvs_drive_telemetry import DriveTelemetry
+from .lvs_storage_activity import storage_activity_fields
 from .lvs_telemetry_sources import (
     build_gpu_telemetry_matrix,
     build_telemetry_capability_summary,
@@ -438,8 +439,16 @@ class TelemetryCollector:
         )
         # Additive schema-v1 evidence. The established telemetry source fields
         # retain their original meanings and casing.
+        catalog = self.storage_activity_catalog()
+        if catalog:
+            payload["storage_activity"] = catalog
+            payload["fields"].update(storage_activity_fields(catalog))
         payload["normalized_hardware_evidence"] = self.normalized_hardware_evidence()
         return payload
+
+    def storage_activity_catalog(self):
+        monitor = getattr(self, "_drive_telemetry", None)
+        return monitor.activity_catalog() if monitor is not None else {}
 
     def normalized_hardware_evidence(self) -> Dict[str, Any]:
         provider = getattr(self, "_bmc_provider", None)

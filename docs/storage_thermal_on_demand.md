@@ -105,9 +105,12 @@ The normal screen contains:
   namespace. Privileged readiness must confirm topology and identity. Saved
   settings carry configuration only.
 - **Intensity (%)**: the ordinary-drive percentage policy, 0–100. Changing this
-  returns from custom rates to percentage mode. This is requested activity, not
-  utilization or measured heating. Existing 50% ordinary / 25% system policy
-  values and all class ceilings are unchanged.
+  returns from custom rates to percentage mode. For monitored shared data
+  drives at 64 KiB/QD1, 50% assigns 40 IOPS (HDD), 1,024 IOPS (SATA/SAS SSD),
+  or 2,048 IOPS (NVMe SSD). Higher percentages share the same provisional
+  ceiling. This setting expresses requested activity. The 25% system-drive
+  setting keeps its prior absolute rates. See the
+  [rate policy and calibration limits](storage_thermal_stage2b5_calibration.md#provisional-moderate-use-production-policy).
 - **System drive access**: excluded by default. In a pending run, the physical
   picker can allow shared reads and co-location of LVS records on one system
   drive. Review the exact target in **Review and run**. Disk-backed swap on

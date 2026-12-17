@@ -154,6 +154,12 @@ def _finding(event: Dict[str, Any], *, stage: Optional[Dict[str, Any]] = None) -
 
 
 def _metric_semantics(field: str, source: Dict[str, Any]) -> Tuple[str, str]:
+    from .lvs_storage_activity import metric_for_field
+    if activity := metric_for_field(field):
+        _, unit, metric = activity
+        return metric, unit
+    if re.fullmatch(r"storage_drive_\d+_activity_(?:status|end_monotonic|interval_seconds)", field):
+        return "status", ""
     if re.fullmatch(r"storage_drive_\d+(?:_sensor_\d+)?_temperature_(?:source|sample_monotonic|status|query_timeout|firmware_.*)", field):
         return "status", ""
     metric = str(source.get("metric") or source.get("metric_class") or field).lower()
@@ -659,6 +665,8 @@ def _raw_stage_metrics(stage: Dict[str, Any], telemetry_rows: List[Tuple[float, 
     end = stage["analysis_ended_monotonic"]
     metrics: List[Dict[str, Any]] = []
     for field, context in sorted(field_context.items()):
+        if context["metric_class"] in ("storage_busy", "storage_iops", "storage_throughput"):
+            continue  # Activity uses time-weighted complete intervals.
         values = [values[field] for timestamp, values in telemetry_rows if start <= timestamp <= end and field in values]
         if re.fullmatch(r"storage_drive_\d+(?:_sensor_\d+)?_temp_c", field):
             stem = re.sub(r"(?:_sensor_\d+)?_temp_c$", "", field)
@@ -1167,6 +1175,7 @@ def _strict_warnings(segments: List[Dict[str, Any]], stages: List[Dict[str, Any]
 def compile_report_data(run_dir: Path | str, *, generated_at: Optional[str] = None) -> Dict[str, Any]:
     """Compile one completed result directory without hardware or network access."""
     from .lvs_storage_thermal_reporting import activity_projection
+    from .lvs_storage_activity import summarize_activity
     root = Path(run_dir)
     if not root.is_dir():
         raise ValueError(f"run directory does not exist: {root}")
@@ -1193,6 +1202,9 @@ def compile_report_data(run_dir: Path | str, *, generated_at: Optional[str] = No
     components, field_context = _build_components(source_map, telemetry_fields or source_fields, system_info)
 
     segments = _segments(extended)
+    activity_by_stage = {entry["stage_id"]: {key: value for key, value in entry.items() if key != "stage_id"}
+                         for entry in (extended.get("storage_activity_by_stage") or [])
+                         if isinstance(entry, dict) and "stage_id" in entry}
     windows = manifest.get("stage_windows", []) if isinstance(manifest.get("stage_windows"), list) else []
     if not windows:
         windows = extended.get("stage_windows", []) if isinstance(extended.get("stage_windows"), list) else []
@@ -1244,8 +1256,17 @@ def compile_report_data(run_dir: Path | str, *, generated_at: Optional[str] = No
             thermal = thermal or segments[stage["index"]].get("StorageThermal")
         stage["storage_thermal_activity"] = activity_projection(thermal)
         if stage["index"] < len(segments):
-            drive_rows = (segments[stage["index"]].get("Temperatures", {}).get("Storage", {}).get("Drives", []))
+            segment = segments[stage["index"]]
+            drive_rows = segment.get("Temperatures", {}).get("Storage", {}).get("Drives", [])
             stage["drive_temperatures"] = [row for row in drive_rows if isinstance(row, dict) and row.get("PhysicalDriveId")]
+        activity = activity_by_stage.get(stage["stage_id"])
+        if activity is None and stage["index"] < len(segments):
+            activity = segments[stage["index"]].get("StorageActivity")
+        if activity is None and telemetry_rows and stage.get("analysis_window_valid"):
+            activity = summarize_activity(source_map.get("storage_activity") or {}, telemetry_rows,
+                                          stage["analysis_started_monotonic"], stage["analysis_ended_monotonic"])
+        if activity:
+            stage["storage_activity"] = activity
         stage["metrics"] = (
             _raw_stage_metrics(stage, telemetry_rows, field_context)
             if telemetry_rows

@@ -104,6 +104,13 @@ The priorities below govern new work. The detailed ISA and dynamic-stress
 sections retain their scope, gates, and acceptance evidence. Complete priorities
 2 and 3 before resuming ISA development.
 
+The [Thermal Assist calibration and activity telemetry milestone](docs/storage_thermal_stage2b5_calibration.md#provisional-moderate-use-production-policy)
+is complete for implementation and focused software verification. Production
+uses provisional moderate data-drive rates. Follow-up is through normal
+production validation. The accepted execution, authorization, deployment,
+and recovery scope remains closed. System Dependency Management Phase B
+resumes as the next development priority.
+
 A normal production run from a Git-less copy reached privileged inspection
 and retained the blocked result in the primary artifacts. The physical
 identity correction keeps conflicting endpoints out of admission while
@@ -329,14 +336,16 @@ Storage Benchmark v1 aggregate reshaping is outside Phase 3 and Phase 4. Any
 such change requires a separately approved, versioned benchmark-contract
 milestone and does not authorize new storage testing, comparison, or reporting.
 
-### Deferred continuous per-drive activity reporting
+### Continuous per-drive activity reporting
 
-Add an **Activity Avg** row to the compact stage overview. Show CPU and GPU
-utilization in percent and storage activity in IOPS. Expanded per-drive stage
-details should show measured kernel busy percentage, read and write IOPS,
-read and write throughput, min/avg/max, sample coverage, and interactive stage
-charts. Bind observations to physical identity and the measured stage interval,
-and handle missing observations and counter resets explicitly.
+The LVS stage overview shows **Activity Avg** with CPU and GPU utilization
+and per-drive read and write IOPS. Expanded details and interactive stage
+charts include kernel busy time, read and write IOPS, and throughput. Stage
+summaries carry min/avg/max and measured interval coverage. The additive
+[activity contract](docs/storage_thermal_stage2b5_calibration.md#physical-drive-activity-contract-for-baselines-v4)
+documents stable identity, resets, unavailable observations and the Baselines
+v4 handoff. Baselines v4 integration of the new total-device activity
+contract remains separately scoped.
 
 Keep kernel busy time, total device traffic including other I/O, configured
 Thermal Assist intensity, and fio's auxiliary workload counters separate.

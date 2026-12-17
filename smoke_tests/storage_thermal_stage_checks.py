@@ -323,6 +323,8 @@ def run_thermal_stage_safety_propagation_checks():
 
 
 def run_thermal_stage_profile_inventory_checks():
+    from Modules.lvs_storage_thermal import MODERATE_POLICY, pilot_rate
+
     total=0
     for name,count in PROFILES.items():
         path=ROOT/'profiles'/name;current=json.loads(path.read_text())
@@ -337,7 +339,10 @@ def run_thermal_stage_profile_inventory_checks():
         assert stripped==before,(name,'existing profile configuration changed')
         loader=ProfileLoader(ROOT/'profiles');profile=loader.load_profile(path)
         assert not ProfileValidator().validate(profile,loader.load_segment_labels(path,profile))['errors']
-        assert all(stage_config(s).duration_seconds==s.duration_seconds for s in profile.stages)
+        for stage in profile.stages:
+            config = stage_config(stage)
+            assert config.duration_seconds == stage.duration_seconds and config.policy == MODERATE_POLICY
+            assert [pilot_rate(config, 'fixture', media)['effective_iops'] for media in ('hdd', 'ssd', 'nvme')] == [40, 1024, 2048]
     assert total==41
 
 

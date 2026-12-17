@@ -192,8 +192,19 @@ def confirmation_summary(profile, plans):
             if excluded:
                 detail += f' ({excluded} requested drive(s) unavailable)'
             lines.append(f'{label} — ready: {detail}')
+            rates = [targets.get(drive, {}).get('rate') or {} for drive in ready]
+            if all('effective_iops' in rate and 'effective_bps' in rate for rate in rates):
+                total_iops = sum(rate['effective_iops'] for rate in rates)
+                total_mib = sum(rate['effective_bps'] for rate in rates) / 1048576
+                lines.append(f'  {len(ready)} scheduled drives · {total_iops:,} IOPS / {total_mib:,.2f} MiB/s assigned in total.')
             for drive in ready:
-                policy = targets.get(drive, {}).get('temperature_policy') or {}
+                target = targets.get(drive) or {}
+                policy = target.get('temperature_policy') or {}
+                rate = target.get('rate') or {}
+                if 'effective_iops' in rate and 'effective_bps' in rate:
+                    block_name = (target.get('identity') or {}).get('name') or drive
+                    lines.append(f"  {block_name} · {rate['effective_iops']:,} IOPS / "
+                                 f"{rate['effective_bps'] / 1048576:,.2f} MiB/s assigned.")
                 stop, warning = policy.get('stop_c'), policy.get('warning_c')
                 unmonitored = drive in plan.get('unmonitored_candidates', ()) and plan.get('requires_consent')
                 if unmonitored:

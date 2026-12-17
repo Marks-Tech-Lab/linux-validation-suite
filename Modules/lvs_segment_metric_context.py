@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from .lvs_segment_document_builder import SegmentDocumentInput
+from .lvs_storage_activity import summarize_activity
 
 
 class SegmentMetricContextBuilder:
@@ -74,6 +75,11 @@ class SegmentMetricContextBuilder:
         ram_temp_stats = self._temperature_metrics.aggregate_memory_temp_stats(memory_temp_modules)
         storage_temp_drives = self._temperature_metrics.storage_temp_entries(samples, telemetry, window)
         storage_temp_stats = self._temperature_metrics.aggregate_storage_temp_stats(storage_temp_drives)
+        activity_catalog = getattr(telemetry, "storage_activity_catalog", None)
+        storage_activity = None
+        if callable(activity_catalog):
+            storage_activity = summarize_activity(activity_catalog(),
+                [(sample.timestamp, sample.values) for sample in samples], window.analysis_start, window.analysis_end)
         platform_thermal_zones = self._temperature_metrics.platform_thermal_zone_entries(samples, telemetry)
 
         gpu_targeting = self._gpu_targeting.targeting_details(
@@ -142,4 +148,5 @@ class SegmentMetricContextBuilder:
             worker_state_summary=worker_state_summary,
             stability_interpretation=stability_interpretation,
             empty_stats=self._metric_helper.empty_stats(),
+            storage_activity=storage_activity,
         )

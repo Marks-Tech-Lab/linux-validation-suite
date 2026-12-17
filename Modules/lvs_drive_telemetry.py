@@ -1,4 +1,4 @@
-"""Ordinary drive temperature sampling, independent of workload eligibility."""
+"""Ordinary drive telemetry, independent of workload eligibility."""
 from __future__ import annotations
 
 import os
@@ -10,6 +10,7 @@ from .lvs_storage_thermal import (
     NVME_STOP_C, NVME_WARNING_C, SHARED_DATA_TEMPERATURE_DEFAULTS, valid_configured_temperature,
 )
 from .lvs_storage_thermal_smart import ThermalTemperatureReader
+from .lvs_storage_activity import PhysicalDriveActivity, activity_catalog
 from .lvs_telemetry_storage_sources import discover_storage_temp_sources, storage_block_devices
 
 STATUS_CODES = {
@@ -39,6 +40,7 @@ class DriveTelemetry:
     def __init__(self, read_text, read_temperature, *, enhanced=False, overrides=None,
                  block_root=Path('/sys/block'), hwmon_root=Path('/sys/class/hwmon')):
         self.devices = storage_block_devices(block_root, read_text)
+        activity_devices = self.devices.copy()
         self.block_root = block_root
         self.verify_live_identity = block_root == Path('/sys/block')
         controllers = {}
@@ -52,7 +54,7 @@ class DriveTelemetry:
         self.sources = []
         self.read_temperature = read_temperature
         self.device_inodes = {}
-        for name in self.devices:
+        for name in activity_devices:
             try:
                 self.device_inodes[name] = (block_root / name).stat().st_ino
             except OSError:
@@ -77,6 +79,7 @@ class DriveTelemetry:
                 'warn_c': warning, 'fail_c': stop, 'provider': 'drive_telemetry',
             }
             self.sources.append(self.primary[name])
+        self.activity = PhysicalDriveActivity(activity_devices, self.primary, read_text, self._same_endpoint)
         self.last_observation = {}
         self.next_drive = 0
         self.auxiliary_drives = set()
@@ -145,7 +148,7 @@ class DriveTelemetry:
             return False
 
     def sample(self, sample_time):
-        values = {}
+        values = self.activity.sample(sample_time)
         drives = list(self.devices.items())
         if drives:
             offset = self.next_drive
@@ -206,6 +209,9 @@ class DriveTelemetry:
                 values[source['key'].removesuffix('_temp_c') + '_temperature_sample_monotonic'] = (
                     channel.get('sampled_at_monotonic') or timestamp)
         return values
+
+    def activity_catalog(self):
+        return activity_catalog(self.activity.sources)
 
     def emergency_on_selected(self, samples, active_ids, stage_start):
         if not samples:

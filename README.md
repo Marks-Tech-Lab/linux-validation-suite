@@ -257,16 +257,19 @@ Storage Benchmark is available there as a completion-based profile module.
 
 On-demand Thermal Assist is available in the normal CLI and TUI stage settings
 and in run-local Stage Overrides. Launch LVS from a trusted source copy with
-its managed `.venv`. Review the source fingerprint and approve the startup
-grant, then enable Thermal Assist and select the drives and an intensity. **Review and run** prepares the
-protected helper automatically and shows effective coverage before execution.
+its managed `.venv`. Enable Thermal Assist and select drives and an intensity.
+**Review and run** reuses startup source approval or asks for authorization,
+then prepares the protected helper and shows effective coverage before execution.
 Advanced per-drive settings are optional. On a host with the platform
 prerequisites above, users need no separate fio install for Thermal Assist.
 In setup, **Check system readiness** shows Thermal Assist prerequisites.
 
 Thermal Assist is auxiliary and non-gating for CPU/GPU/RAM verdicts. Qualified
 internal data drives use shared read-only access. The seven production profiles
-enable automatic budgets and required monitoring. In Stage Overrides, one
+enable automatic budgets and required monitoring. At 50%, the provisional
+64 KiB/QD1 data-drive settings are 40 IOPS for HDDs, 1,024 IOPS for SATA/SAS
+SSDs, and 2,048 IOPS for NVMe SSDs. System-drive rates retain their
+conservative policy. In Stage Overrides, one
 run-local system-drive choice can cover all enabled shared stages and preserves
 automatic data selection. Privileged readiness and final confirmation still
 apply. Version v0.5.5-alpha extends physical selection to qualified Linux
@@ -280,6 +283,8 @@ Ordinary runs also record individual physical-drive temperatures, including
 drives that Thermal Assist does not exercise. Per-stage and run reports show
 temperature coverage and separate system thermal assessments. SMART access can
 reuse enhanced telemetry authorization. [Drive temperature reporting](docs/storage_thermal_on_demand.md#drive-temperatures-in-ordinary-runs)
+The reports also show measured block busy time and total read and write rates
+separately from auxiliary fio activity. [Physical-drive activity contract](docs/storage_thermal_stage2b5_calibration.md#physical-drive-activity-contract-for-baselines-v4)
 
 ### Profile editing and one-off run configuration
 

@@ -154,6 +154,7 @@ def help_text(section='thermal'):
     return ('Enabled → On selects the experimental shared read-only data provider and automatic aggregate budgets. '
             'It supports qualified internal HDD/SSD/NVMe data drives, mounted or unmounted; '
             'execution requires an effective emergency stop, foreground authorization and final readiness review. '
+            'For monitored shared data drives at 64 KiB, 50% sets the provisional maximum. '
             'System drives are excluded by default. In run overrides, choose one system drive individually to allow '
             'shared reads and co-location of LVS records. Disk-backed swap on the selected drive blocks readiness. '
             'Monitoring is required whenever available. Review and run can authorize bounded activity on specifically listed drives '
@@ -292,6 +293,6 @@ def automatic_limits(config, plan):
         if any(not reason.startswith(('aggregate IOPS budget exceeded','aggregate bandwidth budget exceeded')) for reason in row.get('reasons',[])):continue
         if d in seen:raise ValueError('Duplicate physical target in automatic budget')
         seen.add(d);rate=pilot_rate(config,d,row['drive_class'],system=system)
-        if any(row['rate'].get(k)!=rate[k]for k in ('effective_iops','effective_bps','block_size')):raise ValueError('Automatic budget rate evidence disagrees with authorized policy')
+        if any(row['rate'].get(k)!=rate[k]for k in ('policy','effective_iops','effective_bps','block_size')):raise ValueError('Automatic budget rate evidence disagrees with authorized policy')
         iops+=rate['effective_iops'];bps+=rate['effective_bps']
     return (iops,bps)if iops and bps else None

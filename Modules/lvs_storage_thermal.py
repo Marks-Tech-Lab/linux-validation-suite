@@ -1,7 +1,7 @@
 """Version-1 thermal contracts and pure pilot planning.
 
-These provisional activity ceilings are NOT hardware/thermal acceptance. The
-shared providers remain experimental and require explicit authorization.
+These provisional rate policies do not establish hardware or thermal acceptance.
+The shared providers remain experimental and require explicit authorization.
 """
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from typing import Any
 
 VERSION = 1
 POLICY = 'thermal_pilot_v1'
+MODERATE_POLICY = 'thermal_moderate_v2'
 GROUPS = ('all_internal', 'sata_sas', 'nvme', 'hdd', 'ssd', 'individual')
 ACCESS_MODES = ('exclusive', 'shared_readonly_opt_in')
 STATES = ('discovered', 'selected', 'blocked', 'ready', 'running', 'completed',
@@ -19,6 +20,9 @@ STATES = ('discovered', 'selected', 'blocked', 'ready', 'running', 'completed',
 # 64 KiB reference operations, deliberately low pilot ceilings; not rated IOPS.
 CEILINGS = {'hdd': (30, 2 * 1024**2), 'ssd': (128, 8 * 1024**2),
             'nvme': (256, 16 * 1024**2)}
+MODERATE_BLOCK_SIZE = 65536
+# The reviewed 50% operating points are also the provisional upper bounds.
+MODERATE_DATA_IOPS = {'hdd': 40, 'ssd': 1024, 'nvme': 2048}
 NVME_WARNING_C = 70
 NVME_STOP_C = 90
 SHARED_DATA_TEMPERATURE_DEFAULTS = {'hdd': (50, 70), 'ssd': (60, 90)}
@@ -80,7 +84,7 @@ class ThermalConfig:
 
     def __post_init__(self):
         if (self.contract_id != 'lvs.storage_thermal.config' or self.contract_version != VERSION
-                or type(self.contract_version) is not int or self.policy != POLICY):
+                or type(self.contract_version) is not int or self.policy not in (POLICY, MODERATE_POLICY)):
             raise ValueError('unsupported thermal configuration contract/policy')
         if self.access_mode not in ACCESS_MODES:raise ValueError('unsupported access mode')
         if type(self.control_plane_colocation) is not bool or type(self.system_swap) is not bool:
@@ -159,15 +163,23 @@ def effective_temperature_config(config: ThermalConfig, drive_class: str) -> The
 
 
 def pilot_rate(config: ThermalConfig, device_id: str, drive_class: str, *, system: bool = False) -> dict:
+    """Resolve the recorded policy to a bounded per-drive IOPS and byte rate."""
     ThermalConfig(**config.to_dict())  # revalidate nested mutable JSON containers
     if drive_class not in CEILINGS:
         raise ValueError('unknown drive class; no capacity/model-based fallback')
     maximum_iops, maximum_bps = CEILINGS[drive_class]
+    moderate = (config.policy == MODERATE_POLICY and not system
+                and config.access_mode == 'shared_readonly_opt_in' and config.monitoring == 'required'
+                and config.block_size == MODERATE_BLOCK_SIZE)
+    if moderate:
+        maximum_iops = MODERATE_DATA_IOPS[drive_class]
+        maximum_bps = maximum_iops * MODERATE_BLOCK_SIZE
     percent = config.per_device_percent.get(device_id,
                 config.system_intensity_percent if system else config.intensity_percent)
     limits = [maximum_iops, maximum_bps / config.block_size]
     if config.rate_mode == 'percent':
-        requested = min(limits) * percent / 100
+        full_rate_percent = 50 if moderate else 100
+        requested = min(limits) * min(percent, full_rate_percent) / full_rate_percent
     else:
         if config.iops is not None:
             limits.append(config.iops)
@@ -177,7 +189,7 @@ def pilot_rate(config: ThermalConfig, device_id: str, drive_class: str, *, syste
     effective = math.floor(requested)
     if requested > 0 and effective == 0:
         raise ValueError('requested rate below one IOPS; no upward rounding or hidden burst mode')
-    return dict(policy=POLICY, provisional=True, drive_class=drive_class,
+    return dict(policy=config.policy, provisional=True, drive_class=drive_class,
                 requested_percent=percent if config.rate_mode == 'percent' else None,
                 rate_mode=config.rate_mode, ceiling_iops=maximum_iops, ceiling_bps=maximum_bps,
                 requested_iops=requested, effective_iops=effective,
@@ -427,4 +439,5 @@ def stage_config(stage):
     if values['monitoring'] == 'approved_unmonitored':
         values['unmonitored_approval'] = 'pending explicit run-local approval'
     duration = stage.duration_seconds if stage.modules.storage_thermal.enabled else 120
-    return ThermalConfig(**values, duration_seconds=duration)
+    policy = MODERATE_POLICY if values['access_mode'] == 'shared_readonly_opt_in' else POLICY
+    return ThermalConfig(**values, duration_seconds=duration, policy=policy)

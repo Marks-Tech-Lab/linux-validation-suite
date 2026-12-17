@@ -36,6 +36,7 @@ class SegmentDocumentInput:
     worker_state_summary: Dict[str, Any]
     stability_interpretation: Dict[str, Any]
     empty_stats: Dict[str, Optional[float]]
+    storage_activity: Optional[Dict[str, Any]] = None
 
 
 class SegmentDocumentBuilder:
@@ -123,6 +124,7 @@ class SegmentDocumentBuilder:
         backend_profile = self._gpu_backend_catalog.get(window.gpu_3d_backend_resolved, {})
         return {
             "Label": window.display_name,
+            **({"StorageActivity": document_input.storage_activity} if document_input.storage_activity else {}),
             "Name": window.display_name,
             "DisplayName": window.display_name,
             "SegmentName": window.display_name,

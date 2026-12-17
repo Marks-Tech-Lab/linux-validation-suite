@@ -1,5 +1,122 @@
 # Stage 2B-5 calibration and qualification sequence
 
+## Provisional moderate-use production policy
+
+The maintainer adopted **`thermal_moderate_v2`** for monitored shared
+internal data-drive stages using the existing 64 KiB random-read QD1 workload.
+The 50% ordinary and 25% system-drive profile settings are unchanged.
+Previously accepted admission, deployment, and recovery evidence retains its scope.
+
+### What the existing evidence supports
+
+| Witness | Measured result | What remains open |
+| --- | --- | --- |
+| B9G50G9F HDD matched screens | Approximately 7, 15, 22 and 30 IOPS for ten minutes each. Whole-device busy time was about 30% at 22 IOPS and 41% at 30 IOPS, with mean block-layer read time around 13.7 ms. The 30 IOPS arm rose 2°C over matched idle with 1°C sensor resolution and no intake ambient measurement. | 40 IOPS is a reasonable next point on a qualified bench HDD. The 60 IOPS point may approach saturation on slower disks. |
+| December 17 production Power stage | Four SATA HDDs sustained approximately 15 IOPS each for 584 seconds. Mean fio read completion latency ranged from 16.7 to 18.6 ms and p95 from 20.3 to 23.9 ms. Three drives recorded p99 near 219–221 ms. SMART peaks were 41–44°C. CPU and both GPU workers completed with two GPU temperature warnings. | No matched off/on trial, intake ambient, continuous block busy data, or separate drive power measurement. Completion and verification counts alone do not measure interference. |
+| Enterprise and RAID10 qualification | Four RAID10 members each delivered 8 IOPS for 84 seconds. The mounted SATA SSD used by LVM and ZFS and the other enterprise targets each delivered 8 IOPS for 78 seconds. The SATA SSD reached 36°C. | Physical execution at the qualified rates says little about moderate flash activity, latency or controller contention at scale. |
+| Samsung / Kioxia NVMe | Samsung data-drive trial delivered 8 IOPS for 87 seconds. Kioxia delivered 64 IOPS and 4 MiB/s for 599 seconds with matching device counters and unchanged 29.85°C at the available resolution. The planned 256 IOPS arm never ran because its idle baseline drifted. A mixed HDD/NVMe arm overlapped for at least 895 seconds near 15 and 7 IOPS. | No high-rate SSD characterization, drive power comparison, or controlled primary-work interference result. |
+
+Sources include the [enterprise qualification](release_readiness_v0.5.5-alpha.md),
+[NVMe and mixed-media evidence](release_notes_v0.5.4-alpha.md), the HDD screens
+below, and the saved December 17 12:05:24 PL Validation manifest. Retained CPU
+and GPU power telemetry describes those components. Drive-rail power and
+whole-system power attributable to storage are unavailable in these comparisons.
+
+### Rates and calibration limits
+
+The rates are provisional engineering defaults. The last column is one
+second divided by assigned IOPS. It shows the mean time available per
+request at QD1 before software and pacing overhead.
+
+| Media | Historical data rate at 50% | Provisional data rate at 50% | System drive at 25% | Mean time budget at new rate |
+| --- | ---: | ---: | ---: | ---: |
+| SATA/SAS HDD | 15 IOPS | 40 IOPS / 2.5 MiB/s | 7 IOPS / 0.4375 MiB/s | 25 ms |
+| SATA/SAS SSD | 64 IOPS | 1,024 IOPS / 64 MiB/s | 32 IOPS / 2 MiB/s | 0.977 ms |
+| NVMe SSD | 128 IOPS | 2,048 IOPS / 128 MiB/s | 64 IOPS / 4 MiB/s | 0.488 ms |
+
+For monitored shared data drives at 64 KiB, percentage settings scale from
+zero to the moderate point at 50%, with whole-IOPS rounding down. Settings
+from 50% through 100% share that provisional ceiling. Advanced requests
+remain bounded by the same ceiling and their requested IOPS and throughput.
+System drives retain their prior absolute policy in percentage and advanced
+modes. Exclusive access, approved unmonitored plans, and alternate block
+sizes retain the existing pilot bounds.
+
+Source and result records retain the policy ID, configured intensity, media
+class, assigned rates, and achieved fio counters. Historical configurations
+and results retain `thermal_pilot_v1` calculations. The existing
+`StorageThermal` activity projection keeps its Baselines v4 fields.
+
+### Normal production follow-up
+
+At the adopted rates, 24 HDDs would request 960 IOPS / 60 MiB/s. Twenty-four
+SATA/SAS SSDs would request 24,576 IOPS / 1.5 GiB/s. Eight NVMe drives would
+request 16,384 IOPS / 1 GiB/s. Automatic budgeting sums verified eligible
+per-drive rates. Review shows the scheduled drives, per-drive rates, and
+aggregate assigned traffic. Existing manual IOPS and bandwidth budgets,
+memory and descriptor checks, and deadline reservations still apply.
+Insufficient budget blocks the plan. Selecting fewer drives can reduce
+aggregate demand while retaining each selected drive's assigned rate.
+Automatic totals give no assurance about shared HBA, SATA/SAS expander,
+PCIe switch, or root-port capacity.
+
+These rates do not establish equal device utilization across media, a fixed
+temperature increase, heating equivalence, or negligible primary-work
+interference. QD1 can reach latency or controller limits before meeting the
+assigned rate. Read-only traffic cannot reproduce flash programming, write
+amplification or write-heavy SSD heat. Normal production runs will provide
+evidence on achieved rates, kernel activity, latency, temperatures and
+primary-work outcomes across available configurations. Effective cooling can
+keep temperatures stable during meaningful activity. No separate physical
+campaign or higher-intensity policy is scheduled.
+
+### Physical-drive activity contract for Baselines v4
+
+The additive `linux_validation_suite.physical_drive_activity` version 1
+object has scope `whole_device_block_io`. Compatibility JSON stores it at
+`Segments[].StorageActivity`. Extended JSON stores it at
+`storage_activity_by_stage[]` with `stage_id`. The normalized LVS report
+stores it at `stages[].storage_activity`. Each drive is identified by
+`physical_drive_id` and includes its block endpoint(s), attachment and
+identity status. Join by stable physical identity within the stage. A
+repeated ambiguous identity is diagnostic and carries no measured activity.
+
+`raw_telemetry.csv` holds `storage_drive_N_activity_{busy_percent,read_iops,write_iops,read_bps,write_bps}`
+plus `_end_monotonic`, `_interval_seconds` and `_status` under the same stem.
+`telemetry_source_map.json` describes the device indexes, status codes,
+provider, and units. Rates come from one `/proc/diskstats` snapshot per
+collection interval and use 512-byte kernel sectors. Only complete sample
+intervals within a stage's trimmed analysis window contribute to statistics.
+The per-drive `metrics` entries contain `min`, time-weighted `avg`, `max`,
+`sample_count`, `observed_seconds` and `coverage_fraction`. Missing values
+are null; genuine idle measurements can be zero. Charts show interval data
+without joining across unavailable spans. Integer tick and collection skew
+can slightly overshoot 100% busy. The sampler limits an overshoot of at most
+10 ms to 100% and leaves larger overshoots unavailable.
+
+Virtual layers and partitions are omitted to avoid counting their underlying
+drive traffic twice. Ambiguous multipath identities are unmeasured.
+Known independent namespaces on one local NVMe controller contribute to the
+controller's read and write rates, but overlapping namespace busy times
+cannot be combined into physical busy time. Busy is therefore unavailable
+for these groups. A newly visible namespace invalidates the existing group
+until the original membership returns or LVS refreshes inventory on a new run.
+Device disappearance, replacement, reset and missing
+snapshots break the interval. Inventory is bound at run start, so hot-added
+endpoints are picked up on a subsequent run. Unresolved native multipath or
+controller-virtualized volumes do not establish complete physical coverage.
+[Linux I/O statistics](https://docs.kernel.org/admin-guide/iostats.html) and
+[block counter units](https://docs.kernel.org/block/stat.html).
+
+Import these as informational `storage_busy_percent`, `storage_read_iops`,
+`storage_write_iops`, `storage_read_bps` and `storage_write_bps`. Keep the
+recorded coverage and unit for each statistic. The existing
+`Segments[].StorageThermal` export supplies assigned rates and achieved
+auxiliary fio counters. It remains separate from all-process device activity,
+kernel busy time, and the configured intensity.
+
+## Historical physical evidence
+
 The bounded integrated functional trial and earlier scoped physical milestones
 remain accepted. The later mounted-drive completed-work pair remains diagnostic.
 The representative reciprocal screen can run when a supported target and
@@ -89,7 +206,7 @@ Its depth distribution describes work at fio, while Linux block-layer time
 and backlog describe the whole device. Missing optional diagnostics stay
 unavailable and do not decide admission, a stop, or a primary verdict.
 
-At 64 KiB the current software policy resolves these illustrative inputs as
+At 64 KiB the historical pilot policy resolves these illustrative inputs as
 follows. These values are planning references with no authorization for a run.
 
 | Media class | 25% IOPS / MiB/s | 50% IOPS / MiB/s |

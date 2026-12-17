@@ -106,6 +106,38 @@ def run_storage_thermal_pilot_policy_checks():
     assert large['effective_bps'] <= large['ceiling_bps'] * .5
 
 
+def run_storage_thermal_moderate_policy_checks():
+    from Modules.lvs_storage_thermal import MODERATE_POLICY, POLICY
+    from Modules.lvs_storage_thermal_runtime import configuration
+
+    config = ThermalConfig(policy=MODERATE_POLICY, access_mode='shared_readonly_opt_in',
+                           aggregate_iops_limit=5000, aggregate_bps_limit=5000 * 65536)
+    wire = json.dumps(config.to_dict())
+    assert json.dumps(configuration(json.loads(wire)).to_dict()) == wire
+    for media, data, system in (('hdd', 40, 7), ('ssd', 1024, 32), ('nvme', 2048, 64)):
+        rate = pilot_rate(config, 'fixture', media)
+        assert (rate['policy'], rate['effective_iops'], rate['effective_bps']) == (MODERATE_POLICY, data, data * 65536)
+        assert rate['ceiling_iops'] == data and rate['ceiling_bps'] == data * 65536
+        assert not rate['physical_thermal_acceptance']
+        for intensity, expected in ((0, 0), (25, data // 2), (50, data), (75, data), (100, data)):
+            assert pilot_rate(replace(config, intensity_percent=intensity), 'fixture', media)['effective_iops'] == expected
+            override = replace(config, per_device_percent={'fixture': intensity})
+            assert pilot_rate(override, 'fixture', media)['effective_iops'] == expected
+        assert pilot_rate(config, 'fixture', media, system=True)['effective_iops'] == system
+        advanced = replace(config, rate_mode='advanced', iops=100_000)
+        assert pilot_rate(advanced, 'fixture', media)['effective_iops'] == data
+        assert pilot_rate(replace(advanced, bandwidth_bytes_per_second=2 * 65536),
+                          'fixture', media)['effective_iops'] == 2
+        for fallback in (replace(config, block_size=131072), replace(config, access_mode='exclusive'),
+                         replace(config, monitoring='approved_unmonitored', unmonitored_approval='fixture')):
+            expected = pilot_rate(replace(fallback, policy=POLICY), 'fixture', media)
+            assert pilot_rate(fallback, 'fixture', media) == dict(expected, policy=MODERATE_POLICY)
+        for system_config in (config, advanced, replace(config, per_device_percent={'fixture': 100})):
+            expected = pilot_rate(replace(system_config, policy=POLICY), 'fixture', media, system=True)
+            assert pilot_rate(system_config, 'fixture', media, system=True) == dict(expected, policy=MODERATE_POLICY)
+    rejects(lambda: pilot_rate(replace(config, intensity_percent=1), 'fixture', 'hdd'))
+
+
 def run_storage_thermal_terminal_checks():
     result = ThermalResult('wwn:test', {'major': 1, 'minor': 2}).to_dict()
     assert not result_successful(result)
@@ -219,6 +251,9 @@ def run_storage_thermal_descriptor_binding_checks():
             bad = deepcopy(backend); bad['fio']['sha256'] = '0'*64
             rejects(lambda: guard_command(str(guard), fd, **dict(kwargs, backend=bad)))
             rejects(lambda: guard_command(str(guard), fd, **dict(kwargs, seconds=0)))
+            for rate in (40, 1024, 2048):
+                command = guard_command(str(guard), fd, **dict(kwargs, block_size=65536, iops=rate))
+                assert command[-3:] == ['65536', str(rate), '120']
             # Production mode refuses regular-file targets before any exec.
             target = Path(directory)/'fixture'; target.write_bytes(bytes(65536))
             targetfd = os.open(target, os.O_RDONLY | os.O_DIRECT)
