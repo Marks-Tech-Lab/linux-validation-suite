@@ -27956,7 +27956,7 @@ def test_stage_execution_runtime_helpers() -> None:
         stop_intel_gpu_top_sidecar=lambda sidecar: calls.append(("sidecar-stop", bool(sidecar))) or {"rows": 1},
         clear_gpu_safety_marker=lambda: calls.append(("marker-clear", True)),
         launch_stage_processes=lambda stage_arg, kernel, run_dir: calls.append(("launch", stage_arg.id, kernel)) or [],
-        stop_stage_processes=lambda processes: calls.append(("stop", len(processes))),
+        stop_stage_processes=lambda processes, **kwargs: calls.append(("stop", len(processes), kwargs["allow_persistence_grace"])),
         telemetry_collect_once=lambda: calls.append(("telemetry", True)),
         poll_stage_process_failures=lambda processes, name: [],
         stage_sensor_events=lambda window: [],
@@ -27981,7 +27981,7 @@ def test_stage_execution_runtime_helpers() -> None:
     assert_equal(stage_plan["intel_gpu_top_sidecar"], {"rows": 1}, "stage execution stores sidecar summary")
     assert_true(("marker", "GPU Stage") in calls, "stage execution writes lifecycle marker")
     assert_true(("sidecar-start", "segment_1") in calls, "stage execution starts sidecar")
-    assert_true(("stop", 0) in calls, "stage execution stops stage processes")
+    assert_true(("stop", 0, True) in calls, "normal stage permits observed persistence allowance")
     assert_true(("marker-clear", True) in calls, "stage execution clears lifecycle marker")
 
     interrupt_stage = SimpleNamespace(
@@ -28038,7 +28038,7 @@ def test_stage_execution_runtime_helpers() -> None:
         stop_intel_gpu_top_sidecar=lambda sidecar: None,
         clear_gpu_safety_marker=lambda: None,
         launch_stage_processes=lambda stage_arg, kernel, run_dir: [],
-        stop_stage_processes=lambda processes: None,
+        stop_stage_processes=lambda processes, **kwargs: calls.append(("interrupted-stop", kwargs["allow_persistence_grace"])),
         telemetry_collect_once=raise_keyboard_interrupt,
         poll_stage_process_failures=lambda processes, name: [],
         stage_sensor_events=lambda window: [],
@@ -28059,6 +28059,7 @@ def test_stage_execution_runtime_helpers() -> None:
         on_operator_stop=operator_events.append,
     )
     assert_true(interrupt_result.run_aborted, "stage execution marks run aborted on operator stop")
+    assert_true(("interrupted-stop", False) in calls, "operator stop retains the original shutdown allowance")
     assert_true(interrupt_result.operator_stop_requested, "stage execution records operator stop")
     assert_equal(interrupt_result.stage_verdict, "aborted", "stage execution aborts interrupted stage")
     assert_equal(operator_events[0]["source"], "tui", "stage execution uses injected operator source")
@@ -28108,7 +28109,7 @@ def test_stage_execution_runtime_helpers() -> None:
         stop_intel_gpu_top_sidecar=lambda sidecar: None,
         clear_gpu_safety_marker=lambda: None,
         launch_stage_processes=lambda stage_arg, kernel, run_dir: [],
-        stop_stage_processes=lambda processes: None,
+        stop_stage_processes=lambda processes, **kwargs: None,
         telemetry_collect_once=lambda: None,
         poll_stage_process_failures=lambda processes, name: [],
         stage_sensor_events=lambda window: [],
@@ -28197,7 +28198,7 @@ def test_stage_adapter_helpers() -> None:
         stop_intel_gpu_top_sidecar=lambda sidecar: None,
         clear_gpu_safety_marker=lambda: output.append(("marker-clear", True)),
         launch_stage_processes=lambda stage_arg, kernel, run_dir: output.append(("launch", kernel)) or [],
-        stop_stage_processes=lambda processes: output.append(("stop", len(processes))),
+        stop_stage_processes=lambda processes, **kwargs: output.append(("stop", len(processes))),
         telemetry_collect_once=lambda: output.append(("telemetry", True)),
         poll_stage_process_failures=lambda processes, name: [],
         stage_sensor_events=lambda window: [],
@@ -28301,7 +28302,7 @@ def test_run_stage_loop_helpers() -> None:
             stop_intel_gpu_top_sidecar=lambda sidecar: None,
             clear_gpu_safety_marker=lambda: None,
             launch_stage_processes=lambda stage, kernel, run_dir: [],
-            stop_stage_processes=lambda processes: None,
+            stop_stage_processes=lambda processes, **kwargs: None,
             telemetry_collect_once=lambda: None,
             poll_stage_process_failures=lambda processes, name: [],
             stage_sensor_events=lambda window: [],

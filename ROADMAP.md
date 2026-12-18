@@ -111,6 +111,14 @@ production validation. The accepted execution, authorization, deployment,
 and recovery scope remains closed. System Dependency Management Phase B
 resumes as the next development priority.
 
+The December 17 evening production runs confirmed the moderate HDD rates and
+continuous device telemetry. The focused follow-up corrects unadmitted rate
+presentation and bounded Vulkan shutdown under observed result-persistence
+latency. Original failed GPU verdicts remain intact. Normal production
+confirmation remains pending for the shutdown correction, and the temporary
+SMART refresh interruption is recorded in the
+[calibration evidence](docs/storage_thermal_stage2b5_calibration.md#normal-production-follow-up).
+
 A normal production run from a Git-less copy reached privileged inspection
 and retained the blocked result in the primary artifacts. The physical
 identity correction keeps conflicting endpoints out of admission while

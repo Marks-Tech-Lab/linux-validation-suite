@@ -15,7 +15,7 @@ from Modules.lvs_gpu_worker_plan import GpuWorkerSpec
 from Modules.lvs_stage_process_control import (StageProcess, stop_stage_processes,
     is_vulkan_compute_worker, vulkan_compute_shutdown_policy,
     VULKAN_COMPUTE_SHUTDOWN_MAX_SECONDS, VULKAN_COMPUTE_FALLBACK_SECONDS)
-from Modules.lvs_worker_evidence import apply_worker_entry_context
+from Modules.lvs_worker_evidence import apply_worker_entry_context, worker_result_events_from_payload
 from Modules.lvs_worker_integrity import worker_result_successful
 from Modules.lvs_compat_export_helpers import preserve_legacy_worker_evidence_contract
 from Modules.lvs_compat_export_gpu import build_gpu_worker_validation_detail
@@ -95,8 +95,9 @@ def entry(root, clock, pid=100, role="vram", delay=7.0):
     return item, payload
 
 
-def stop(items, clock):
-    stop_stage_processes(items, monotonic=clock.monotonic, now_iso=clock.iso)
+def stop(items, clock, *, allow_persistence_grace=False):
+    stop_stage_processes(items, monotonic=clock.monotonic, now_iso=clock.iso,
+                         allow_persistence_grace=allow_persistence_grace)
 
 
 def run_vulkan_shutdown_policy_checks():
@@ -181,6 +182,49 @@ def run_vulkan_shutdown_policy_checks():
         capped = vulkan_compute_shutdown_policy(item, clock.now)
         assert capped["total_allowance_seconds"] == VULKAN_COMPUTE_SHUTDOWN_MAX_SECONDS == 60.0
         assert capped["reason"] == "capped_observed_cycle_timing"
+
+        # Production-shaped persistence contention. The GPU cycle took ~0.2s,
+        # but a single result publication took almost four seconds.
+        clock = Clock(); item, payload = entry(root, clock, 111, delay=10)
+        payload.update(cycle_latency_max_seconds=.214815, cycle_latency_last_seconds=.2)
+        record = dict(operation="result_persistence", outcome="completed", worker_pid=111,
+                      target_id=payload["target_id"], physical_gpu_id=payload["physical_gpu_id"],
+                      worker_result_file=payload["worker_result_file"],
+                      started_monotonic_seconds=980.0, ended_monotonic_seconds=983.9,
+                      elapsed_seconds=3.9)
+        payload["slow_operation_evidence"] = dict(
+            contract_id="linux_validation_suite.gpu_worker_slow_operations", contract_version=1,
+            slowest_by_operation={"result_persistence": record})
+        Path(item.result_path).write_text(json.dumps(payload))
+        assert vulkan_compute_shutdown_policy(item, clock.now)["total_allowance_seconds"] < 5.5
+        for change in ({"worker_pid": 999}, {"elapsed_seconds": 100.0}, {"outcome": "exception:OSError"},
+                       {"ended_monotonic_seconds": 1001.0}, {"worker_result_file": "wrong.json"}):
+            good_record = record.copy()
+            record.update(change)
+            Path(item.result_path).write_text(json.dumps(payload))
+            rejected = vulkan_compute_shutdown_policy(item, clock.now, allow_persistence_grace=True)
+            assert rejected["persistence_allowance_seconds"] == 0
+            record.clear(); record.update(good_record)
+        Path(item.result_path).write_text(json.dumps(payload))
+        stop([item], clock, allow_persistence_grace=True)
+        assert item.shutdown_evidence["reason"] == "observed_cycle_and_persistence_timing"
+        assert abs(item.shutdown_evidence["persistence_allowance_seconds"] - 11.7) < 1e-8
+        assert not item.forced_kill and item.shutdown_evidence["outcome"] == "normal_exit"
+
+        # A normal-stage allowance is still an absolute deadline for a wedged
+        # worker, and a forced exit is reported as a shutdown failure.
+        clock = Clock(); stuck, _ = entry(root, clock, 111, delay=None)
+        record.update(started_monotonic_seconds=920.0, ended_monotonic_seconds=990.0,
+                      elapsed_seconds=70.0)
+        Path(stuck.result_path).write_text(json.dumps(payload))
+        stop([stuck], clock, allow_persistence_grace=True)
+        assert stuck.process.kills == [1060.0]
+        assert stuck.shutdown_evidence["reason"] == "capped_observed_cycle_and_persistence_timing"
+        normalized = apply_worker_entry_context(payload, stuck, return_code=-9)
+        events = worker_result_events_from_payload(normalized, "Power")
+        assert events[0]["category"] == "worker_exit" and events[0]["severity"] == "error"
+        assert "shutdown deadline" in events[0]["message"] and "early" not in events[0]["message"]
+        assert not worker_result_successful(normalized)
 
         # Both workers receive SIGTERM at t=1000; the second gets only the
         # remaining allowance when the first finishes eight seconds later.

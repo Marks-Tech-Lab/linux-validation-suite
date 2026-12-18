@@ -236,11 +236,12 @@ def fallback_worker_payload(
         "status": "crashed" if return_code != 0 else "ok",
         "error_count": 1 if return_code != 0 else 0,
         "observed_exit_code": int(return_code),
-        "last_error": f"{kind} worker exited early with code {return_code}" if return_code != 0 else "",
+        "last_error": "",
     }
     return apply_worker_entry_context(
         payload,
         entry,
+        return_code=return_code,
         stdout_tail=stdout_tail,
         stderr_tail=stderr_tail,
     )
@@ -263,17 +264,19 @@ def worker_result_events_from_payload(
     kind = payload.get("kind", entry_kind)
     observed_exit_code = payload.get("observed_exit_code")
     if observed_exit_code not in (None, 0):
+        if payload.get("expected_termination") and payload.get("shutdown_timed_out") and payload.get("forced_kill"):
+            message = f"{kind} worker exceeded its shutdown deadline and was force-killed (exit code {observed_exit_code})"
+        elif compatibility_backend:
+            message = f"compatibility backend worker exited early with code {observed_exit_code}"
+        else:
+            message = f"{kind} worker exited early with code {observed_exit_code}"
         events.append(
             create_stability_event(
                 "worker_exit",
                 "warning" if compatibility_backend else "error",
                 display_name,
                 kind,
-                (
-                    f"compatibility backend worker exited early with code {observed_exit_code}"
-                    if compatibility_backend
-                    else f"{kind} worker exited early with code {observed_exit_code}"
-                ),
+                message,
                 payload,
             )
         )

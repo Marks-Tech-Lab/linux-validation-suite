@@ -49,7 +49,8 @@ After a stop request, queue submissions, fence waits, timestamp retrieval,
 readback and selected persistence operations are observed. Terminal publication,
 wait-idle, each resource destruction/free, device/instance destruction and claim
 release are observed even if an earlier exception led directly to finalization.
-The forced atexit publication retry is observed without repeating teardown.
+The atexit publication retry is observed without repeating teardown when
+terminal publication was missing or failed.
 
 An entered phase without a corresponding return identifies where the worker
 was last observed, not proof of a permanently hung driver call. Correlate it
@@ -109,3 +110,30 @@ The raw child JSON is not rewritten to retrofit parent observations. Compatibili
 GPU details/worker summaries expose the intact additive `ShutdownEvidence`.
 An accepted timing observation or a normal process exit never substitutes for
 successful arithmetic, required final verification, cleanup or publication.
+
+### December 17 production persistence finding
+
+The AC-CC-0273 PL Validation Power stage ended with two forced GPU exits.
+Both saved `.json.tmp` files contain final verification and cleanup-complete
+observations from the interrupted terminal publication. The published files
+contain the earlier completion checkpoint. The parent recorded 5.43s and
+5.41s shutdown allowances from approximately 0.21s maximum cycles.
+Completed persistence operations earlier in those workers lasted up to
+3.91s and 2.06s. The final publication began 4.56s and 5.18s after SIGTERM.
+The original failed verdict remains authoritative. Storage contention is
+plausible; these observations cannot identify the exact underlying I/O stall.
+
+For normal timed-stage completion, matching current-process slow-operation
+evidence of a completed result publication lasting at least one second can
+add allowance for three publications (one in flight, completion checkpoint,
+and terminal result). Records must match the PID, physical target and result
+destination, and the completed interval must precede the accepted publication
+within the process lifetime. The combined allowance remains capped at the
+existing 60 seconds and is established once at signal dispatch.
+Emergency, operator cancellation and other shutdown callers retain their
+existing bounds. Final verification, device teardown and durable atomic terminal
+publication remain required. A routine final-cycle periodic write and a
+redundant successful terminal atexit rewrite are avoided. Failed or missing
+terminal publication retains its fallback retry and failure handling.
+Parent diagnostics identify a forced shutdown timeout instead of an early exit.
+Production confirmation is pending normal deployment.

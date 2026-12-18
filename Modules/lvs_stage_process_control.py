@@ -98,7 +98,8 @@ def is_vulkan_compute_worker(entry: StageProcess) -> bool:
                     for arg in entry.command))
 
 
-def vulkan_compute_shutdown_policy(entry: StageProcess, now: float) -> Dict[str, Any]:
+def vulkan_compute_shutdown_policy(entry: StageProcess, now: float, *,
+                                   allow_persistence_grace: bool = False) -> Dict[str, Any]:
     """Read bounded current-process evidence; observation cannot authorize success."""
     spec = entry.gpu_spec
     evidence = dict(contract_id="linux_validation_suite.vulkan_compute_shutdown", contract_version=1,
@@ -109,6 +110,7 @@ def vulkan_compute_shutdown_policy(entry: StageProcess, now: float) -> Dict[str,
         observed_cycle_max_seconds=None, timing_evidence_status="rejected",
         compute_allowance_seconds=VULKAN_COMPUTE_FALLBACK_SECONDS - VULKAN_COMPUTE_CLEANUP_SECONDS,
         cleanup_allowance_seconds=VULKAN_COMPUTE_CLEANUP_SECONDS,
+        persistence_allowance_seconds=0.0,
         total_allowance_seconds=VULKAN_COMPUTE_FALLBACK_SECONDS,
         maximum_allowance_seconds=VULKAN_COMPUTE_SHUTDOWN_MAX_SECONDS,
         post_kill_reap_allowance_seconds=5.0,
@@ -165,15 +167,48 @@ def vulkan_compute_shutdown_policy(entry: StageProcess, now: float) -> Dict[str,
                           max(5.0, 2 * cycle + VULKAN_COMPUTE_CLEANUP_SECONDS))
         if age > maximum_age:
             raise ValueError("stale_publication")
-        total = min(VULKAN_COMPUTE_SHUTDOWN_MAX_SECONDS, 2 * cycle + VULKAN_COMPUTE_CLEANUP_SECONDS)
+        base = min(VULKAN_COMPUTE_SHUTDOWN_MAX_SECONDS, 2 * cycle + VULKAN_COMPUTE_CLEANUP_SECONDS)
+        total = base
         evidence.update(observed_cycle_max_seconds=cycle, timing_evidence_status="accepted",
             observed_cycle_count=payload["cycle_count"], requested_compute_allowance_seconds=2 * cycle,
             publication_age_seconds=age, maximum_publication_age_seconds=maximum_age,
             publication_monotonic_seconds=published,
-            compute_allowance_seconds=total - VULKAN_COMPUTE_CLEANUP_SECONDS,
+            compute_allowance_seconds=base - VULKAN_COMPUTE_CLEANUP_SECONDS,
             total_allowance_seconds=total,
             reason="capped_observed_cycle_timing" if total < 2 * cycle + VULKAN_COMPUTE_CLEANUP_SECONDS
                    else "observed_cycle_timing")
+        if allow_persistence_grace:
+            # The cycle timing excludes filesystem work. Allow for an in-flight
+            # publication, the completion checkpoint, and the durable final
+            # result, using observed same-worker I/O latency. Never renew the
+            # absolute deadline or extend the existing emergency/retune path.
+            diagnostics = payload.get("slow_operation_evidence")
+            if isinstance(diagnostics, dict):
+                records = diagnostics.get("slowest_by_operation")
+                record = records.get("result_persistence") if isinstance(records, dict) else None
+                if (diagnostics.get("contract_id") == "linux_validation_suite.gpu_worker_slow_operations"
+                        and diagnostics.get("contract_version") == 1 and isinstance(record, dict)
+                        and record.get("operation") == "result_persistence"
+                        and record.get("worker_pid") == evidence["worker_pid"]
+                        and record.get("target_id") == spec.target_id
+                        and record.get("physical_gpu_id") == spec.physical_gpu_id
+                        and record.get("worker_result_file") == payload.get("worker_result_file")
+                        and record.get("outcome") == "completed"):
+                    try:
+                        start = number(record.get("started_monotonic_seconds"))
+                        end = number(record.get("ended_monotonic_seconds"))
+                        duration = number(record.get("elapsed_seconds"))
+                    except (ValueError, OverflowError):
+                        pass
+                    else:
+                        if (launched <= start < end <= published and duration >= 1.0
+                                and abs(end - start - duration) <= .001):
+                            total = min(VULKAN_COMPUTE_SHUTDOWN_MAX_SECONDS, base + 3 * duration)
+                            evidence.update(observed_persistence_max_seconds=duration,
+                                persistence_allowance_seconds=total - base,
+                                total_allowance_seconds=total,
+                                reason="capped_observed_cycle_and_persistence_timing" if total < base + 3 * duration
+                                       else "observed_cycle_and_persistence_timing")
     except (OSError, ValueError, TypeError, IndexError, OverflowError) as exc:
         # Reasons are bounded policy labels, never raw file contents or paths.
         reason = str(exc) if type(exc) is ValueError else "unavailable_or_malformed_result"
@@ -294,6 +329,7 @@ def stop_stage_processes(
     processes: Iterable[StageProcess],
     timeout_seconds: float = 5,
     *,
+    allow_persistence_grace: bool = False,
     now_iso: Callable[[], str] = lambda: datetime.now().astimezone().isoformat(),
     monotonic: Callable[[], float] = time.monotonic,
 ) -> None:
@@ -357,7 +393,8 @@ def stop_stage_processes(
     for entry in entries:
         try:
             if is_vulkan_compute_worker(entry) and entry.shutdown_evidence is None:
-                entry.shutdown_evidence = vulkan_compute_shutdown_policy(entry, monotonic())
+                entry.shutdown_evidence = vulkan_compute_shutdown_policy(
+                    entry, monotonic(), allow_persistence_grace=allow_persistence_grace)
             poll = getattr(entry.process, "poll", None)
             if not callable(poll) or poll() is None:
                 if entry.shutdown_evidence is not None and entry.termination_requested_monotonic is not None:
@@ -431,7 +468,8 @@ def stop_stage_processes(
                 entry.process.wait(timeout=wait_timeout)
         except Exception as exc:
             if entry.shutdown_evidence is not None:
-                kill_vulkan(entry, str(exc))
+                kill_vulkan(entry, "Vulkan compute shutdown deadline expired"
+                            if isinstance(exc, subprocess.TimeoutExpired) else str(exc))
                 if not entry.shutdown_evidence.get("reap_attempted"):
                     entry.shutdown_evidence["reap_attempted"] = True
                     try:

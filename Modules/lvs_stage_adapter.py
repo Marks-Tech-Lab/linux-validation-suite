@@ -51,7 +51,7 @@ def run_stage_adapter(
     stop_intel_gpu_top_sidecar: Callable[[Optional[Dict[str, Any]]], Optional[Dict[str, Any]]],
     clear_gpu_safety_marker: Callable[[], None],
     launch_stage_processes: Callable[[Any, str, Path], List[Any]],
-    stop_stage_processes: Callable[[List[Any]], None],
+    stop_stage_processes: Callable[..., None],
     telemetry_collect_once: Callable[[], None],
     poll_stage_process_failures: Callable[[List[Any], str], List[Dict[str, Any]]],
     stage_sensor_events: Callable[[Any], List[Dict[str, Any]]],

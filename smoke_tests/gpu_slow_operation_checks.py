@@ -300,6 +300,12 @@ def run_gpu_slow_operation_checks():
     for callback in reversed(callbacks):
         callback()
     assert json.loads(output.getvalue())["evidence"]["records"][-1]["elapsed_seconds"] == 25
+    exiting.terminal_result_published = True
+    output.seek(0); output.truncate()
+    prior_count = exiting.evidence["operation_summary"]["result_persistence"]["count"]
+    for callback in reversed(callbacks):
+        callback()
+    assert exiting.evidence["operation_summary"]["result_persistence"]["count"] == prior_count
 
     # Exercise the exact production persistence function; inject latency, not
     # real sleeps. Verify atomic replacement and unchanged durability policy.

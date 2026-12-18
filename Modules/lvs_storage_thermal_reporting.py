@@ -32,9 +32,12 @@ def activity_projection(payload):
             continue
         device_id = row["device_id"]
         record = row.get("execution") or {}
-        planned = record.get("effective_rate") or (None if blocked else row.get("configured_rate")) or {}
         activity = record.get("fio_activity") or {}
-        observed = not blocked and (device_id in executed or _number(activity.get("active_seconds")) not in (None, 0))
+        admitted = not blocked and row.get("auxiliary_outcome") != "NOT_RUN"
+        observed = admitted and (device_id in executed or _number(activity.get("active_seconds")) not in (None, 0))
+        # Executed devices include interrupted workers even before their first
+        # read. Readiness-only candidates have no actual assignment.
+        planned = (record.get("effective_rate") or row.get("configured_rate") or {}) if observed else {}
         rates = fio_observed_rates(record) if observed else None
         active_seconds = _number(activity.get("active_seconds")) if observed else None
         drives.append({

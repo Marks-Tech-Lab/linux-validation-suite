@@ -402,7 +402,7 @@ def _run_primary_with_aux(payload, fault=None, emergency=None, session_factory=N
         cpu_tuned_avg_power_w=None,gpu_targets=[],gpu_workers_initial=[],gpu_lifecycle_backends=set(),gpu_retune_events=[],stage_error_events=[],stage_failure_reasons=[],
         stage_verdict='pass',stage_aborted=False,stage_abort_reason='',run_aborted=False,abort_on_worker_error=False,abort_on_fail_threshold=False,
         telemetry_interval_seconds=telemetry_interval,progress_interval_seconds=30,strict_threshold_recommendation_warnings=False,
-        launch_stage_processes=lambda *a:calls.append('cpu_started') or [],stop_stage_processes=lambda p:calls.append('cpu_stopped'),
+        launch_stage_processes=lambda *a:calls.append('cpu_started') or [],stop_stage_processes=lambda p, **kwargs:calls.append('cpu_stopped'),
         telemetry_collect_once=lambda:(calls.append('telemetry'),telemetry_times.append(clock()-origin)),poll_stage_process_failures=lambda *a:[],stage_sensor_events=lambda *a:[],
         maybe_retune_gpu_processes=lambda p,*a:p,stage_target_gpu_progress_summary=lambda *a:'',effective_gpu_retune_cooldown_seconds=lambda *a:20,
         worker_result_events_func=lambda *a:([],[]),utilization_events_func=lambda *a:[],backend_effectiveness_events_func=lambda *a:[],vram_attainment_events_func=lambda *a:[],
@@ -952,15 +952,23 @@ def run_thermal_activity_reporting_checks():
                            'effective_rate': {'effective_iops': 8, 'effective_bps': 524288},
                            'fio_activity': {'active_seconds': 2.0, 'achieved_iops': 99}}},
             {'device_id': 'not-selected', 'auxiliary_outcome': 'NOT_RUN',
-             'execution': {'read_ios': 0, 'read_bytes': 0}},
+             'execution': {'read_ios': 0, 'read_bytes': 0},
+             'configured_rate': {'effective_iops': 1024, 'effective_bps': 67108864}},
+            {'device_id': 'interrupted', 'auxiliary_outcome': 'STOPPED',
+             'execution': {'effective_rate': {'effective_iops': 40, 'effective_bps': 2621440}}},
         ],
     }
+    payload['executed_devices'].append('interrupted')
     activity = activity_projection(payload)
-    observed, skipped = activity['drives']
+    observed, skipped, interrupted = activity['drives']
     assert (observed['active_seconds'], observed['read_operations'], observed['read_bytes']) == (2, 6, 393216)
     assert (observed['assigned_iops'], observed['assigned_bytes_per_second']) == (8, 524288)
     assert (observed['achieved_iops'], observed['achieved_bytes_per_second']) == (3, 196608)
-    assert all(skipped[key] is None for key in ('active_seconds', 'read_operations', 'read_bytes', 'achieved_iops'))
+    assert all(skipped[key] is None for key in ('active_seconds', 'read_operations', 'read_bytes',
+                                               'achieved_iops', 'assigned_iops', 'assigned_bytes_per_second'))
+    assert interrupted['assigned_iops'] == 40 and interrupted['active_seconds'] is None
+    blocked = activity_projection({**payload, 'io_admission_state': 'not_admitted'})
+    assert all(d['assigned_iops'] is None and d['assigned_bytes_per_second'] is None for d in blocked['drives'])
     assert activity_projection(None)['outcome'] is None
     assert 'Operator stopped the stage' in '\n'.join(activity_text(activity))
     with tempfile.TemporaryDirectory() as directory:

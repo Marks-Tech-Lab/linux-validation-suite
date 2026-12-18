@@ -211,6 +211,7 @@ class SlowOperationRecorder:
         self.last_finish = self.origin
         self.track_gaps = False
         self.shutdown_diagnostic = None
+        self.terminal_result_published = False
         self.evidence = state["slow_operation_evidence"] = {
             "contract_id": "linux_validation_suite.gpu_worker_slow_operations",
             "contract_version": 1,
@@ -345,15 +346,19 @@ def persist_worker_result(path, state, recorder, *, force=False):
 
 
 def register_worker_exit_diagnostics(recorder, write_result, *, register=atexit.register, stream=None):
+    def retry_terminal():
+        if not recorder.terminal_result_published:
+            write_result("atexit", force=True)
+
     def emit():
         try:
             recorder.emit_terminal(sys.stderr if stream is None else stream)
         except Exception:
             pass
-    # atexit runs in reverse registration order. Include even the existing
-    # fallback result write in the single final diagnostic log snapshot.
+    # Retry a missing/failed terminal publication only. The successfully
+    # finalized snapshot is already durable; another fsync can delay exit.
     register(emit)
-    register(lambda: write_result("atexit", force=True))
+    register(retry_terminal)
 
 
 VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO = 11
@@ -1087,6 +1092,8 @@ def main() -> int:
             else:
                 persist_worker_result(args.result_file, state, stalls, force=force)
             last_result_write_monotonic = now
+            if reason == "finalize":
+                stalls.terminal_result_published = True
             return True
         except Exception as exc:
             state["result_write_error_count"] = int(state.get("result_write_error_count", 0)) + 1
@@ -2049,7 +2056,8 @@ def main() -> int:
                     submission_batch_iterations = new_batch_iterations
                     cached_command_signature = None
             stalls.finish(updates_token)
-            write_result("periodic")
+            if running:
+                write_result("periodic")
             if final_cycle:
                 final_cycle_completed = True
             elif kernel_variant != "stress_hash" or not full_load:

@@ -70,6 +70,20 @@ primary-work outcomes across available configurations. Effective cooling can
 keep temperatures stable during meaningful activity. No separate physical
 campaign or higher-intensity policy is scheduled.
 
+December 17 production follow-up on SE-CC-0004 and AC-CC-0273 confirmed
+approximately 40 IOPS per admitted HDD on six and four drives respectively,
+with roughly 55–65% average measured kernel busy time. The two internal
+data drives blocked by unverified LVM/ZFS ownership on SE-CC-0004 remained
+idle. During AC-CC-0273 Power, all four HDD workers stopped after 555–559s
+when SMART refreshes became stale. Fresh final readings were available and
+cleanup was confirmed. The cause of the delayed refresh remains unconfirmed.
+The eight-second freshness requirement and monitoring-loss safety stops are
+unchanged. Stage-deadline stops in both runs corresponded to the fixed primary
+stage lease, variable preparation time and staggered starts; these shortened
+intervals remain visible in the auxiliary outcome. Candidate rates for
+blocked drives remain in readiness diagnostics, with assignment unavailable
+in the activity projection. SSD and NVMe rates retain their provisional status.
+
 ### Physical-drive activity contract for Baselines v4
 
 The additive `linux_validation_suite.physical_drive_activity` version 1

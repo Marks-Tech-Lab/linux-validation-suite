@@ -73,7 +73,7 @@ def execute_stage_runtime(
     stop_intel_gpu_top_sidecar: Callable[[Optional[Dict[str, Any]]], Optional[Dict[str, Any]]],
     clear_gpu_safety_marker: Callable[[], None],
     launch_stage_processes: Callable[..., List[Any]],
-    stop_stage_processes: Callable[[List[Any]], None],
+    stop_stage_processes: Callable[..., None],
     telemetry_collect_once: Callable[[], None],
     poll_stage_process_failures: Callable[[List[Any], str], List[Dict[str, Any]]],
     stage_sensor_events: Callable[[Any], List[Dict[str, Any]]],
@@ -124,6 +124,7 @@ def execute_stage_runtime(
     auxiliary_error = ""
     primary_end = None
     primary_ended_iso = None
+    normal_shutdown = False
     try:
         if getattr(getattr(stage_modules, "storage_thermal", None), "enabled", False):
             try:
@@ -224,6 +225,7 @@ def execute_stage_runtime(
         if getattr(live_loop_result, "system_safety_interruption", False):
             run_aborted = True
             stage_plan["system_wide_safety_interruption"] = True
+        normal_shutdown = not stage_aborted and not run_aborted
     except KeyboardInterrupt:
         if thermal_session is not None:
             try:thermal_session.revoke_admission()
@@ -256,7 +258,7 @@ def execute_stage_runtime(
             try:thermal_session.revoke_admission()
             except Exception as exc:auxiliary_error = 'Admission revocation failed: '+str(exc)
         try:
-            stop_stage_processes(stage_processes)
+            stop_stage_processes(stage_processes, allow_persistence_grace=normal_shutdown)
         finally:
             if thermal_session is not None:
                 # Auxiliary reconciliation may outlast the primary timed work.

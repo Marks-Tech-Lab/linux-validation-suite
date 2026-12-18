@@ -224,8 +224,8 @@ class WorkloadRunner(WorkloadCpuMemoryMixin, WorkloadGpuRuntimeMixin, WorkloadGp
     def launch_commands(self, stage: StageConfig, cpu_kernel_flavor: str = "") -> List[subprocess.Popen]:
         return [entry.process for entry in self.launch_stage_processes(stage, cpu_kernel_flavor)]
 
-    def stop_stage_processes(self, processes: List[StageProcess]) -> None:
-        stop_stage_process_list(processes)
+    def stop_stage_processes(self, processes: List[StageProcess], *, allow_persistence_grace: bool = False) -> None:
+        stop_stage_process_list(processes, allow_persistence_grace=allow_persistence_grace)
         plan = next(
             (entry.system_memory_plan for entry in processes if getattr(entry, "system_memory_plan", None)),
             None,
