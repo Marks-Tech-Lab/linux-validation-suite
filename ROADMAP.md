@@ -119,6 +119,25 @@ confirmation remains pending for the shutdown correction, and the temporary
 SMART refresh interruption is recorded in the
 [calibration evidence](docs/storage_thermal_stage2b5_calibration.md#normal-production-follow-up).
 
+December 18 BB-SE-0005 controlled comparisons confirmed that normal CPU
+saturation limits guarded QD1 storage activity through scheduler run-queue
+delay. All five NVMe drives reached 2,048 IOPS with idle CPUs. With all 256
+logical CPUs loaded, the two Solidigm drives achieved about 509–513 IOPS
+while their I/O threads waited approximately 98.8% of the observed interval.
+Both arms retained the existing admission, monitoring and cleanup protections.
+The [comparison evidence](docs/storage_thermal_stage2b5_calibration.md#bb-se-0005-controlled-cpu-scheduling-comparison)
+records the observations and calibration limits.
+
+- [ ] **Thermal Assist scheduling follow-up (deferred).** Review and characterize
+  bounded scheduling improvements that reduce auxiliary run-queue delay while
+  preserving primary CPU workload integrity, thread targeting, throughput,
+  clocks, power, thermal behavior and cross-hardware scalability. Preserve
+  required monitoring, read-only execution, safety and recovery, calibrated
+  rates and truthful activity reporting. Require matched evidence and a
+  separately reviewed design before changing production scheduling or I/O
+  architecture. This item remains deferred while System Dependency Management
+  Phase B and the authoritative development queue proceed.
+
 The inactive-member coverage follow-up permits monitored shared reads of
 positively verified locally inactive LVM/ZFS physical members under the
 [existing ownership contract](docs/storage_thermal_shared_data.md#linux-software-raid-lvm-and-zfs).

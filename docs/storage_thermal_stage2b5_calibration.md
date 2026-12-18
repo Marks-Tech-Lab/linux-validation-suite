@@ -126,6 +126,70 @@ Sustained heating effectiveness and primary workload interference remain
 normal production observations. No rate, guard or eligibility change is
 justified by these results.
 
+#### BB-SE-0005 controlled CPU scheduling comparison
+
+The December 18 17:10:01 comparison used the same portable `12fe9c8`
+deployment, five physical NVMe drives and `thermal_moderate_v2` policy.
+Two 60-second stage windows used the existing guarded 64 KiB random-read
+QD1 engine at 2,048 IOPS / 128 MiB/s per drive. The first window had idle
+CPUs. The second used the production native AVX-512 FMA CPU helper with
+256 threads on the same 256 logical CPUs. GPU load was absent from both
+windows. Observed CPU activity was approximately 0.28% and 100% respectively.
+Actual fio runtimes were 48.0 and 47.0 seconds per worker after bounded
+stage preparation and launch reservations.
+
+| Physical endpoint | Idle → loaded fio IOPS | Idle → loaded mean fio latency (µs) | Idle → loaded kernel read latency (µs) | Idle → loaded kernel busy (%) | Loaded I/O-thread run-queue wait (s) | Idle → loaded peak temperature (°C) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| nvme0n1, Samsung 990 PRO 4 TB | 2,048 → 1,211 | 40.63 → 825.60 | 36.38 → 382.31 | 7.36 → 44.18 | 22.16 | 34.85 → 34.85 |
+| nvme1n1, Solidigm 7.68 TB | 2,048 → 513 | 21.18 → 1,947.80 | 17.73 → 20.63 | 3.20 → 0.38 | 40.07 | 47.85 → 47.85 |
+| nvme2n1, Solidigm 7.68 TB | 2,048 → 509 | 22.59 → 1,965.59 | 18.71 → 19.95 | 3.35 → 0.41 | 40.08 | 46.85 → 46.85 |
+| nvme3n1, Samsung 990 PRO 2 TB | 2,048 → 1,509 | 92.61 → 662.40 | 88.38 → 393.03 | 17.79 → 58.88 | 16.24 | 42.85 → 40.85 |
+| nvme4n1, Samsung PM9C1b 2 TB | 2,048 → 1,221 | 133.19 → 818.85 | 128.37 → 452.16 | 26.03 → 53.89 | 17.08 | 44.85 → 43.85 |
+
+Fio results cover each worker's full active interval. Kernel and scheduler
+measurements use the common all-five-worker intervals of 42.597 seconds
+idle and 40.568 seconds loaded. All five I/O threads used normal Linux
+scheduling (`SCHED_OTHER`, nice 0), CPU affinity 0–255, and allowed NUMA
+memory nodes 0–1. Both Solidigm I/O threads were observed on their local
+NUMA node during the loaded interval. Their loaded run-queue waits accounted
+for approximately 98.8% of that interval, with 1.936 and 1.951 ms of mean
+run-queue wait per completed block read. Idle waits were only 3–5 ms across
+the full common interval. The two Solidigm devices thus delivered their
+assigned rates under idle conditions and retained short kernel read times
+under load. CPU scheduling delay was the principal cause of their reduced
+achieved rates during concurrent saturation. Samsung threads also waited
+substantially, with increasingly long block-layer request times under load.
+The relative contributions of scheduler placement, wake-up behavior and
+device-specific request paths to that difference need further isolation.
+
+Both comparisons retained valid temperature monitoring and read-only guard
+evidence, five exercised drives, zero fio errors and confirmed admission
+revocation, worker cleanup and transient identity retirement. The CPU helper
+exited and CPU utilization was measured, with no persisted CPU verification
+result for this short comparison. Neither arm constitutes completed primary
+validation or heating-effectiveness qualification.
+
+The original comparison result JSON and two-second `/proc` scheduler,
+context-switch, CPU activity, physical-drive counter and temperature samples
+are preserved in the local evidence archive
+`results/Archived/2026-12-18_17-10-01_BB-SE-0005_QD1_Scheduling_Comparison/`.
+The archive includes a verified `SHA256SUMS` inventory.
+The production deployment continues using the existing policy and engine.
+
+**Targeted scheduling follow-up (deferred):** evaluate bounded, portable
+ways to reduce auxiliary run-queue delay under concurrent primary workloads.
+Any candidate must preserve primary CPU thread targeting, genuine execution,
+integrity verification, useful throughput, clock behavior, power and thermal
+characteristics, as well as GPU/RAM behavior and the existing storage safety
+contract. Compare matched baseline and candidate conditions with per-worker
+scheduler runtime, wait time, affinity, context switches, achieved I/O,
+primary throughput, clock, power and temperature evidence. Establish limits
+from real CPU and storage capabilities and demonstrate sensible behavior on
+low-core-count, high-core-count, heterogeneous and dense-storage systems.
+Keep reduced auxiliary coverage or achieved activity visible when resources
+are constrained. Scheduling or I/O engine changes require a separately
+reviewed design and focused verification before production adoption.
+
 ### Physical-drive activity contract for Baselines v4
 
 The additive `linux_validation_suite.physical_drive_activity` version 1
