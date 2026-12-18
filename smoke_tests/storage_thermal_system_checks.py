@@ -51,13 +51,73 @@ def run_system_topology_checks():
             rejects(lambda:f.resolver.revalidate(row))
             swap=f.root/'swap.file';swap.write_bytes(bytes(4096))
             (f.proc/'swaps').write_text(f'Filename Type Size Used Priority\n{swap} file 16 0 -1\n')
-            assert not f.resolver.discover(access_mode='shared_readonly_opt_in')[0]['eligible']
-            f.resolver.system_approval['swap']=True
-            r=f.resolver.discover(access_mode='shared_readonly_opt_in')[0];assert r['eligible']
-            (f.proc/'swaps').write_text(f'Filename Type Size Used Priority\n{swap} file 16 4 -1\n')
-            assert f.resolver.revalidate(r)['eligible'],'ordinary swap occupancy invalidated topology'
-            (f.proc/'swaps').write_text(f'Filename Type Size Used Priority\n{swap} file 16 4 -2\n')
-            rejects(lambda:f.resolver.revalidate(r))
+            from Modules.lvs_storage_thermal_system import TRANSIENT_MODE, valid_system_proof
+            f.resolver.system_approval['runtime_mode']=TRANSIENT_MODE
+            original_stat=Path.stat
+            fake=SimpleNamespace(st_mode=0o100600,st_dev=os.makedev(8,0),st_rdev=0,st_ino=11,st_uid=0)
+            with patch('Modules.lvs_storage_thermal_targets.Path.stat',autospec=True,
+                       side_effect=lambda p, **kw: fake if p==swap else original_stat(p,**kw)):
+                assert not f.resolver.discover(access_mode='shared_readonly_opt_in')[0]['eligible']
+                f.resolver.system_approval['swap']=True
+                r=f.resolver.discover(access_mode='shared_readonly_opt_in')[0];assert r['eligible'],r
+                proof=r['system_authorization']
+                assert valid_system_proof(proof,r['device_id'])
+                assert proof['swap_sources'][0]['path']==str(swap) and proof['swap_sources'][0]['kind']=='file'
+                (f.proc/'swaps').write_text(f'Filename Type Size Used Priority\n{swap} file 16 4 -1\n')
+                assert f.resolver.revalidate(r)['eligible'],'ordinary swap occupancy invalidated topology'
+                fake.st_ino=12
+                rejects(lambda:f.resolver.revalidate(r))
+                fake.st_ino=11
+                fake.st_mode=0o100644
+                assert not f.resolver.discover(access_mode='shared_readonly_opt_in')[0]['eligible']
+                fake.st_mode=0o100600
+                (f.proc/'swaps').write_text(f'Filename Type Size Used Priority\n{swap} file 16 4 -2\n')
+                rejects(lambda:f.resolver.revalidate(r))
+            def denied_stat(p,**kw):
+                if p==swap:
+                    raise PermissionError('private swap parent')
+                return original_stat(p,**kw)
+            with patch('Modules.lvs_storage_thermal_targets.Path.stat',autospec=True,side_effect=denied_stat), \
+                 patch('Modules.lvs_storage_thermal_targets.os.geteuid',return_value=1000):
+                from Modules.lvs_storage_thermal_configuration import can_request_system_drive
+                pending=f.resolver.discover(access_mode='exclusive')[0]
+                assert pending['system_drive'] and not pending['eligible'] and can_request_system_drive(pending)
+            # A conventional swap partition is resolved through its physical disk.
+            partition=(f.sys/'sda').resolve()/'sda1';partition.mkdir()
+            for name in ('slaves','holders'):(partition/name).mkdir()
+            for name,value in dict(dev='8:16',partition='1').items():(partition/name).write_text(value)
+            (f.sys/'sda1').symlink_to(partition)
+            swap_device=f.dev/'sda1';swap_device.touch()
+            block=SimpleNamespace(st_mode=0o60660,st_dev=1,st_rdev=os.makedev(8,16),st_ino=22,st_uid=0)
+            (f.proc/'swaps').write_text(f'Filename Type Size Used Priority\n{swap_device} partition 16 0 -1\n')
+            with patch('Modules.lvs_storage_thermal_targets.Path.stat',autospec=True,
+                       side_effect=lambda p, **kw: block if p==swap_device else original_stat(p,**kw)):
+                r=f.resolver.discover(access_mode='shared_readonly_opt_in')[0];assert r['eligible'],r
+                assert r['system_authorization']['swap_sources'][0]['kind']=='partition'
+                (f.proc/'swaps').write_text(f'Filename Type Size Used Priority\n{swap_device} partition 16 8 -1\n')
+                assert f.resolver.revalidate(r)['eligible']
+                block.st_rdev=os.makedev(8,17)
+                assert not f.resolver.discover(access_mode='shared_readonly_opt_in')[0]['eligible']
+                block.st_rdev=os.makedev(8,16)
+            # Memory-only zram remains harmless to system-drive classification;
+            # disk-backed zram writeback is outside the ordinary swap contract.
+            zram=f.disk('zram0',serial='memory',transport='virtual')
+            (zram/'dev').write_text('251:0')
+            (zram/'backing_dev').write_text('none')
+            zram_device=f.dev/'zram0'
+            zram_stat=SimpleNamespace(st_mode=0o60660,st_dev=1,st_rdev=os.makedev(251,0),st_ino=23,st_uid=0)
+            (f.proc/'swaps').write_text(f'Filename Type Size Used Priority\n{zram_device} partition 16 0 -1\n')
+            def swap_stat(p,**kw):
+                if p==zram_device:return zram_stat
+                if p==swap_device:return block
+                return original_stat(p,**kw)
+            with patch('Modules.lvs_storage_thermal_targets.Path.stat',autospec=True,side_effect=swap_stat):
+                r=next(row for row in f.resolver.discover(access_mode='shared_readonly_opt_in') if row['identity']['name']=='sda')
+                assert r['eligible'] and not r['system_authorization']['swap_sources']
+                (zram/'backing_dev').write_text(str(swap_device))
+                r=next(row for row in f.resolver.discover(access_mode='shared_readonly_opt_in') if row['identity']['name']=='sda')
+                assert not r['eligible'] and any('zram writeback' in reason for reason in r['reasons'])
+            (f.proc/'swaps').write_text('Filename Type Size Used Priority\n')
             (f.proc/'1/ns/mnt').unlink();r=f.resolver.discover(access_mode='shared_readonly_opt_in')[0];assert not r['eligible']and r['system_drive']and not r['topology_complete']
 
 
@@ -108,6 +168,14 @@ def run_system_confidentiality_policy_checks():
         manifest=dict(uid=1000,gid=1000,worker_uid=65533,worker_gid=65533,files={'runtime/build/storage_thermal_confidential.so':hashlib.sha256(hook.read_bytes()).hexdigest()},backend={'postexec_confidentiality':{'status':'verified'}})
         with patch('Modules.lvs_storage_thermal_system.pwd.getpwuid',return_value=SimpleNamespace(pw_name='lvs-thermal-worker',pw_gid=65533,pw_shell='/sbin/nologin')),patch('Modules.lvs_storage_thermal_system.os.geteuid',return_value=0),patch('Modules.lvs_storage_thermal_system.owned_path',side_effect=lambda p:p),patch.object(Path,'read_text',read):
             assert SystemAuthority(root,manifest).approve(config())['worker_uid']==65533
+            from Modules.lvs_storage_thermal_system import TRANSIENT_MODE
+            transient=dict(manifest,runtime_mode=TRANSIENT_MODE,identity_unit='fixture',identity_invocation='generation')
+            from unittest.mock import Mock
+            verify=Mock()
+            authority=SystemAuthority(root,transient,verify_temporary=verify)
+            assert authority.approve(config(system_swap=True))['swap'] is True
+            verify.assert_called_once()
+            rejects(lambda:SystemAuthority(root,transient).approve(config(system_swap=True)))
             with patch.object(Path,'read_text',lambda p,*a,**k:'2'if str(p)=='/proc/sys/fs/suid_dumpable'else original(p,*a,**k)):
                 assert SystemAuthority(root,manifest).worker(confidential=False)==(65533,65533)
                 assert SystemAuthority(root,manifest).approve(config())['postexec_required']is True

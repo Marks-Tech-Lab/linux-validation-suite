@@ -32,7 +32,7 @@ def owned_path(path, directory=False):
 
 
 def valid_system_proof(proof, device):
-    return (type(proof) is dict and proof.get('contract')=='shared_system_readonly_v1'
+    valid = (type(proof) is dict and proof.get('contract')=='shared_system_readonly_v1'
             and proof.get('physical_id')==device
             and type(proof.get('device_ids')) in (list,tuple)
             and all(type(item) is str for item in proof['device_ids'])
@@ -43,6 +43,14 @@ def valid_system_proof(proof, device):
             and proof['worker_uid']!=proof['operator_uid']
             and type(proof.get('topology_generation')) is str
             and re.fullmatch('[0-9a-f]{64}',proof['topology_generation']) is not None)
+    if not valid:
+        return False
+    if proof.get('runtime_mode') == TRANSIENT_MODE:
+        sources = proof.get('swap_sources')
+        return (isinstance(sources, list) and (not sources or proof['swap'])
+                and all(isinstance(source, dict) and source.get('kind') in ('file','partition')
+                        and source.get('private') is True and source.get('members') for source in sources))
+    return True
 
 
 def postexec_witness_valid(value,uid,gid,pid,identity):
@@ -134,12 +142,15 @@ class SystemAuthority:
     def approve(self, config):
         if not config.system_device_ids:return None
         if self.manifest.get('runtime_mode') == TRANSIENT_MODE:
-            if len(config.system_device_ids) != 1 or config.system_swap:
-                raise ValueError('Temporary system access requires one explicitly selected system drive and no disk-backed swap authorization')
+            if len(config.system_device_ids) != 1:
+                raise ValueError('Temporary system access requires one explicitly selected system drive')
         uid,gid=self.worker();m=self.manifest
-        return dict(contract='shared_system_readonly_v1', device_ids=list(config.system_device_ids),
+        proof = dict(contract='shared_system_readonly_v1', device_ids=list(config.system_device_ids),
                     colocated=config.control_plane_colocation, swap=config.system_swap,
                     worker_uid=uid, worker_gid=gid, operator_uid=m['uid'],confidentiality='separate_uid_postexec_nondumpable_v1',postexec_required=True)
+        if m.get('runtime_mode') == TRANSIENT_MODE:
+            proof['runtime_mode'] = TRANSIENT_MODE
+        return proof
 
     def activate(self, config, *, device_count=None):
         proof = self.approve(config)

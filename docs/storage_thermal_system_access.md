@@ -39,12 +39,27 @@ ancestry remain authoritative. Ambiguous RAID, ZFS, LVM, integrity/cache/thin,
 multipath and multi-device filesystem stacks remain blocked. Unknown ancestry
 never becomes a confirmed non-system or runnable state.
 
-The transient candidate blocks disk-backed swap on the selected target.
-The historical dedicated-worker contract has a separate `swap:true` case. Regular swap
-files resolve through their containing filesystem's physical ancestry. Zram is
-memory-only only when its authoritative `backing_dev` is `none`; unknown backing
-blocks discovery. Swap usage is volatile and is excluded from topology identity;
-changing swap configuration still invalidates authorization.
+The existing run-local system-drive choice includes authorization for ordinary
+disk-backed swap files and partitions on that drive (`swap:true`). The final
+run review lists the resolved swap sources alongside the selected system
+drive, co-located records and conservative workload assignment. Explicit
+noninteractive requests with `swap:false` retain the disk-backed swap
+restriction. Regular files must match their visible mount's device identity
+and resolve through its physical ancestry. Block swap must resolve through
+the canonical kernel block graph. Zram is memory-only when its authoritative
+`backing_dev` is `none`; unknown backing blocks discovery, and disk-backed
+zram writeback on the selected target remains outside this transient scope.
+
+The reviewed topology generation binds the resolved swap source, file/node
+identity, physical ancestry, configured size and priority, as well as mount
+configuration. The volatile Used field is ignored. A changed source or
+ancestry invalidates admission or stops owned workers during runtime
+revalidation, and cancellation and recovery use the existing authority.
+Unresolved ancestry remains blocked. System drives require temperature
+monitoring even when another data drive receives bounded unmonitored consent.
+If passive discovery cannot access a private swap directory, a physical drive
+already positively classified as system storage can still be requested.
+Privileged readiness must then resolve the swap ancestry before admission.
 
 ## Confidentiality and trusted execution
 
@@ -66,6 +81,15 @@ The earlier policy-zero qualification remains historical evidence.
 An operator/root administrator's ability to compromise the OS is outside this
 boundary. Diagnostic output contains identities/counts, not raw sector payloads
 or encryption keys. Raw reads below dm-crypt do not perform decryption.
+
+Both historical and transient workers rely on the trusted host kernel for
+ordinary paging of process memory. The transient identity reservation does
+not grant access to host swap storage. Ordinary swap files must be root-owned
+and private, and block swap endpoints must be root-owned without public access,
+for a transient system request. The operator's existing privileged disk
+access and offline access to unencrypted swap remain within the existing host
+trust boundary. No memory-lock requirement, swap manipulation, global security
+policy change or workload write capability is introduced.
 
 The native guard's fixed read-only/direct descriptor job, ioctl restrictions,
 privilege drop, deadline/admission protocol and no-write rules remain unchanged.
@@ -110,13 +134,13 @@ CPU/RAM hardware failures from an auxiliary outcome.
 
 ### Transient selected-root fixture
 
-The sealed `ext4-transient-root` and `encrypted-transient-root` cases exercise
+The historical sealed `ext4-transient-root` and `encrypted-transient-root` cases exercised
 the on-demand stager with current native systemd and a real `DynamicUser`
 reservation. They use an ordinary unprivileged operator process, authenticated
 RPC readiness, the protected executable, and genuine reads from the selected
 root's private QEMU image. The guest launcher allows just the sealed root
 identity, requires the co-location acknowledgement, and rejects swap intent.
-It executes the same tool and post-exec confidentiality checks as the
+It executed the same tool and post-exec confidentiality checks as the
 qualified system path. This admission rule exists only in the guest fixture.
 
 On December 7, the final direct ext4 case completed 211 reads in 26.254 seconds.
@@ -142,6 +166,36 @@ owner-loss control killed the supervisor after admission and retained ARMED
 and the temporary identity. A fresh bootstrap refused that obligation.
 Earlier dedicated-account fault coverage and transient data-drive fault
 coverage retain their own scopes.
+
+### Transient ordinary-swap follow-up
+
+On December 18 the sealed `ext4-transient-swap` VM case used a private NVMe
+root image with a root-owned regular swap file. The ordinary transient provider
+required explicit run-local system selection and swap consent in the existing
+review. The same plan without swap consent was blocked. An unauthorized peer
+was rejected and the actual worker supplied the verified nondumpable
+post-exec witness from the temporary UID/GID reservation.
+
+While an admitted worker was reading, guest paging advanced `pswpout` by
+4,096 pages and swap Used increased from 0 to 16,380 KiB without changing the
+topology generation. The 35-second primary fixture ran 181 auxiliary 64 KiB
+reads in 22.625 seconds at the bounded 8 IOPS characterization rate, with a
+truthful deadline STOPPED outcome. An additional cancellation arm performed
+27 reads in 3.375 seconds. Both retained zero worker write/discard/flush/I/O
+error counts, confirmed worker cleanup and admission revocation. The final
+canonical journal was CLEAN, the runtime was removed, the temporary identity
+was released and static accounts were unchanged. Primary and temperature
+inputs were synthetic. Ordinary swap partitions, unresolved backing,
+configuration changes and monitoring-loss behavior are covered by focused
+software fixtures.
+
+Retained VM evidence is under `/tmp/lvs-wave2a-jo_k8z3w/evidence`, source
+fingerprint `2c1deba74db24dbbf66c7e607ee06b19fd9ec28b974a8e8590520a9ad095e26b`.
+The final source differs only in passive permission-denied swap discovery,
+which has a separate focused regression; the privileged path is identical.
+Two earlier fixture attempts identified missing guest blkid and an outdated
+synthetic shutdown callback. Both were corrected before this successful
+case. Native production confirmation remains pending normal deployment.
 
 ### Historical dedicated-account fixtures
 

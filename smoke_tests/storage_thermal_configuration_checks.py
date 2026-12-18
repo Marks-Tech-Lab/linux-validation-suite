@@ -45,6 +45,7 @@ def passive_inventory(root):
         (dev / name).touch()
     targets = ThermalTargets(sys_class=devices, dev_root=dev, hwmon=root / 'hwmon', udev=root / 'udev')
     targets.topology_complete = True
+    targets.swap_sources = []
     return targets
 
 
@@ -136,18 +137,22 @@ def run_thermal_system_review_checks():
         change('drive:' + drive, 'system', record=passive)
         stage = edit.profile.stages[0]
         cfg = stage_config(stage)
-        assert cfg.device_ids == cfg.system_device_ids == [drive] and cfg.control_plane_colocation and not cfg.system_swap
+        assert cfg.device_ids == cfg.system_device_ids == [drive] and cfg.control_plane_colocation and cfg.system_swap
         saved = service.profile_loader.profile_payload(edit.profile)
         thermal = saved['stages'][0]['modules']['storage_thermal']
         assert not {'system_device_ids', 'control_plane_colocation', 'system_swap'} & thermal.keys()
         assert thermal['temperature_limit_c'] == 45 and source.read_bytes() == before
         proof = dict(contract='shared_system_readonly_v1', physical_id=drive, device_ids=[drive],
-                     colocated=True, swap=False, worker_uid=64000, worker_gid=64000,
+                     colocated=True, swap=True, worker_uid=64000, worker_gid=64000,
                      operator_uid=1000, topology_generation='f' * 64)
         resolved = pilot_rate(cfg, drive, 'hdd', system=True)
         row = dict(system, rate=resolved, system_authorization=proof)
         assert automatic_limits(cfg, {'targets': [row]}) == (7, 458752)
         assert automatic_limits(cfg, {'targets': [dict(row, system_authorization={})]}) is None
+        assert automatic_limits(cfg, {'targets': [dict(row, system_authorization=dict(proof, swap=False))]}) is None
+        from Modules.lvs_storage_thermal_execution import swap_review_text
+        assert '/swapfile (file)' in swap_review_text(dict(row, system_authorization=dict(
+            proof, swap_sources=[dict(path='/swapfile', kind='file')])))
         plan = dict(status='READY', configuration=cfg.to_dict(), runnable_devices=[drive],
                     installed_runtime=dict(runtime_mode=TRANSIENT_MODE, generation='generation'))
         plans = {key(stage): plan}

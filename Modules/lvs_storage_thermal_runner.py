@@ -234,7 +234,7 @@ class ThermalRunner:
                     if thermal is not None:
                         fault = temperature_fault(thermal, reading)
                         if fault:
-                            if not why and not inactive and temperature_unavailable(reading) and rate.get('effective_iops', 0) > 0:
+                            if not why and not inactive and not row.get('system_drive') and temperature_unavailable(reading) and rate.get('effective_iops', 0) > 0:
                                 unmonitored_candidates.append(row['device_id'])
                             why.append(fault)
             state='discovered' if not chosen else 'blocked' if why else 'skipped' if rate.get('effective_iops')==0 else 'ready'
@@ -333,7 +333,7 @@ class ThermalRunner:
             raise ValueError('readiness changed; preview and confirm again')
         if (plan.get('source_provenance') or {}).get('source',{}).get('digest')!=(fresh.get('source_provenance') or {}).get('source',{}).get('digest'):
             raise ValueError('source identity changed after preview')
-        proof_fields = ('identity', 'temperature_policy', 'holder_proofs', 'storage_ownership')
+        proof_fields = ('identity', 'temperature_policy', 'holder_proofs', 'storage_ownership', 'system_authorization')
         if len(plan['targets']) != len(fresh['targets']):
             raise ValueError('target coverage changed after preview')
         for before,after in zip(plan['targets'],fresh['targets']):
@@ -519,7 +519,7 @@ class ThermalRunner:
                             matches = current.get(row['device_id'], ())
                             refreshed = matches[0] if len(matches) == 1 else {}
                         if refreshed is not None and (not refreshed.get('eligible') or any(
-                                refreshed.get(key) != row.get(key) for key in ('identity', 'holder_proofs', 'storage_ownership'))):
+                                refreshed.get(key) != row.get(key) for key in ('identity', 'holder_proofs', 'storage_ownership', 'system_authorization'))):
                             stop(job,'device identity/topology changed',True);emergency=True;stop_all=True
                         counters=activity.get((row['identity']['major'],row['identity']['minor']))
                         baseline=job.get('baseline')

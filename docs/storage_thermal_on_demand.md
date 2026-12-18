@@ -112,9 +112,10 @@ The normal screen contains:
   setting keeps its prior absolute rates. See the
   [rate policy and calibration limits](storage_thermal_stage2b5_calibration.md#provisional-moderate-use-production-policy).
 - **System drive access**: excluded by default. In a pending run, the physical
-  picker can allow shared reads and co-location of LVS records on one system
-  drive. Review the exact target in **Review and run**. Disk-backed swap on
-  the selected drive blocks readiness.
+  picker can allow shared reads alongside co-located LVS records and verified
+  disk-backed swap on one system drive. **Review and run** shows the exact
+  target and swap sources. Existing paging continues normally. Unresolved
+  ownership or unsupported swap backing blocks readiness.
 - **Temperature protection**: Required by default. On authorized run review, LVS
   offers one acknowledgment that lists the affected physical drives, limits and
   stages if telemetry is genuinely unavailable. Declining keeps eligible monitored
@@ -233,7 +234,8 @@ supervision do not install or boot-enable a permanent service. Existing installa
 remain untouched and conflicting ownership is refused. Native system-drive
 selection is qualified within the Bazzite Samsung scope in the
 [release notes](release_notes_v0.5.4-alpha.md). The transient provider requires
-one explicitly selected system drive and excludes disk-backed swap on it.
+one explicitly selected system drive with required temperature monitoring
+and verified ancestry, including any authorized conventional disk-backed swap.
 
 The boundary itself performs no installation or automatic migration. Legacy-service
 handoff requires its separate explicit approval, preserving canonical recovery,

@@ -86,7 +86,7 @@ def run_profile_thermal_summary_checks():
         for stage in profile.stages:
             config = stage_config(stage)
             assert config.selection == 'all_internal' and config.system_device_ids == [system_id]
-            assert config.control_plane_colocation and not config.system_swap
+            assert config.control_plane_colocation and config.system_swap
         assert all('system_device_ids' not in stage['modules']['storage_thermal']
                    for stage in loader.profile_payload(profile)['stages'])
         set_run_system_drive(profile, None, [])

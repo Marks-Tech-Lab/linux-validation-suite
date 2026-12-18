@@ -126,6 +126,14 @@ Unresolved ownership stays excluded. The saved December 17 SE-CC-0004
 evidence cannot retrospectively qualify its two blocked data drives.
 Confirmation is pending through normal deployment.
 
+The transient system-drive swap follow-up reuses the qualified dedicated
+worker and transient reservation, confidentiality, admission and recovery
+contracts. The same run review now covers positively resolved ordinary
+swap files and partitions. The sealed December 18 ext4 transient VM confirmed
+real paging alongside admitted guarded reads, cancellation and CLEAN recovery.
+Native production confirmation remains pending. See the
+[system-drive contract and evidence](docs/storage_thermal_system_access.md#transient-ordinary-swap-follow-up).
+
 A normal production run from a Git-less copy reached privileged inspection
 and retained the blocked result in the primary artifacts. The physical
 identity correction keeps conflicting endpoints out of admission while

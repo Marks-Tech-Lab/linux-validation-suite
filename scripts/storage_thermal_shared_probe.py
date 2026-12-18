@@ -25,7 +25,7 @@ except ModuleNotFoundError:
 ROOT=Path(__file__).resolve().parent
 if ROOT.name=='scripts':ROOT=ROOT.parent
 KERNEL='7.2.9-200.fc44.x86_64'
-TRANSIENT_ROOT = ('ext4-transient-root', 'encrypted-transient-root')
+TRANSIENT_ROOT = ('ext4-transient-root', 'encrypted-transient-root', 'ext4-transient-swap')
 TRANSIENT_SELECTED = TRANSIENT_ROOT + ('two-target-transient-data',)
 TRANSIENT_KERNEL = '7.3.6-300.fc45.x86_64'
 TRANSIENT_KERNEL_SHA256 = '059f44db45d62faad631b435cf44aec490b0ffeb7d6d1850aa79b1072d22791a'
@@ -60,8 +60,10 @@ def build_fixture(bundle,root,token,args):
         (root/'usr/sbin').mkdir(parents=True,exist_ok=True)
         for source in ('/usr/sbin/useradd','/usr/sbin/nologin'):
             copy_binary(root,source,source.lstrip('/'))
-    if args.campaign.endswith('system'):
+    if args.campaign.endswith('system') or args.campaign == 'ext4-transient-swap':
         for name in ('mkswap','swapon','swapoff'):copy_binary(root,'/usr/sbin/'+name,'bin/'+name)
+    if args.campaign in TRANSIENT_SELECTED:
+        copy_binary(root, str(Path(shutil.which('blkid')).resolve()), 'usr/bin/blkid')
     if args.campaign.startswith('encrypted'):
         for source,dest in [('/usr/sbin/cryptsetup','bin/cryptsetup'),('/usr/sbin/mkfs.btrfs','bin/mkfs.btrfs'),('/usr/sbin/mkfs.ext4','bin/mkfs.ext4'),('/usr/sbin/dmsetup','bin/dmsetup')]:copy_binary(root,source,dest)
     if args.campaign in SYSTEMD_CASES:
@@ -548,6 +550,13 @@ def verify(result):
                     'canonical_CLEAN', 'idle_cleanup', 'identity_released', 'static_accounts_unchanged',
                     'foreign_peer_rejected'):
             require(result.get(key), key)
+        return
+    if result.get('contract') == 'lvs.storage_thermal.transient_swap_vm.v1':
+        for key in ('guarded_execution', 'authorization_negative', 'authenticated_readiness',
+                    'canonical_CLEAN', 'idle_cleanup', 'identity_released', 'static_accounts_unchanged',
+                    'foreign_peer_rejected', 'swap_configuration_unchanged', 'paging_during_admission'):
+            require(result.get(key), key)
+        require(result['swapout_pages'] > 0, 'no actual paging during the admitted workload')
         return
     if result.get('contract') == 'lvs.storage_thermal.transient_data_pair_vm.v1':
         for key in ('canonical_CLEAN', 'idle_cleanup', 'identity_released', 'static_accounts_unchanged',

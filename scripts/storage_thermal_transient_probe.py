@@ -67,15 +67,19 @@ def selected_root_client(identity, candidate):
     denied = preview(base, expected_runtime=approved)
     assert denied['status'] == 'BLOCKED' and not denied['runnable_devices'], denied
     config = replace(base, system_device_ids=[identity], control_plane_colocation=True)
-    try:
-        preview(replace(config, system_swap=True), expected_runtime=approved)
-    except (OSError, ValueError) as error:
-        assert 'no disk-backed swap authorization' in str(error), error
-    else:
-        raise AssertionError('Swap configuration exceeded the sealed approval')
+    swap_case = Path('/shared-campaign').read_text() == 'ext4-transient-swap'
+    if swap_case:
+        excluded = preview(config, expected_runtime=approved)
+        assert excluded['status'] == 'BLOCKED' and not excluded['runnable_devices'], excluded
+        config = replace(config, system_swap=True)
     plan = preview(config, expected_runtime=approved,
                    generation=denied['installed_runtime']['generation'])
     assert plan['status'] == 'READY' and plan['runnable_devices'] == [identity], plan
+    target, = [row for row in plan['targets'] if row['device_id'] == identity]
+    if swap_case:
+        assert target['system_authorization']['swap'] is True
+        source, = target['system_authorization']['swap_sources']
+        assert source['path'] == '/fixture.swap' and source['kind'] == 'file' and source['private']
     directory = Path('/var/tmp/lvs-root-operator/integrated')
     result = _integrated_client_stage(config, directory)
     auxiliary = result['auxiliary']
@@ -91,7 +95,6 @@ def selected_root_client(identity, candidate):
         ('write_ios', 'discard_ios', 'flush_ios', 'errors', 'outstanding_descriptors')), device
     worker, = auxiliary['stage_launch_ownership']['workers']
     assert worker['io_admission'] == 'committed' and worker['reaped'] is True, worker
-    target, = [row for row in plan['targets'] if row['device_id'] == identity]
     authority = target['system_authorization']
     assert postexec_witness_valid(device['guard_evidence']['postexec_confidentiality'],
         authority['worker_uid'], authority['worker_gid'], device['pid'], target['identity']), device
@@ -186,12 +189,71 @@ def _run_selected_fixture(hook, command):
     assert different_peer.returncode, 'Foreign UID obtained authenticated runtime health'
     assert ('EOFError' in different_peer.stderr or 'ConnectionResetError' in different_peer.stderr
             or 'BrokenPipeError' in different_peer.stderr or 'credential' in different_peer.stderr.lower()), different_peer.stderr
-    done = subprocess.run(['/usr/bin/python3', '-B', '/lvs/scripts/storage_thermal_transient_probe.py',
-        *command, str(candidate)], user=1000, group=1000, extra_groups=(),
-        capture_output=True, text=True, env=dict(PATH='/usr/bin:/bin', PYTHONPATH='/lvs'), timeout=180)
-    Path('/control/client.stdout').write_text(done.stdout)
-    Path('/control/client.stderr').write_text(done.stderr)
-    assert done.returncode == 0, done.stderr
+    client = ['/usr/bin/python3', '-B', '/lvs/scripts/storage_thermal_transient_probe.py', *command, str(candidate)]
+    options = dict(user=1000, group=1000, extra_groups=(), env=dict(PATH='/usr/bin:/bin', PYTHONPATH='/lvs'))
+    paging = {}
+    if Path('/shared-campaign').read_text() == 'ext4-transient-swap':
+        import mmap
+        from Modules.lvs_storage_thermal_targets import ThermalTargets
+        def swapout():
+            return int(dict(line.split() for line in Path('/proc/vmstat').read_text().splitlines())['pswpout'])
+        def swap_used():
+            return int(next(line.split()[3] for line in Path('/proc/swaps').read_text().splitlines()
+                            if line.startswith('/fixture.swap')))
+        def active_owner(directory):
+            try:
+                workers = json.loads((directory/'launch_ownership.json').read_text())['workers']
+            except (OSError, ValueError, KeyError):
+                return False
+            return any(worker.get('io_admission') == 'committed' and not worker.get('reaped') for worker in workers)
+        targets = ThermalTargets()
+        before = targets.topology()
+        assert not before[2]
+        generation = targets.topology_generation
+        with Path('/control/client.stdout').open('w') as out, Path('/control/client.stderr').open('w') as err, \
+             subprocess.Popen(client, stdout=out, stderr=err, **options) as process:
+            try:
+                deadline = time.monotonic() + 80
+                active = False
+                while process.poll() is None and time.monotonic() < deadline:
+                    for live in Path('/var/lib/lvs-thermal/integrated/1000').glob('*/live.json'):
+                        try:
+                            observation = json.loads(live.read_text())
+                        except (OSError, ValueError):
+                            continue
+                        active = active_owner(live.parent) and any(
+                            (entry.get('observation') or {}).get('device_read_ios_since_launch', 0) > 0
+                            for entry in observation.get('devices', ()))
+                        if active:
+                            break
+                    if active:
+                        break
+                    time.sleep(.1)
+                assert active, 'no admitted drive activity before paging'
+                before_pages = swapout()
+                used_before = swap_used()
+                with mmap.mmap(-1, 16*1024**2, flags=mmap.MAP_PRIVATE|mmap.MAP_ANONYMOUS) as memory:
+                    memory.write(b'P'*(16*1024**2))
+                    memory.madvise(21)  # MADV_PAGEOUT, guest fixture only
+                    time.sleep(1)
+                    paging['swapout_pages'] = swapout() - before_pages
+                    assert paging['swapout_pages'] > 0 and memory[0] == ord('P')
+                    paging['swap_used_before_kib'] = used_before
+                    paging['swap_used_during_kib'] = swap_used()
+                    assert paging['swap_used_during_kib'] > used_before and active_owner(live.parent)
+                    current = targets.topology()
+                    assert not current[2] and targets.topology_generation == generation
+                    paging['swap_configuration_unchanged'] = True
+                paging['paging_during_admission'] = True
+                assert process.wait(timeout=100) == 0, Path('/control/client.stderr').read_text()
+            finally:
+                if process.poll() is None:
+                    process.kill()
+    else:
+        done = subprocess.run(client, capture_output=True, text=True, timeout=180, **options)
+        Path('/control/client.stdout').write_text(done.stdout)
+        Path('/control/client.stderr').write_text(done.stderr)
+        assert done.returncode == 0, done.stderr
     end = time.monotonic() + 55
     while root.exists() and time.monotonic() < end:
         time.sleep(.2)
@@ -208,6 +270,7 @@ def _run_selected_fixture(hook, command):
                 invocation=installed['identity_invocation'], canonical_CLEAN=True, idle_cleanup=True,
                 identity_released=True, static_accounts_unchanged=True,
                  foreign_peer_rejected=True, synthetic_temperature=True, synthetic_primary=True)
+    proof.update(paging)
     if command[0] == '--selected-root' and Path('/shared-campaign').read_text() == 'ext4-transient-root':
         restarted = invoke()
         assert restarted.returncode == 0, restarted.stderr
@@ -245,6 +308,14 @@ def selected_root(path):
     from Modules.lvs_storage_thermal_targets import ThermalTargets
 
     token = seal()
+    swap_case = Path('/shared-campaign').read_text() == 'ext4-transient-swap'
+    if swap_case:
+        # Sealed disposable ext4 root only. Production never changes swap.
+        with open('/fixture.swap', 'xb') as swap:
+            os.fchmod(swap.fileno(), 0o600)
+            os.posix_fallocate(swap.fileno(), 0, 32*1024**2)
+        subprocess.run(['/bin/mkswap', '/fixture.swap'], check=True, capture_output=True)
+        subprocess.run(['/bin/swapon', '/fixture.swap'], check=True, capture_output=True)
     rows = ThermalTargets().discover(access_mode='shared_readonly_opt_in')
     row, = [row for row in rows if row['identity']['path'] == path and row['system_drive'] is True]
     identity = row['device_id']
@@ -266,7 +337,8 @@ if integrated_serve or integrated_client:
  RuntimePolicy.runner = fixture_runner
 '''
     evidence = _run_selected_fixture(hook, ['--selected-root', identity])
-    return dict(evidence, contract='lvs.storage_thermal.transient_root_vm.v1', identity=identity,
+    return dict(evidence, contract=('lvs.storage_thermal.transient_swap_vm.v1' if swap_case
+                                    else 'lvs.storage_thermal.transient_root_vm.v1'), identity=identity,
                 guarded_execution=True, authorization_negative=True, authenticated_readiness=True)
 
 

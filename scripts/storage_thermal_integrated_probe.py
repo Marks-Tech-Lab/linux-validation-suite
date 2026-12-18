@@ -58,7 +58,7 @@ def primary(plan,config,path,seconds,cancel_after=None,temperature_stop=False,de
         cpu_tuned_avg_power_w=None,gpu_targets=[],gpu_workers_initial=[],gpu_lifecycle_backends=set(),gpu_retune_events=[],stage_error_events=[],stage_failure_reasons=[],
         stage_verdict='pass',stage_aborted=False,stage_abort_reason='',run_aborted=False,abort_on_worker_error=False,abort_on_fail_threshold=False,
         telemetry_interval_seconds=.2,progress_interval_seconds=30,strict_threshold_recommendation_warnings=False,
-        launch_stage_processes=lambda *a:[],stop_stage_processes=lambda *a:None,
+        launch_stage_processes=lambda *a:[],stop_stage_processes=lambda *a, **kw:None,
         telemetry_collect_once=sample,poll_stage_process_failures=lambda *a:[],stage_sensor_events=lambda *a:[],
         maybe_retune_gpu_processes=lambda p,*a:p,stage_target_gpu_progress_summary=lambda *a:'',effective_gpu_retune_cooldown_seconds=lambda *a:20,
         worker_result_events_func=lambda *a:([],[]),utilization_events_func=lambda *a:[],backend_effectiveness_events_func=lambda *a:[],vram_attainment_events_func=lambda *a:[],

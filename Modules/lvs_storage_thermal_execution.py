@@ -76,6 +76,17 @@ def _ready_system_plans(profile, plans):
             and set(plan.get('runnable_devices', ())) & set(plan.get('configuration', {}).get('system_device_ids', ()))}
 
 
+def swap_review_text(target):
+    proof = target.get('system_authorization') or {}
+    sources = proof.get('swap_sources')
+    if sources is None:
+        return 'Disk-backed swap disposition is unavailable in this readiness record.'
+    if not sources:
+        return 'No disk-backed swap on this system drive in the reviewed topology.'
+    details = ', '.join(f"{source['path']} ({source['kind']})" for source in sources)
+    return f'Existing disk-backed swap will remain active alongside shared reads ({details}).'
+
+
 def confirm_system_execution(profile, plans):
     """Record affirmative review of the exact prepared run-local system scope."""
     system = _ready_system_plans(profile, plans)
@@ -139,6 +150,9 @@ def preparation_text(profile, plans):
         if system:
             lines.append(f'  System drive for this run: {named(system)}. Shared read-only access. '
                          'LVS logs and recovery records may share the drive.')
+            for target in plan.get('targets', ()):
+                if target['device_id'] in system:
+                    lines.append('  ' + swap_review_text(target))
         lines.append(f"  Requested: {config['block_size']} byte reads, QD{config['queue_depth']}; "
                      f"{config['rate_mode']}, ordinary {config['intensity_percent']}% / system {config['system_intensity_percent']}%")
         for row in plan.get('targets', []):
@@ -222,6 +236,7 @@ def confirmation_summary(profile, plans):
                     lines.append(f"  System drive {drive_label(choice)} ({drive}). "
                                  f"Shared read-only at {rate['effective_iops']} IOPS / {rate['effective_bps']} B/s. "
                                  "LVS logs and recovery records may share the drive.")
+                    lines.append('  ' + swap_review_text(choice))
         else:
             reason = plan.get('operator_reason')
             if not reason:

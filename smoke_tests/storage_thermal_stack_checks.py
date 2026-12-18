@@ -134,7 +134,7 @@ def run_inactive_member_checks():
             (f.sys/name).symlink_to(node)
             (f.dev/name).touch()
             member_stats[f.dev/name] = SimpleNamespace(st_mode=stat.S_IFBLK, st_rdev=os.makedev(8, minor),
-                                                       st_dev=1, st_ino=minor)
+                                                       st_dev=1, st_ino=minor, st_uid=0)
             write_label(node, label)
             return node
 

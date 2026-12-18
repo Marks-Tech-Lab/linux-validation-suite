@@ -88,8 +88,11 @@ introduced. One physical target remains one worker/budget/temperature associatio
 run review can authorize one individually selected, supported internal system
 drive for shared read-only access. This requires explicit co-location consent,
 the current peer and readiness generation, a verified temporary identity and
-required temperature monitoring. Disk-backed swap on the selected drive remains
-blocked. All existing topology, media and transport checks continue to apply.
+required temperature monitoring. Conventional disk-backed swap files and
+partitions can share the selected drive when their ancestry and ownership
+are verified and included in the same run review. Occupancy changes caused by
+ordinary paging do not change the authorization. All existing topology,
+media and transport checks continue to apply.
 The earlier dedicated-identity evidence and the sealed selected-root fixtures
 retain their recorded scopes. See the [test scope and remaining gates](storage_thermal_system_access.md#transient-selected-root-fixture).
 No global core-dump/security policy is changed.
@@ -111,8 +114,8 @@ The protected runtime manifest records the systemd invocation ID of the
 process-free DynamicUser reservation. Readiness, execution construction, and
 cleanup verify that invocation, the unit properties, and the resolved UID/GID.
 A re-created reservation with the same name and numbers cannot substitute for
-the original invocation. System-drive authorization remains blocked on this
-runtime pending qualification of that separate contract.
+the original invocation. System-drive authorization requires this verified
+reservation and the independently verified post-exec confidentiality tools.
 Active handler/worker ownership prevents idle shutdown. After 30 idle seconds,
 with no owned handlers/groups and no canonical recovery blocker, the service exits.
 A mapped client bootstrap can be reused after recreation only when its bytes

@@ -130,6 +130,7 @@ def _rate_errors(row,configuration,planned,plan):
         proof=planned.get('system_authorization')
         if (not valid_system_proof(proof,row['device_id']) or row.get('system_authorization')!=proof or
                 row['device_id'] not in (configuration or {}).get('system_device_ids',[]) or
+                proof.get('swap') != (configuration or {}).get('system_swap',False) or
                 not (configuration or {}).get('control_plane_colocation') or
                 (row.get('guard_evidence') or {}).get('uid')!=proof.get('worker_uid') or
                 (row.get('guard_evidence') or {}).get('gid')!=proof.get('worker_gid')):

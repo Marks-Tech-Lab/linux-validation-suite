@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -13,6 +14,7 @@ import struct
 from .lvs_storage_thermal_crypt import crypt_status, lvm_status
 from .lvs_storage_thermal_mounts import overlay_layers, composefs_image
 from .lvs_storage_thermal_stacks import block_signature, inactive_member_identity, md_status, zfs_pools
+from .lvs_storage_thermal_system import TRANSIENT_MODE
 
 from .lvs_storage_inventory import build_storage_device_entry, clean_storage_value
 from .lvs_storage_benchmark_target import parse_mountinfo, StorageTargetResolver
@@ -24,6 +26,7 @@ from .lvs_telemetry_storage_sources import (
 
 MOUNT_NAMESPACE_UNVERIFIED = 'mount namespace proof unavailable; authorized native-host discovery required'
 ZFS_PRIVILEGE_PENDING = 'imported ZFS membership requires authorized native-host discovery'
+SWAP_PRIVILEGE_PENDING = 'swap ancestry requires authorized native-host discovery'
 INACTIVE_SIGNATURES = {'LVM2_member', 'zfs_member'}
 
 
@@ -147,12 +150,15 @@ class ThermalTargets:
         active, system, problems = set(), set(), []
         self.complex_mount_members=set()
         self.swap_members=set()
+        self.swap_sources=[]
         self.topology_generation=None
+        self.topology_config_generation=None
         self.topology_complete=False
         self.zfs_ownership={}
         self.stack_status_cache={}
         self.inactive_context = None
         self.inactive_context_error = None
+        reading_swap = False
         try:
             # Refuse known containers; mount visibility plus O_EXCL is required.
             if Path('/.dockerenv').exists() or Path('/run/.containerenv').exists():
@@ -200,14 +206,17 @@ class ThermalTargets:
                     lines[mount]=line
                     if mount.filesystem=='overlay':
                         overlay_records.setdefault(mount,set()).add(line.split(' - ',1)[1])
-            def path_members(path,seen):
+            def path_members(path,seen,expected_device=None):
                 resolved=path.resolve(strict=True)
                 candidates=[m for m in mounts if resolved==m.mount_point or m.mount_point in resolved.parents]
                 if not candidates:raise ValueError('backing path has no visible mount')
                 depth=max(len(m.mount_point.parts) for m in candidates)
                 matches=set(m for m in candidates if len(m.mount_point.parts)==depth)
                 if len(matches)!=1:raise ValueError('backing path mount is ambiguous')
-                return members_for(matches.pop(),seen)
+                mount = matches.pop()
+                if expected_device is not None and mount.major_minor != expected_device:
+                    raise ValueError('swap file device does not match its visible mount')
+                return members_for(mount,seen)
             def members_for(mount,seen=()):
                 if mount in seen:raise ValueError('overlay backing mount cycle or detached layer without proof')
                 if mount.filesystem in memory_fs:return set()
@@ -255,25 +264,47 @@ class ThermalTargets:
                     continue  # retain positive ancestry from every other mount
                 active |= members
                 if is_system:system |= members
+            reading_swap = True
             swap_text=(self.proc/'swaps').read_text()
             swaps = swap_text.splitlines()
+            if not swaps or swaps[0].split() != ['Filename','Type','Size','Used','Priority']:
+                raise ValueError('swap inventory header unavailable')
             for row in swaps[1:]:
                 fields = row.split()
                 if not fields:
                     continue
+                if len(fields) != 5 or fields[1] not in ('file','partition'):
+                    raise ValueError('swap inventory entry is unresolved')
+                size, used, priority = map(int, fields[2:])
+                if size <= 0 or not 0 <= used <= size:
+                    raise ValueError('swap inventory size is invalid')
                 path = Path(re.sub(r'\\([0-7]{3})',lambda m:chr(int(m[1],8)),fields[0]))
                 st = path.stat()
                 key = f'{os.major(st.st_rdev if stat.S_ISBLK(st.st_mode) else st.st_dev)}:{os.minor(st.st_rdev if stat.S_ISBLK(st.st_mode) else st.st_dev)}'
+                source = dict(path=str(path), device=key, size_kib=size, priority=priority,
+                              node_device=st.st_dev, node_inode=st.st_ino)
                 if stat.S_ISREG(st.st_mode):
-                    members=path_members(path,())
-                else:
+                    if fields[1] != 'file':
+                        raise ValueError('swap file type differs from kernel inventory')
+                    members=path_members(path,(),expected_device=key)
+                    source.update(kind='file', private=st.st_uid==0 and not st.st_mode&0o077)
+                elif stat.S_ISBLK(st.st_mode):
+                    if fields[1] != 'partition':
+                        raise ValueError('swap block type differs from kernel inventory')
                     if key in ambiguous_endpoints:
                         raise ValueError(f'ambiguous swap ancestry for {key}: {ambiguous_endpoints[key]}')
                     if key not in bydev:raise ValueError('swap physical membership unresolved')
                     name=bydev[key]
+                    source.update(kind='partition', endpoint=name,
+                                  private=st.st_uid==0 and not st.st_mode&0o007)
                     if name.startswith('zram'):
                         backing=text(self.sys_class/name/'backing_dev')
-                        if backing=='none':continue
+                        if backing=='none':
+                            if text(self.sys_class/name/'backing_dev') != backing:
+                                raise ValueError('zram backing changed during discovery')
+                            source.update(kind='zram_memory', members=[])
+                            self.swap_sources.append(source)
+                            continue
                         if not backing:raise ValueError('zram backing membership unavailable')
                         backing_path=Path(backing)
                         if not backing_path.is_absolute():backing_path=self.dev_root/backing
@@ -282,13 +313,35 @@ class ThermalTargets:
                         key=f'{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}'
                         if key not in bydev:raise ValueError('zram backing membership unresolved')
                         name=bydev[key]
+                        source.update(kind='zram_writeback', backing_device=key)
+                        if text(self.sys_class/source['endpoint']/'backing_dev') != backing:
+                            raise ValueError('zram backing changed during discovery')
                     members=self.leaves(name)
+                else:
+                    raise ValueError('swap endpoint is not a regular file or block device')
+                if not members:
+                    raise ValueError('swap physical membership unresolved')
+                source['members'] = [dict(name=name, device=(self.sys_class/name/'dev').read_text().strip(),
+                                          sysfs=str((self.sys_class/name).resolve(strict=True))) for name in sorted(members)]
+                after = path.stat()
+                if ((st.st_dev, st.st_ino, st.st_rdev, st.st_uid, st.st_mode)
+                        != (after.st_dev, after.st_ino, after.st_rdev, after.st_uid, after.st_mode)):
+                    raise ValueError('swap endpoint changed during discovery')
+                self.swap_sources.append(source)
                 active |= members; system |= members; self.swap_members |= members
             # Swap usage changes during ordinary paging. Bind configuration and
             # ancestry, not volatile occupancy, to the authorization generation.
-            self.topology_generation=self.mount_swap_generation(raw_mounts,swap_text)
+            self.topology_config_generation=self.mount_swap_generation(raw_mounts,swap_text)
+            if self.topology_config_generation != self.mount_swap_generation(
+                    (self.proc/'self/mountinfo').read_text(), (self.proc/'swaps').read_text()):
+                raise ValueError('mount or swap configuration changed during discovery')
+            self.topology_generation=hashlib.sha256(json.dumps(
+                [self.topology_config_generation,self.swap_sources],sort_keys=True).encode()).hexdigest()
         except (OSError, ValueError) as error:
-            problems.append(str(error))
+            if reading_swap and isinstance(error, PermissionError) and os.geteuid() != 0:
+                problems.append(SWAP_PRIVILEGE_PENDING)
+            else:
+                problems.append(str(error))
         self.topology_complete=not problems
         return active, system, problems
 
@@ -410,7 +463,7 @@ class ThermalTargets:
                     labels['lvm', label['UUID']].add(str(canonical))
                 elif label.get('TYPE') == 'zfs_member' and label.get('UUID_SUB'):
                     labels['zfs', label['UUID_SUB']].add(str(canonical))
-            if self.topology_generation != self.mount_swap_generation(
+            if self.topology_config_generation != self.mount_swap_generation(
                     (self.proc/'self/mountinfo').read_text(), (self.proc/'swaps').read_text()):
                 raise ValueError('mount or swap ownership changed during discovery')
             if names != mappings() or self.zfs_kernel_names(prove_empty=True) != set(self.zfs_ownership):
@@ -660,6 +713,13 @@ class ThermalTargets:
             if name in system and not authorized or name in active and not shared: reasons.append('mounted/system/swap device is active')
             if authorized and name in self.swap_members and not approval['swap']:
                 reasons.append('disk-backed swap requires separate explicit qualification/authorization')
+            swap_sources = [source for source in self.swap_sources
+                            if any(member['name'] == name for member in source['members'])]
+            if authorized and approval.get('runtime_mode') == TRANSIENT_MODE:
+                if any(source['kind'] not in ('file','partition') for source in swap_sources):
+                    reasons.append('disk-backed zram writeback is outside the transient swap qualification')
+                if any(source['members'] and not source['private'] for source in self.swap_sources):
+                    reasons.append('disk-backed swap storage requires trusted ownership and private permissions')
             path = self.dev_root/name
             if not os.access(path,os.R_OK): reasons.append('read permission unavailable; no automatic permission changes')
             identity = dict(device_id=stable or f'unresolved:{dev}:{name}', name=name, path=str(path),
@@ -669,13 +729,14 @@ class ThermalTargets:
                 try:
                     endpoint=os.lstat(path);identity.update(node_device=endpoint.st_dev,node_inode=endpoint.st_ino)
                 except OSError:reasons.append('shared canonical device endpoint unavailable')
-            proof=dict(approval,topology_generation=self.topology_generation,physical_id=identity['device_id']) if authorized and name in system else {}
+            proof=dict(approval,topology_generation=self.topology_generation,physical_id=identity['device_id'],
+                       swap_sources=swap_sources) if authorized and name in system else {}
             records.append(dict(access_mode=access_mode,system_authorization=proof,mounted_or_active=True if name in active else False if self.topology_complete else None,device_id=identity['device_id'], identity=identity, model=entry['Model'],
                                 transport=transport, drive_class=drive_class, internal=removable=='0' and not usb and not virtual,
                                 excluded_automatic=usb or virtual, system_drive=True if name in system else False if self.topology_complete else None, topology_complete=self.topology_complete, classification_status='confirmed' if self.topology_complete else 'incomplete', holder_proofs=holder_proofs,
                                 storage_ownership=storage_ownership,
-                                privileged_topology_pending=bool(topology_problems) and ZFS_PRIVILEGE_PENDING in topology_problems
-                                and set(topology_problems)<={MOUNT_NAMESPACE_UNVERIFIED,ZFS_PRIVILEGE_PENDING},
+                                privileged_topology_pending=bool(set(topology_problems)&{ZFS_PRIVILEGE_PENDING,SWAP_PRIVILEGE_PENDING})
+                                and set(topology_problems)<={MOUNT_NAMESPACE_UNVERIFIED,ZFS_PRIVILEGE_PENDING,SWAP_PRIVILEGE_PENDING},
                                 mount_namespace_unverified_only=topology_problems == [MOUNT_NAMESPACE_UNVERIFIED],
                                 eligible=not reasons, reasons=reasons, sensors=self.sensors(node)))
         for index, reasons in physical_identity_conflicts(records).items():

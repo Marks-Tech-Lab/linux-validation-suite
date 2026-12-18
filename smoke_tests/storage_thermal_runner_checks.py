@@ -332,6 +332,29 @@ def run_thermal_cancellation_and_race_checks():
         f=RunnerFixture(root);f.targets.open=lambda row:(_ for _ in ()).throw(PermissionError('permission changed'))
         rejects(lambda:f.run(configured_fixture(duration_seconds=1)))
         assert f.runner.last_preflight['status']=='BLOCKED' and not f.children
+    with tempfile.TemporaryDirectory() as root:
+        from types import SimpleNamespace
+        f=RunnerFixture(root)
+        identity=f.rows[0]['device_id']
+        proof=dict(contract='shared_system_readonly_v1',physical_id=identity,device_ids=[identity],
+                   colocated=True,swap=True,worker_uid=65533,worker_gid=65533,operator_uid=1000,
+                   topology_generation='a'*64)
+        f.rows[0].update(system_drive=True,topology_complete=True,system_authorization=proof.copy())
+        f.runner.system_authority=SimpleNamespace(approve=lambda config:proof.copy())
+        c=configured_fixture(access_mode='shared_readonly_opt_in',system_device_ids=[identity],
+                             control_plane_colocation=True,system_swap=True,duration_seconds=8,
+                             aggregate_iops_limit=100,aggregate_bps_limit=8*1024**2)
+        f.temp=None
+        assert not f.plan(c)['unmonitored_candidates']
+        assert f.plan(c)['status']=='BLOCKED'
+        f.temp=30
+        def change_swap(jobs):
+            if jobs:
+                f.rows[0]['system_authorization']['topology_generation']='b'*64
+            return []
+        _,result=f.run(c,control=change_swap)
+        assert result['devices'][0]['safety_stop'] and 'topology changed' in result['devices'][0]['stop_reason']
+        assert result['devices'][0]['cleanup_confirmed']
 
 
 def run_thermal_persistence_and_ui_checks():

@@ -43,7 +43,7 @@ def shared_run_stages(profile):
 
 def run_system_drive_choices(rows):
     return {EXCLUDE_RUN_SYSTEM_DRIVE: None, **{
-        f'Allow shared reads and co-located LVS records for this run · {drive_label(row)} · {row["device_id"]}': row['device_id']
+        f'Allow shared reads with LVS records and disk-backed swap for this run · {drive_label(row)} · {row["device_id"]}': row['device_id']
         for row in rows if can_request_system_drive(row)
     }}
 
@@ -77,7 +77,7 @@ def set_run_system_drive(profile, device_id, rows):
         module.__dict__.pop('_resolved_aggregate_limits', None)
         module._system_device_ids = [selected] if selected else []
         module._control_plane_colocation = bool(selected)
-        module._system_swap = False
+        module._system_swap = bool(selected)
         stage_config(candidate)
         updates.append((stage, module))
     for stage, module in updates:
@@ -101,7 +101,7 @@ def fields(stage, section='thermal', rows=(), *, run_only=False):
             if section=='thermal_drives':
                 if row.get('system_drive') is True:
                     options = ('false', 'system') if run_only and can_request_system_drive(row) else ('false',)
-                    labels = ('Excluded', 'Allow shared reads and co-located LVS records for this run')[:len(options)]
+                    labels = ('Excluded', 'Allow shared reads with LVS records and disk-backed swap for this run')[:len(options)]
                     value = 'system' if d in getattr(m, '_system_device_ids', ()) else False
                     result.append(item('drive:'+d, label, value, options, labels))
                 else:
@@ -156,7 +156,7 @@ def help_text(section='thermal'):
             'execution requires an effective emergency stop, foreground authorization and final readiness review. '
             'For monitored shared data drives at 64 KiB, 50% sets the provisional maximum. '
             'System drives are excluded by default. In run overrides, choose one system drive individually to allow '
-            'shared reads and co-location of LVS records. Disk-backed swap on the selected drive blocks readiness. '
+            'shared reads alongside LVS records and verified disk-backed swap. Review shows the resolved swap sources. '
             'Monitoring is required whenever available. Review and run can authorize bounded activity on specifically listed drives '
             'with unavailable telemetry. '
             'Drive-picker selection requests access. Privileged readiness must verify system-drive eligibility before execution. '
@@ -204,7 +204,7 @@ def apply(edit, index, key, raw, validator, rows=(), *, run_only=False):
                 raise ValueError('Exclude the previous system drive before choosing another')
             m._system_device_ids = [d]
             m._control_plane_colocation = True
-            m._system_swap = False
+            m._system_swap = True
         if text in ('true', 'system') and d not in ids:ids.append(d)
         if text=='false'and d in ids:ids.remove(d)
         if text == 'false' and d in getattr(m, '_system_device_ids', ()):
@@ -288,7 +288,9 @@ def automatic_limits(config, plan):
         system = row.get('system_drive') is True
         if system:
             from .lvs_storage_thermal_system import valid_system_proof
-            if d not in config.system_device_ids or not valid_system_proof(row.get('system_authorization'), d):continue
+            proof = row.get('system_authorization')
+            if (d not in config.system_device_ids or not valid_system_proof(proof, d)
+                    or proof['swap'] != config.system_swap):continue
         elif row.get('system_drive') is not False:continue
         if any(not reason.startswith(('aggregate IOPS budget exceeded','aggregate bandwidth budget exceeded')) for reason in row.get('reasons',[])):continue
         if d in seen:raise ValueError('Duplicate physical target in automatic budget')
