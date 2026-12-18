@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from Modules.lvs_storage_thermal_stacks import zfs_pools
-from Modules.lvs_storage_thermal_crypt import lvm_status
+from Modules.lvs_storage_thermal_crypt import lvm_dependencies, lvm_status
 from Modules.lvs_storage_thermal import ThermalConfig
 from Modules.lvs_storage_thermal_runner import ThermalRunner
 from Modules.lvs_storage_thermal_targets import inactive_members
@@ -86,6 +86,25 @@ def run_thermal_stack_checks():
             assert lvm_status(mapping, control)['segments'] == [16384, 49152]
             target_type[0] = b'thin'
             rejects(lambda: lvm_status(mapping, control))
+        # The detached dependency query reads only kernel block numbers, never
+        # device-mapper table parameters (which may contain encryption keys).
+        dependency = [os.makedev(8, 97)]
+        flags = [1 << 5]
+        def dependency_ioctl(_fd, request, buffer, _mutate):
+            assert request == 0xC138FD0B and struct.unpack_from('=I', buffer, 28)[0] == 0
+            struct.pack_into('=III', buffer, 12, 328, 312, 1)
+            struct.pack_into('=II', buffer, 28, flags[0], 13)
+            buffer[176:244] = ('LVM-' + 'a'*64).encode()
+            struct.pack_into('=IIQ', buffer, 312, 1, 0, dependency[0])
+        with patch('Modules.lvs_storage_thermal_crypt.os.fstat', return_value=SimpleNamespace(st_mode=stat.S_IFCHR)), \
+             patch('Modules.lvs_storage_thermal_crypt.fcntl.ioctl', side_effect=dependency_ioctl):
+            assert lvm_dependencies(mapping, control)['dependencies'] == ['8:97']
+            for flag in (1 << 1, 1 << 6, 1 << 8, 1 << 17, 1 << 18):
+                flags[0] = (1 << 5) | flag
+                rejects(lambda: lvm_dependencies(mapping, control))
+            flags[0] = 1 << 5
+            dependency[0] = 0
+            rejects(lambda: lvm_dependencies(mapping, control))
 
     leaf = dict(vdev_type='disk', guid='456', path='/dev/disk/by-id/pool', state='ONLINE',
                 read_errors='0', write_errors='0', checksum_errors='0')
@@ -249,6 +268,55 @@ def run_inactive_member_checks():
             with patch('Modules.lvs_storage_thermal_targets.lvm_status', return_value={'sectors': 16384}):
                 assert not discover()['sdh']['eligible'] and discover()['sdi']['eligible']
             (p1/'holders/dm-0').unlink()
+            (dm/'slaves'/p1.name).unlink()
+            # Actual SE-CC-0004 layout: a disconnected LVM mapping retains a
+            # single dangling dependency, while two independent disks retain
+            # inactive LVM/ZFS labels.
+            missing = dm/'slaves/sdg1'
+            missing.symlink_to(f.root/'pci/removed/block/sdg/sdg1')
+            f.resolver.sys_dev_block = f.root/'sys-dev-block'
+            f.resolver.sys_dev_block.mkdir()
+            orphan = dict(device='253:0', uuid='LVM-'+'a'*64, event=13, dependencies=['8:65'])
+            with patch('Modules.lvs_storage_thermal_targets.lvm_dependencies', return_value=orphan):
+                isolated = discover()
+                assert all(isolated[name]['eligible'] for name in ('sdh','sdi','sdj')), isolated
+                proof = inactive_members(isolated['sdh']['storage_ownership'])[0]
+                assert proof['detached_mapper_dependencies'][0]['missing_links'][0]['endpoint'] == 'sdg1'
+                assert proof['detached_mapper_dependencies'][0]['dependencies'] == ['8:65']
+                assert not isolated['dm-0']['eligible']
+                f.resolver.revalidate(isolated['sdh'])
+                # A missing link never overrides present device-number evidence.
+                orphan['dependencies'] = ['8:97']
+                assert not discover()['sdi']['eligible']
+                rejects(lambda: f.resolver.revalidate(isolated['sdh']))
+                orphan['dependencies'] = ['8:65']
+                (f.resolver.sys_dev_block/'8:65').symlink_to(p1)
+                assert not discover()['sdh']['eligible']
+                (f.resolver.sys_dev_block/'8:65').unlink()
+                partitions.write_text('253 0 8192 dm-0\n8 65 8192 sdg1\n')
+                assert not discover()['sdi']['eligible']
+                partitions.write_text('253 0 8192 dm-0\n')
+                (f.sys/'sdg1').symlink_to(p1)
+                assert not discover()['sdh']['eligible']
+                (f.sys/'sdg1').unlink()
+                # A mounted or held orphan still lacks globally safe ancestry.
+                (f.proc/'self/mountinfo').write_text('1 0 253:0 / / rw - ext4 /dev/dm-0 rw\n')
+                assert not discover()['sdh']['eligible']
+                (f.proc/'self/mountinfo').write_text('1 0 0:1 / / rw - rootfs rootfs rw\n')
+                (dm/'holders/unknown').symlink_to(p1)
+                assert not discover()['sdh']['eligible']
+                (dm/'holders/unknown').unlink()
+                (dm/'slaves'/p1.name).symlink_to(p1)
+                (p1/'holders/dm-0').symlink_to(dm)
+                assert not discover()['sdi']['eligible']  # partly detached mapping
+                (dm/'slaves'/p1.name).unlink()
+                (p1/'holders/dm-0').unlink()
+            with patch('Modules.lvs_storage_thermal_targets.lvm_dependencies', side_effect=OSError('dependency query failed')):
+                assert not discover()['sdh']['eligible']
+            with patch('Modules.lvs_storage_thermal_targets.lvm_dependencies',
+                       side_effect=[orphan, dict(orphan, event=14)]):
+                assert not discover()['sdh']['eligible']
+            missing.unlink()
             (f.sys/'dm-0').unlink()
             assert not discover()['sdi']['eligible']  # mismatching kernel inventory
             partitions.write_text('')

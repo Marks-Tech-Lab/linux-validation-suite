@@ -152,6 +152,27 @@ member-label/geometry and cross-checked global ownership evidence needed to
 qualify them retrospectively. The saved results remain unchanged; the new
 path requires fresh authoritative readiness on deployment.
 
+December 18 SE-CC-0004 inspection found an unrelated LVM mapping with a
+dangling dependency link to a removed SAS endpoint. A wholly detached,
+unheld LVM mapping can be isolated from the inactive-member ownership proof
+only when repeated kernel `DM_TABLE_DEPS` queries establish its exact stable
+dependency numbers and those numbers are absent from the current sysfs and
+kernel partition inventories. The missing links and mapping generation are
+recorded with the ownership evidence and revalidated. Mixed live and missing
+dependencies, unresolved mounted or swap ancestry, unknown dependency numbers,
+and changing inventories still block the proof. This query returns dependency
+numbers without exposing device-mapper table parameters or encryption keys.
+[Linux device-mapper dependency query](https://github.com/torvalds/linux/blob/master/drivers/md/dm-ioctl.c).
+
+Live privileged readiness on SE-CC-0004 confirmed the detached `dm-0`
+mapping still referenced absent device `8:97` (`sdg1`). The Mushkin SSD's
+LVM and ZFS partitions and Toshiba SAS HDD's ZFS partition were verified
+inactive. All four captured PL Validation stage configurations resolved
+eight runnable physical drives, including the original six HDDs. Automatic
+budgeting resolved 1,304 IOPS and 85,458,944 bytes/s. SMART temperatures for
+the newly eligible drives were 34 °C and 27 °C respectively. No storage
+configuration was changed and no workload was launched for this inspection.
+
 Each eligible whole physical endpoint gets one worker and one drive budget.
 A physical disk backing several partitions, arrays, volumes, or pools contributes
 once. Read evidence identifies that physical endpoint. Qualification of logical

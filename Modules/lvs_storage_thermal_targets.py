@@ -11,7 +11,7 @@ import re
 import stat
 import struct
 
-from .lvs_storage_thermal_crypt import crypt_status, lvm_status
+from .lvs_storage_thermal_crypt import crypt_status, lvm_dependencies, lvm_status
 from .lvs_storage_thermal_mounts import overlay_layers, composefs_image
 from .lvs_storage_thermal_stacks import block_signature, inactive_member_identity, md_status, zfs_pools
 from .lvs_storage_thermal_system import TRANSIENT_MODE
@@ -68,10 +68,12 @@ def text(path: Path, default: str = '') -> str:
 class ThermalTargets:
     def __init__(self, sys_class=Path('/sys/class/block'), dev_root=Path('/dev'),
                  proc=Path('/proc'), udev=Path('/run/udev/data'), hwmon=Path('/sys/class/hwmon'),
-                 sys_fs_btrfs=Path('/sys/fs/btrfs'), sys_module=Path('/sys/module')):
+                 sys_fs_btrfs=Path('/sys/fs/btrfs'), sys_module=Path('/sys/module'),
+                 sys_dev_block=Path('/sys/dev/block')):
         self.sys_class, self.dev_root, self.proc, self.udev, self.hwmon = map(Path, (sys_class,dev_root,proc,udev,hwmon))
         self.sys_fs_btrfs=Path(sys_fs_btrfs)
         self.sys_module=Path(sys_module)
+        self.sys_dev_block=Path(sys_dev_block)
         self.zfs_ownership = {}
         self.stack_status_cache = {}
 
@@ -421,17 +423,22 @@ class ThermalTargets:
                 raise ValueError('authoritative privileged host ownership is unavailable')
             if self.zfs_kernel_names(prove_empty=True) != set(self.zfs_ownership):
                 raise ValueError('imported ZFS pool inventory changed or is incomplete')
+            def kernel_partitions():
+                return [(fields[-1], ':'.join(fields[:2]))
+                        for line in (self.proc/'partitions').read_text().splitlines()
+                        if len(fields := line.split()) == 4 and all(f.isdecimal() for f in fields[:3])]
+
             def mappings():
                 names = sorted((node.name, text(node/'dev')) for node in self.sys_class.iterdir()
                                if node.name.startswith('dm-') or (node/'dm').is_dir())
-                partition_names = sorted((fields[-1], ':'.join(fields[:2]))
-                                         for line in (self.proc/'partitions').read_text().splitlines()
-                                         if len(fields := line.split()) == 4 and fields[-1].startswith('dm-'))
+                partition_names = sorted((name, device) for name, device in kernel_partitions()
+                                         if name.startswith('dm-'))
                 if names != partition_names:
                     raise ValueError('device-mapper sysfs and kernel partition inventories disagree')
                 return names
             names = mappings()
             mapper_leaves = set()
+            detached_mappings = []
             for name, device in names:
                 node = (self.sys_class/name).resolve(strict=True)
                 if node.name != name or not (node/'dm').is_dir() or text(node/'dev') != device:
@@ -439,13 +446,31 @@ class ThermalTargets:
                 slaves = sorted((node/'slaves').iterdir())
                 if not slaves:
                     raise ValueError('device-mapper dependencies are unavailable')
+                missing = []
                 for slave in slaves:
-                    backing = slave.resolve(strict=True)
+                    if not slave.is_symlink():
+                        raise ValueError('device-mapper dependency is not a kernel link')
+                    try:
+                        backing = slave.resolve(strict=True)
+                    except FileNotFoundError:
+                        missing.append(dict(endpoint=slave.name, path=str(slave.resolve(strict=False))))
+                        continue
                     holder = backing/'holders'/name
-                    if (not slave.is_symlink() or backing != (self.sys_class/slave.name).resolve(strict=True)
+                    if (backing != (self.sys_class/slave.name).resolve(strict=True)
                             or not holder.is_symlink() or holder.resolve(strict=True) != node):
                         raise ValueError('device-mapper dependencies are nonreciprocal')
-                mapper_leaves.update(self.leaves(name))
+                if missing:
+                    # A wholly detached, unheld LVM mapping may survive a
+                    # removed disk. Prove its exact absent kernel deps rather
+                    # than guessing from the names of dangling sysfs links.
+                    if len(missing) != len(slaves) or any((node/'holders').iterdir()):
+                        raise ValueError(f'{name}: partially detached or held device-mapper ownership is unresolved')
+                    proof = lvm_dependencies(node)
+                    if proof['device'] != device or len(proof['dependencies']) != len(missing):
+                        raise ValueError(f'{name}: detached LVM dependency inventory disagrees with kernel links')
+                    detached_mappings.append(dict(mapping=name, missing_links=missing, **proof))
+                else:
+                    mapper_leaves.update(self.leaves(name))
                 if slaves != sorted((node/'slaves').iterdir()):
                     raise ValueError('device-mapper dependencies changed during discovery')
             if names != mappings() or self.zfs_kernel_names(prove_empty=True) != set(self.zfs_ownership):
@@ -463,12 +488,39 @@ class ThermalTargets:
                     labels['lvm', label['UUID']].add(str(canonical))
                 elif label.get('TYPE') == 'zfs_member' and label.get('UUID_SUB'):
                     labels['zfs', label['UUID_SUB']].add(str(canonical))
+            if detached_mappings:
+                if not self.sys_dev_block.is_dir():
+                    raise ValueError('kernel device-number inventory unavailable for detached LVM ownership')
+                def absent(path):
+                    try:
+                        path.lstat()
+                    except FileNotFoundError:
+                        return True
+                    return False
+                for proof in detached_mappings:
+                    present_numbers = set(devices) | {device for _, device in kernel_partitions()}
+                    for dependency in proof['dependencies']:
+                        if dependency in present_numbers or not absent(self.sys_dev_block/dependency):
+                            raise ValueError(f"{proof['mapping']}: detached LVM dependency {dependency} is present or ambiguous")
+                    node = (self.sys_class/proof['mapping']).resolve(strict=True)
+                    missing = [dict(endpoint=slave.name, path=str(slave.resolve(strict=False)))
+                               for slave in sorted((node/'slaves').iterdir())
+                               if slave.is_symlink() and absent(slave.resolve(strict=False))
+                               and absent(self.sys_class/slave.name)]
+                    observed = lvm_dependencies(node)
+                    if (missing != proof['missing_links'] or any((node/'holders').iterdir())
+                            or observed != {key:proof[key] for key in ('device', 'uuid', 'event', 'dependencies')}):
+                        raise ValueError(f"{proof['mapping']}: detached LVM ownership changed during discovery")
+                    present_numbers = {device for _, device in kernel_partitions()}
+                    if any(dependency in present_numbers or not absent(self.sys_dev_block/dependency)
+                           for dependency in proof['dependencies']):
+                        raise ValueError(f"{proof['mapping']}: detached LVM dependency reappeared during discovery")
             if self.topology_config_generation != self.mount_swap_generation(
                     (self.proc/'self/mountinfo').read_text(), (self.proc/'swaps').read_text()):
                 raise ValueError('mount or swap ownership changed during discovery')
             if names != mappings() or self.zfs_kernel_names(prove_empty=True) != set(self.zfs_ownership):
                 raise ValueError('storage ownership inventory changed during discovery')
-            self.inactive_context = (mapper_leaves, labels, devices)
+            self.inactive_context = (mapper_leaves, labels, devices, detached_mappings)
             return self.inactive_context
         except (OSError, ValueError, RuntimeError) as error:
             self.inactive_context_error = str(error)
@@ -480,7 +532,7 @@ class ThermalTargets:
         candidates = [(endpoint, label) for endpoint, label in candidates if label.get('TYPE') in INACTIVE_SIGNATURES]
         if not candidates:
             return []
-        mapper_leaves, labels, devices = self.inactive_ownership_context()
+        mapper_leaves, labels, devices, detached_mappings = self.inactive_ownership_context()
         if disk.name in mapper_leaves:
             raise ValueError('device-mapper owns this physical drive')
         imported_guids = {pool['guid'] for pool in self.zfs_ownership.values()}
@@ -498,6 +550,8 @@ class ThermalTargets:
                 raise ValueError(f'{endpoint.name}: ZFS label belongs to an imported pool')
             proofs.append(dict(**identity, **self.inactive_endpoint_identity(endpoint),
                                ownership_state='verified_inactive', qualified=True))
+            if detached_mappings:
+                proofs[-1]['detached_mapper_dependencies'] = detached_mappings
         return proofs
 
     def inactive_endpoint_identity(self, endpoint):

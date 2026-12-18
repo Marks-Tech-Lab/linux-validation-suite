@@ -124,7 +124,10 @@ positively verified locally inactive LVM/ZFS physical members under the
 [existing ownership contract](docs/storage_thermal_shared_data.md#linux-software-raid-lvm-and-zfs).
 Unresolved ownership stays excluded. The saved December 17 SE-CC-0004
 evidence cannot retrospectively qualify its two blocked data drives.
-Confirmation is pending through normal deployment.
+December 18 live privileged readiness on SE-CC-0004 confirmed both previously
+blocked drives eligible after isolating a provably detached LVM mapping with
+absent kernel dependencies. All six previously eligible drives remained ready.
+Normal production workload confirmation remains pending.
 
 The transient system-drive swap follow-up reuses the qualified dedicated
 worker and transient reservation, confidentiality, admission and recovery
