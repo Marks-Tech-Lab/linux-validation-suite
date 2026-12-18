@@ -138,6 +138,21 @@ records the observations and calibration limits.
   architecture. This item remains deferred while System Dependency Management
   Phase B and the authoritative development queue proceed.
 
+- [ ] **Automatic storage workload calibration probe (deferred, low priority).**
+  Explore a brief startup probe conceptually similar to the CPU power probe,
+  with a target of at most 5–10 seconds of additional startup time in total
+  across all eligible drives. Characterize the current hardware and storage
+  configuration using measured performance rather than model classifications
+  or a persistent drive performance database. Investigate whether this evidence
+  can establish conservative, fixed per-drive workload rates before primary
+  validation begins. Preserve primary CPU clock speeds, power, workload
+  integrity and repeatability, along with existing read-only storage safeguards,
+  required monitoring, authorization and aggregate resource limits. Fall back
+  to the existing media-class rates when reliable calibration is unavailable.
+  This is exploratory research requiring separate design review before
+  implementation. System Dependency Management Phase B remains the active
+  development priority.
+
 The inactive-member coverage follow-up permits monitored shared reads of
 positively verified locally inactive LVM/ZFS physical members under the
 [existing ownership contract](docs/storage_thermal_shared_data.md#linux-software-raid-lvm-and-zfs).
