@@ -106,7 +106,7 @@ def _unique_object(pairs):
     result={}
     for key,value in pairs:
         if key in result:
-            raise ValueError('ambiguous duplicate ZFS inventory field')
+            raise ValueError('ambiguous duplicate storage inventory field')
         result[key]=value
     return result
 
@@ -129,7 +129,18 @@ def _vdevs(tree, depth=0):
 
 def block_signature(path: Path) -> dict:
     raw = _inventory_command(_BLKID, ['-p','-o','export','--',str(path)], 32*1024, empty_status=2)
-    return dict(line.split('=',1) for line in raw.decode('utf-8').splitlines() if '=' in line)
+    return _unique_object(line.split('=',1) for line in raw.decode('utf-8').splitlines() if '=' in line)
+
+
+def inactive_member_identity(label):
+    """Stable PV or pool/vdev identity, without interpreting names or metadata."""
+    kind = label.get('TYPE')
+    uuid = label.get('UUID', '')
+    if kind == 'LVM2_member' and re.fullmatch(r'[A-Za-z0-9]{6}(?:-[A-Za-z0-9]{4}){5}-[A-Za-z0-9]{6}', uuid):
+        return dict(kind='lvm', uuid=uuid)
+    if kind == 'zfs_member':
+        return dict(kind='zfs', uuid=_guid(uuid), vdev_guid=_guid(label.get('UUID_SUB')))
+    raise ValueError('inactive storage member label identity unavailable')
 
 
 def _zfs_label_matches(path: str, label: dict, pool_guid: str, vdev_guid: str) -> bool:

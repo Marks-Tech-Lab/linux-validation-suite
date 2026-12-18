@@ -175,6 +175,7 @@ def confirmation_summary(profile, plans):
     """Operator coverage for the existing Review and run confirmation."""
     from .lvs_storage_thermal_configuration import drive_label
     from .lvs_storage_thermal_consent import effective_monitoring_plan
+    from .lvs_storage_thermal_targets import inactive_members
     groups = {}
     for index, stage in enumerate(profile.stages, 1):
         if stage.enabled and stage.modules.storage_thermal.enabled:
@@ -205,6 +206,9 @@ def confirmation_summary(profile, plans):
                     block_name = (target.get('identity') or {}).get('name') or drive
                     lines.append(f"  {block_name} · {rate['effective_iops']:,} IOPS / "
                                  f"{rate['effective_bps'] / 1048576:,.2f} MiB/s assigned.")
+                for member in inactive_members(target.get('storage_ownership', ())):
+                    kind = 'LVM' if member['kind'] == 'lvm' else 'ZFS'
+                    lines.append(f"  {member['endpoint']}: verified locally inactive {kind} member.")
                 stop, warning = policy.get('stop_c'), policy.get('warning_c')
                 unmonitored = drive in plan.get('unmonitored_candidates', ()) and plan.get('requires_consent')
                 if unmonitored:

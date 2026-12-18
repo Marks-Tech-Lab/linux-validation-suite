@@ -53,6 +53,8 @@ def activity_projection(payload):
             "achieved_bytes_per_second": rates[1] if rates else None,
             "stop_reason": record.get("stop_reason") or None,
         })
+        if row.get("inactive_members"):
+            drives[-1]["inactive_members"] = list(row["inactive_members"])
     return {
         "scope": "auxiliary_fio_reads",
         "verdict": disposition,
@@ -89,4 +91,7 @@ def activity_text(activity):
         )
         if row["stop_reason"]:
             line += f" · {row['stop_reason']}"
+        if row.get("inactive_members"):
+            members = ", ".join(f"{member['endpoint']} {member['kind'].upper()}" for member in row["inactive_members"])
+            line += f" · Verified locally inactive at readiness ({members})"
         yield line

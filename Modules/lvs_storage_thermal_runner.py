@@ -21,7 +21,7 @@ from .lvs_storage_thermal import (
 )
 from .lvs_storage_thermal_backend import capability, guard_command, guard_environment, executable_identity
 from .lvs_storage_thermal_launch import OwnedProcess, group_gone
-from .lvs_storage_thermal_targets import ThermalTargets, physical_identity_conflicts, selected, temperature
+from .lvs_storage_thermal_targets import ThermalTargets, inactive_members, physical_identity_conflicts, selected, temperature
 from .lvs_profile_report_artifacts import atomic_preflight_json
 from .lvs_source_provenance import collect_source_provenance
 from .lvs_system_memory_budget import system_memory_budget_bytes
@@ -209,6 +209,9 @@ class ThermalRunner:
             if index in conflicts:
                 why = list(dict.fromkeys(why + conflicts[index]))
             elif chosen:
+                inactive = inactive_members(row.get('storage_ownership', ()))
+                if inactive and config.monitoring != 'required':
+                    why.append('Verified inactive storage members require temperature monitoring')
                 if (row.get('system_authorization',{}).get('postexec_required')or backend.get('postexec_confidentiality')is not None) and (backend.get('postexec_confidentiality')or{}).get('status')!='verified':why.append('final-exec worker confidentiality unavailable')
                 if backend.get('status')!='available':why+=backend.get('reasons') or ['backend unavailable']
                 try:
@@ -231,7 +234,7 @@ class ThermalRunner:
                     if thermal is not None:
                         fault = temperature_fault(thermal, reading)
                         if fault:
-                            if not why and temperature_unavailable(reading) and rate.get('effective_iops', 0) > 0:
+                            if not why and not inactive and temperature_unavailable(reading) and rate.get('effective_iops', 0) > 0:
                                 unmonitored_candidates.append(row['device_id'])
                             why.append(fault)
             state='discovered' if not chosen else 'blocked' if why else 'skipped' if rate.get('effective_iops')==0 else 'ready'

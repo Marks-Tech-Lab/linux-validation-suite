@@ -12,7 +12,7 @@ import struct
 
 from .lvs_storage_thermal_crypt import crypt_status, lvm_status
 from .lvs_storage_thermal_mounts import overlay_layers, composefs_image
-from .lvs_storage_thermal_stacks import block_signature, md_status, zfs_pools
+from .lvs_storage_thermal_stacks import block_signature, inactive_member_identity, md_status, zfs_pools
 
 from .lvs_storage_inventory import build_storage_device_entry, clean_storage_value
 from .lvs_storage_benchmark_target import parse_mountinfo, StorageTargetResolver
@@ -24,6 +24,11 @@ from .lvs_telemetry_storage_sources import (
 
 MOUNT_NAMESPACE_UNVERIFIED = 'mount namespace proof unavailable; authorized native-host discovery required'
 ZFS_PRIVILEGE_PENDING = 'imported ZFS membership requires authorized native-host discovery'
+INACTIVE_SIGNATURES = {'LVM2_member', 'zfs_member'}
+
+
+def inactive_members(ownership):
+    return [owner for owner in ownership or () if owner.get('ownership_state') == 'verified_inactive']
 
 
 def physical_identity_conflicts(records):
@@ -60,9 +65,10 @@ def text(path: Path, default: str = '') -> str:
 class ThermalTargets:
     def __init__(self, sys_class=Path('/sys/class/block'), dev_root=Path('/dev'),
                  proc=Path('/proc'), udev=Path('/run/udev/data'), hwmon=Path('/sys/class/hwmon'),
-                 sys_fs_btrfs=Path('/sys/fs/btrfs')):
+                 sys_fs_btrfs=Path('/sys/fs/btrfs'), sys_module=Path('/sys/module')):
         self.sys_class, self.dev_root, self.proc, self.udev, self.hwmon = map(Path, (sys_class,dev_root,proc,udev,hwmon))
         self.sys_fs_btrfs=Path(sys_fs_btrfs)
+        self.sys_module=Path(sys_module)
         self.zfs_ownership = {}
         self.stack_status_cache = {}
 
@@ -83,14 +89,32 @@ class ThermalTargets:
         return dict(line[2:].split('=',1) for line in text(self.udev/f'b{device}').splitlines()
                     if line.startswith('E:') and '=' in line)
 
+    def member_label(self, endpoint):
+        return {k.removeprefix('ID_FS_'): v for k, v in
+                self.udev_properties(text(endpoint/'dev')).items() if k.startswith('ID_FS_')}
+
+    def mount_swap_generation(self, mounts, swaps):
+        swap_identity = '\n'.join(' '.join((f[0], f[1], f[2], f[-1]))
+                                  for line in swaps.splitlines()[1:] if len(f := line.split()) >= 5)
+        return hashlib.sha256((mounts+'\n'+swap_identity).encode()).hexdigest()
+
+    def zfs_kernel_names(self, *, prove_empty=False):
+        kstat = self.proc/'spl/kstat/zfs'
+        try:
+            entries = list(kstat.iterdir())
+        except FileNotFoundError:
+            if prove_empty:
+                # An unavailable kstat tree is not an empty imported-pool
+                # inventory if the kernel has loaded ZFS.
+                modules = (self.proc/'modules').read_text().splitlines()
+                if (not self.sys_module.is_dir() or (self.sys_module/'zfs').exists()
+                        or any(line.split()[0] == 'zfs' for line in modules if line.split())):
+                    raise ValueError('imported ZFS pool inventory unavailable')
+            return set()
+        return {entry.name for entry in entries if stat.S_ISDIR(entry.stat().st_mode)}
+
     def imported_zfs(self, bydev):
-        kstat=self.proc/'spl/kstat/zfs'
-        def pool_names():
-            try:
-                return {entry.name for entry in kstat.iterdir() if entry.is_dir()}
-            except FileNotFoundError:
-                return set()
-        names=pool_names()
+        names=self.zfs_kernel_names()
         if not names:
             return {}
         if os.geteuid() != 0:
@@ -108,7 +132,7 @@ class ThermalTargets:
             return {k.removeprefix('ID_FS_'):v for k,v in self.udev_properties(device).items()
                     if k.startswith('ID_FS_')}
         pools=zfs_pools(names,identity,labels)
-        if names!=pool_names():
+        if names!=self.zfs_kernel_names():
             raise ValueError('ZFS imported pool set changed during discovery')
         return pools
 
@@ -127,6 +151,8 @@ class ThermalTargets:
         self.topology_complete=False
         self.zfs_ownership={}
         self.stack_status_cache={}
+        self.inactive_context = None
+        self.inactive_context_error = None
         try:
             # Refuse known containers; mount visibility plus O_EXCL is required.
             if Path('/.dockerenv').exists() or Path('/run/.containerenv').exists():
@@ -260,9 +286,7 @@ class ThermalTargets:
                 active |= members; system |= members; self.swap_members |= members
             # Swap usage changes during ordinary paging. Bind configuration and
             # ancestry, not volatile occupancy, to the authorization generation.
-            swap_identity='\n'.join(' '.join((f[0],f[1],f[2],f[-1]))
-                                    for line in swaps[1:] if len(f:=line.split())>=5)
-            self.topology_generation=hashlib.sha256((raw_mounts+'\n'+swap_identity).encode()).hexdigest()
+            self.topology_generation=self.mount_swap_generation(raw_mounts,swap_text)
         except (OSError, ValueError) as error:
             problems.append(str(error))
         self.topology_complete=not problems
@@ -333,19 +357,148 @@ class ThermalTargets:
         walk(base,0)
         return [proofs[key] for key in sorted(proofs)]
 
-    def stack_signatures(self, endpoints, holder_proofs, zfs_ownership, *, probe=False):
+    def inactive_ownership_context(self):
+        """One host-wide, read-only cross-check per discovery, only when needed."""
+        if self.inactive_context_error is not None:
+            raise ValueError(self.inactive_context_error)
+        if self.inactive_context is not None:
+            return self.inactive_context
+        try:
+            if os.geteuid() != 0 or not self.topology_complete:
+                raise ValueError('authoritative privileged host ownership is unavailable')
+            if self.zfs_kernel_names(prove_empty=True) != set(self.zfs_ownership):
+                raise ValueError('imported ZFS pool inventory changed or is incomplete')
+            def mappings():
+                names = sorted((node.name, text(node/'dev')) for node in self.sys_class.iterdir()
+                               if node.name.startswith('dm-') or (node/'dm').is_dir())
+                partition_names = sorted((fields[-1], ':'.join(fields[:2]))
+                                         for line in (self.proc/'partitions').read_text().splitlines()
+                                         if len(fields := line.split()) == 4 and fields[-1].startswith('dm-'))
+                if names != partition_names:
+                    raise ValueError('device-mapper sysfs and kernel partition inventories disagree')
+                return names
+            names = mappings()
+            mapper_leaves = set()
+            for name, device in names:
+                node = (self.sys_class/name).resolve(strict=True)
+                if node.name != name or not (node/'dm').is_dir() or text(node/'dev') != device:
+                    raise ValueError('device-mapper inventory is incomplete')
+                slaves = sorted((node/'slaves').iterdir())
+                if not slaves:
+                    raise ValueError('device-mapper dependencies are unavailable')
+                for slave in slaves:
+                    backing = slave.resolve(strict=True)
+                    holder = backing/'holders'/name
+                    if (not slave.is_symlink() or backing != (self.sys_class/slave.name).resolve(strict=True)
+                            or not holder.is_symlink() or holder.resolve(strict=True) != node):
+                        raise ValueError('device-mapper dependencies are nonreciprocal')
+                mapper_leaves.update(self.leaves(name))
+                if slaves != sorted((node/'slaves').iterdir()):
+                    raise ValueError('device-mapper dependencies changed during discovery')
+            if names != mappings() or self.zfs_kernel_names(prove_empty=True) != set(self.zfs_ownership):
+                raise ValueError('storage ownership inventory changed during discovery')
+            labels = defaultdict(set)
+            devices = defaultdict(set)
+            for node in self.sys_class.iterdir():
+                canonical = node.resolve(strict=True)
+                device = text(node/'dev')
+                if not device:
+                    raise ValueError('kernel block inventory is incomplete')
+                devices[device].add(str(canonical))
+                label = self.member_label(node)
+                if label.get('TYPE') == 'LVM2_member' and label.get('UUID'):
+                    labels['lvm', label['UUID']].add(str(canonical))
+                elif label.get('TYPE') == 'zfs_member' and label.get('UUID_SUB'):
+                    labels['zfs', label['UUID_SUB']].add(str(canonical))
+            if self.topology_generation != self.mount_swap_generation(
+                    (self.proc/'self/mountinfo').read_text(), (self.proc/'swaps').read_text()):
+                raise ValueError('mount or swap ownership changed during discovery')
+            if names != mappings() or self.zfs_kernel_names(prove_empty=True) != set(self.zfs_ownership):
+                raise ValueError('storage ownership inventory changed during discovery')
+            self.inactive_context = (mapper_leaves, labels, devices)
+            return self.inactive_context
+        except (OSError, ValueError, RuntimeError) as error:
+            self.inactive_context_error = str(error)
+            raise ValueError(str(error)) from error
+
+    def inactive_member_proofs(self, disk, endpoints):
+        """Prove absence of local active ownership for unclaimed physical members."""
+        candidates = [(endpoint, self.member_label(endpoint)) for endpoint in endpoints]
+        candidates = [(endpoint, label) for endpoint, label in candidates if label.get('TYPE') in INACTIVE_SIGNATURES]
+        if not candidates:
+            return []
+        mapper_leaves, labels, devices = self.inactive_ownership_context()
+        if disk.name in mapper_leaves:
+            raise ValueError('device-mapper owns this physical drive')
+        imported_guids = {pool['guid'] for pool in self.zfs_ownership.values()}
+        imported_vdevs = {member['guid'] for pool in self.zfs_ownership.values() for member in pool['members']}
+        proofs = []
+        for endpoint, label in candidates:
+            identity = inactive_member_identity(label)
+            key = (identity['kind'], identity.get('vdev_guid', identity['uuid']))
+            canonical = endpoint.resolve(strict=True)
+            device = text(endpoint/'dev')
+            if labels[key] != {str(canonical)} or devices[device] != {str(canonical)}:
+                raise ValueError(f'{endpoint.name}: ambiguous inactive storage member identity')
+            if identity['kind'] == 'zfs' and (identity['uuid'] in imported_guids
+                                             or identity['vdev_guid'] in imported_vdevs):
+                raise ValueError(f'{endpoint.name}: ZFS label belongs to an imported pool')
+            proofs.append(dict(**identity, **self.inactive_endpoint_identity(endpoint),
+                               ownership_state='verified_inactive', qualified=True))
+        return proofs
+
+    def inactive_endpoint_identity(self, endpoint):
+        canonical = endpoint.resolve(strict=True)
+        device = (canonical/'dev').read_text().strip()
+        size = int((canonical/'size').read_text())
+        start = int((canonical/'start').read_text()) if (canonical/'partition').is_file() else None
+        if (not re.fullmatch(r'[0-9]+:[0-9]+', device) or size <= 0 or (start is not None and start < 0)
+                or canonical != (self.sys_class/endpoint.name).resolve(strict=True)):
+            raise ValueError(f'{endpoint.name}: inactive member geometry or kernel ancestry unavailable')
+        return dict(endpoint=endpoint.name, device=device, sysfs=str(canonical),
+                    size_sectors=size, start_sector=start)
+
+    def verify_inactive_signature(self, endpoint, proof):
+        """Read the exact member label directly before opening an execution claim."""
+        path = self.dev_root/endpoint.name
+        before = path.lstat()
+        def matches(info):
+            return (stat.S_ISBLK(info.st_mode)
+                    and f'{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}' == proof['device'])
+        geometry = self.inactive_endpoint_identity(endpoint)
+        if not matches(before) or any(proof.get(key) != value for key, value in geometry.items()):
+            raise ValueError(f'{endpoint.name}: inactive member block identity changed')
+        label = inactive_member_identity(block_signature(path))
+        after = path.lstat()
+        if (not matches(after) or (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino)
+                or self.inactive_endpoint_identity(endpoint) != geometry
+                or label != {key: proof.get(key) for key in label}):
+            raise ValueError(f'{endpoint.name}: inactive member label or endpoint changed')
+
+    def stack_signatures(self, endpoints, holder_proofs, storage_ownership, *, probe=False):
         qualified={(p['backing'],p['kind']) for p in holder_proofs}
-        qualified|={(m['endpoint'],'zfs') for p in zfs_ownership for m in p['members'] if p['qualified']}
+        qualified|={(m['endpoint'],'zfs') for p in storage_ownership
+                    if p['qualified'] and p.get('ownership_state') != 'verified_inactive' for m in p['members']}
+        inactive = {p['endpoint']: p for p in inactive_members(storage_ownership)}
+        if set(inactive) - {endpoint.name for endpoint in endpoints}:
+            yield 'Inactive member endpoint disappeared during discovery'
         kinds={'linux_raid_member':'md','LVM2_member':'lvm','zfs_member':'zfs'}
         for endpoint in endpoints:
             props=self.udev_properties(text(endpoint/'dev'))
             fs=props.get('ID_FS_TYPE','')
+            proof = inactive.get(endpoint.name)
+            if proof is not None:
+                if kinds.get(fs) != proof['kind']:
+                    yield f'{endpoint.name}: inactive member signature changed'
+                elif probe:
+                    self.verify_inactive_signature(endpoint, proof)
+                continue
             if probe and not fs:
                 fs=block_signature(self.dev_root/endpoint.name).get('TYPE','')
             if 'raid_member' in fs and fs!='linux_raid_member' or fs in ('bcache','mpath','DM_multipath'):
                 yield f'{endpoint.name}: unsupported storage-stack member signature'
             if fs in kinds and (endpoint.name,kinds[fs]) not in qualified:
-                yield f'{endpoint.name}: {fs} ownership is inactive, exported or unverified'
+                yield f'{endpoint.name}: {fs} ownership is unresolved or unsupported'
 
     def sensors(self, node: Path) -> list[dict]:
         result = []
@@ -484,6 +637,12 @@ class ThermalTargets:
                     reasons.append('active or aggregated storage ownership')
                 if (node/'device/raid_level').exists() or (node/'device/raid_component').exists():
                     reasons.append('controller RAID member/volume backend is not approved')
+                if (shared and not reasons and not holder_proofs and not storage_ownership
+                        and name not in active and name not in system):
+                    try:
+                        storage_ownership.extend(self.inactive_member_proofs(node, related))
+                    except ValueError as error:
+                        reasons.append('Inactive storage ownership unresolved: '+str(error))
                 reasons.extend(self.stack_signatures(related,holder_proofs,storage_ownership if shared else ()))
                 for owner in storage_ownership:
                     if not owner['qualified']:
@@ -567,6 +726,12 @@ class ThermalTargets:
     def open(self, expected: dict) -> int:
         self.revalidate(expected)
         shared=expected.get('access_mode','exclusive')=='shared_readonly_opt_in'
+        # All claims are opened before the first worker starts. Read inactive
+        # labels again here, while periodic runtime revalidation remains a
+        # kernel/udev ownership and geometry check.
+        if shared:
+            for proof in inactive_members(expected.get('storage_ownership', [])):
+                self.verify_inactive_signature(self.sys_class/proof['endpoint'], proof)
         path=expected['identity']['path']
         before=os.lstat(path) if shared else None
         if shared and (before.st_dev,before.st_ino)!=(expected['identity'].get('node_device'),expected['identity'].get('node_inode')):

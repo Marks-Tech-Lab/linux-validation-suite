@@ -449,6 +449,7 @@ def _outcome(payload, requested, *, device=False):
 
 def normalize(payload, *, requested=None, readiness=None):
     """Keep original verdict/counters intact; add independent operator outcomes."""
+    from .lvs_storage_thermal_targets import inactive_members
     result = deepcopy(payload)
     if readiness is not None:result['stage_readiness'] = deepcopy(readiness)
     if requested is None:requested = result.get('requested', True)
@@ -461,6 +462,8 @@ def normalize(payload, *, requested=None, readiness=None):
     result['primary_validation_gating'] = False
     plan = result.get('stage_readiness') or result.get('readiness') or {}
     rows = plan.get('devices') or []
+    inactive_by_id = {row['device_id']: inactive_members(row.get('storage_ownership', ()))
+                      for row in plan.get('targets') or () if row.get('state') == 'ready'}
     executed = {d['device_id']:d for d in result.get('devices',[]) if d.get('device_id')}
     claimed = list(result.get('executed_devices') or [])
     result['coverage'] = dict(
@@ -494,6 +497,8 @@ def normalize(payload, *, requested=None, readiness=None):
                 'temperature_sources','temperature_policy','final_temperature',
                 'cleanup_confirmed','terminal_published')},
             configured_rate=row.get('rate',{})))
+        if inactive_by_id.get(identity):
+            result['drive_outcomes'][-1]['inactive_members'] = inactive_by_id[identity]
     return result
 
 
@@ -572,6 +577,8 @@ def summary_text(summary, *, include_drive_details=True):
             e=d['execution'];lines.append(f"  {d['device_id']}: {d['auxiliary_outcome']}; reads={e.get('read_ios') if e.get('read_ios') is not None else 'unavailable'}; bytes={e.get('read_bytes') if e.get('read_bytes') is not None else 'unavailable'}; peak={e.get('temperature_peak_c')} C; reasons={d['reasons']}; stop={e.get('stop_reason','')}")
             if e.get('fio_activity') or e.get('read_ios'):
                 lines.append('    ' + fio_rate_summary(e))
+            for member in d.get('inactive_members', ()):
+                lines.append(f"    {member['endpoint']}: verified locally inactive {member['kind'].upper()} member at readiness.")
         if r.get('failure'):lines.append('  '+r['failure'])
         lines.extend('  Evidence error: '+e for e in (r.get('evidence_errors') or []))
         lines.extend('  '+s for s in (r.get('reasons') or []))

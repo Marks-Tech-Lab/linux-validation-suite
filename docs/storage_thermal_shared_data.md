@@ -108,15 +108,49 @@ Btrfs device, or retain superblock contents. [Btrfs on-disk format](https://btrf
   formats are excluded. [Linux md sysfs](https://docs.kernel.org/admin-guide/md.html)
 - LVM uses reciprocal kernel ancestry and live, key-free device-mapper status
   for active linear mappings. Unmounted active mappings use the same proof.
-  Inactive signatures, thin, cache, snapshot and device-mapper RAID targets are
-  excluded. Linear segments and supported nested holders contribute to the same
-  ancestry proof.
+  Thin, cache, snapshot and device-mapper RAID targets remain excluded.
+  Linear segments and supported nested holders contribute to the same ancestry
+  proof.
 - OpenZFS uses structured status, imported pool names from the running kernel,
   and matching device label GUIDs. Mounted and unmounted imported datasets use
-  the same pool ownership proof. Exported signatures and members of unhealthy
-  pools or pools undergoing maintenance are excluded. An imported pool whose
+  the same pool ownership proof. Members of unhealthy pools or pools
+  undergoing maintenance are excluded. An imported pool whose
   physical ancestry cannot be resolved blocks host admission.
   [OpenZFS status](https://openzfs.github.io/openzfs-docs/man/v2.4/8/zpool-status.8.html)
+
+Inactive LVM PVs and locally inactive ZFS members may participate in monitored
+shared read-only activity when the entire physical drive has no active
+ownership. Privileged host discovery requires complete mount and swap ancestry,
+empty physical holder relationships, matching device-mapper sysfs and
+`/proc/partitions` inventories, reciprocal mapper dependencies, and the complete
+imported ZFS pool set. A missing ZFS kstat tree requires evidence that ZFS is
+not loaded. A candidate ZFS pool GUID or vdev GUID must be absent from the
+imported inventory. Cached udev member identities must be unambiguous and
+match direct low-level `blkid` labels during readiness and before opening the
+physical descriptor. Ambiguous or unavailable labels fail closed.
+[OpenZFS kernel statistics](https://openzfs.github.io/openzfs-docs/Basic%20Concepts/Operations/Troubleshooting.html)
+and [blkid low-level probing](https://man7.org/linux/man-pages/man8/blkid.8.html).
+
+The proof binds each member to its physical endpoint, kernel device number,
+geometry and PV UUID or ZFS pool/vdev GUID. Multiple inactive LVM and ZFS
+partitions on one disk still receive one physical worker. Any unqualified
+member blocks that disk. Active holders, mount/swap ancestry, system-drive
+restrictions, unsupported signatures and conflicting identities retain their
+existing protections. The shared runtime rechecks kernel ownership and stable
+member identity/geometry through the existing discovery and launch checks.
+Raw label probes occur during readiness and before opening claims, while
+periodic discovery uses the shared kernel inventory and udev association.
+There is no activation, import, export, metadata modification or discovery of
+pools available for import. Verified inactive describes the absence of current
+local kernel ownership of the member. Neither whole-VG inactivity outside
+the target nor a clean historical pool export or ownership on another host
+is established by this proof.
+
+The SE-CC-0004 December 17 production evidence shows `sdh1` (LVM),
+`sdh2` (ZFS) and `sdi1` (ZFS) were not exercised. It lacks the new
+member-label/geometry and cross-checked global ownership evidence needed to
+qualify them retrospectively. The saved results remain unchanged; the new
+path requires fresh authoritative readiness on deployment.
 
 Each eligible whole physical endpoint gets one worker and one drive budget.
 A physical disk backing several partitions, arrays, volumes, or pools contributes

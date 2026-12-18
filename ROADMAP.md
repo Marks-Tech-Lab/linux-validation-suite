@@ -119,6 +119,13 @@ confirmation remains pending for the shutdown correction, and the temporary
 SMART refresh interruption is recorded in the
 [calibration evidence](docs/storage_thermal_stage2b5_calibration.md#normal-production-follow-up).
 
+The inactive-member coverage follow-up permits monitored shared reads of
+positively verified locally inactive LVM/ZFS physical members under the
+[existing ownership contract](docs/storage_thermal_shared_data.md#linux-software-raid-lvm-and-zfs).
+Unresolved ownership stays excluded. The saved December 17 SE-CC-0004
+evidence cannot retrospectively qualify its two blocked data drives.
+Confirmation is pending through normal deployment.
+
 A normal production run from a Git-less copy reached privileged inspection
 and retained the blocked result in the primary artifacts. The physical
 identity correction keeps conflicting endpoints out of admission while
