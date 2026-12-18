@@ -84,6 +84,48 @@ intervals remain visible in the auxiliary outcome. Candidate rates for
 blocked drives remain in readiness diagnostics, with assignment unavailable
 in the activity projection. SSD and NVMe rates retain their provisional status.
 
+December 18 production observation on BB-SE-0005 used Bazzite 45, kernel
+7.3.5-ogc3.1.fc45.x86_64, a dual AMD EPYC 9535 platform with 256 logical CPUs,
+and five local PCIe NVMe drives. The two Solidigm SB5PH27X076T 7.68 TB U.2
+drives (firmware G70YG150) each exposed one live namespace, NSID 1, with a
+distinct controller, serial and NGUID. Both negotiated PCIe 5.0 ×4. The
+protected readiness and execution records from the two manually aborted PL
+Validation 24hr runs at 16:20:31 and 16:29:04 confirm all five NVMe targets
+were ready, admitted and exercised under `thermal_moderate_v2`. The source
+fingerprint `2e56c5b6c551afa17d87ac1bdf208b1e8ac671a0640f537a29404c496056578f`
+matches revision `12fe9c8b9e1da935fb0279a21b9410801dfb83cc`.
+
+The second run assigned 2,048 IOPS / 128 MiB/s to each drive. The following
+are the actual worker and independently measured block-counter results.
+
+| Solidigm endpoint | Active time | Reads | Achieved IOPS / MiB/s | Mean fio completion latency | Trimmed whole-device IOPS / busy | Temperature |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| nvme1n1, PHCP614000N37P6CGN, PCI 0000:74:00.0 | 113.910 s | 58,677 | 515.12 / 32.19 | 1.941 ms | 514.79 / 0.24% | 46.85°C |
+| nvme2n1, PHCP614000FS7P6CGN, PCI 0000:04:00.0 | 112.703 s | 60,533 | 537.10 / 33.57 | 1.862 ms | 562.58 / 0.72% | 45.85°C |
+
+The first attempt achieved 521 and 543 IOPS respectively. Both drives had
+three associated native hwmon sensors, complete temperature observations
+and no thermal stop. Both attempts confirmed read-only guards, stable
+identities, zero fio errors or writes, revocation and cleanup. The USB system
+drive and zram were excluded. In the second run the trimmed device activity
+coverage was 94.5% (20 intervals), with zero device writes on both Solidigm
+drives. The CPU and two GPU workers recorded successful verification before
+the operator stopped the run, which retained its manually aborted verdict.
+
+Direct SSH inspection after both attempts found 105,795 and 109,020 kernel
+completed reads, consistent with the combined fio read counts of 105,359 and
+108,584 plus other reads. Cumulative block-layer read times were 2,227 and
+2,407 ms, about 21–22 µs per kernel request. The kernel busy counters therefore
+represent a different measurement from the much longer end-to-end synchronous
+fio completion latency. At QD1 the latter limits achieved IOPS before the
+configured cap. The exact source of the extra latency is unconfirmed. Low
+busy percentages and stable temperatures do not establish absent workload
+activity. [Linux I/O statistics fields](https://docs.kernel.org/admin-guide/iostats.html).
+The two attempts establish successful guarded execution and cancellation only.
+Sustained heating effectiveness and primary workload interference remain
+normal production observations. No rate, guard or eligibility change is
+justified by these results.
+
 ### Physical-drive activity contract for Baselines v4
 
 The additive `linux_validation_suite.physical_drive_activity` version 1
