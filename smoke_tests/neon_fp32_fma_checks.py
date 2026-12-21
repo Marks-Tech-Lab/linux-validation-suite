@@ -226,7 +226,12 @@ def run_neon_fp32_fma_checks() -> None:
             assert worker_integrity_error_count([invalid]) > 0
             assert not build_cpu_benchmark_result(kernel_flavor=KERNEL, samples=[1.0], result_payload=invalid, return_code=0)["valid"]
             assert summarize_cpu_memory_worker_results([{"worker_results": [invalid]}])["WorkerFailureCount"] == 1
-        assert worker_verification_satisfied({"kind": "cpu", "kernel_flavor": "neon", "verify_passes": 1})
+        # Legacy native NEON also requires its emitted per-thread verification.
+        assert not worker_verification_satisfied({"kind": "cpu", "kernel_flavor": "neon", "verify_passes": 1})
+        assert worker_verification_satisfied(dict(kind="cpu", kernel_flavor="neon",
+            threads=1, requested_thread_count=1, actual_worker_count=1, error_count=0,
+            verify_passes=1, canary_passes=1,
+            threads_detail=[dict(thread_index=0, verify_passes=1, canary_passes=1, error_count=0)]))
         missing = {}
         apply_worker_entry_context(missing, SimpleNamespace(command=["cpu_stress_helper_arm64", "--kernel-flavor", KERNEL]))
         assert not worker_verification_satisfied(missing)

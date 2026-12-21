@@ -26,6 +26,12 @@ def read_storage_temperature_path(path: Path, read_text: ReadText = read_text_sy
     return value if value > -273.15 else None
 
 
+def valid_storage_firmware_limit(value: Optional[float]) -> Optional[float]:
+    # NVMe may expose the 65535 K unsupported threshold sentinel as 65261.85 C.
+    # Apply this plausibility check only to limits, never live measurements.
+    return value if value is not None and -273.15 < value <= 200 else None
+
+
 def sensor_label(data_path: Path, read_text: ReadText = read_text_sysfs) -> str:
     label_path = data_path.with_name(data_path.name.replace("_input", "_label").replace("_average", "_label"))
     return read_text(label_path) or ""

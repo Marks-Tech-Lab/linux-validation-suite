@@ -412,7 +412,7 @@ def session_errors(payload, readiness, context, observation=None):
 
 
 def _outcome(payload, requested, *, device=False):
-    if payload.get('auxiliary_outcome')=='ERROR' or payload.get('publication_integrity') is False or payload.get('publication_error'):return 'ERROR'
+    if payload.get('auxiliary_outcome')=='ERROR' or payload.get('publication_integrity') is False or payload.get('publication_error') or payload.get('io_admission_state')=='unconfirmed':return 'ERROR'
     devices = payload.get('devices') or []
     facts=execution_facts(payload)
     ownership=payload.get('stage_launch_ownership') or {}
@@ -476,10 +476,16 @@ def normalize(payload, *, requested=None, readiness=None):
         excluded=[dict(device_id=d['device_id'], path=(d.get('identity') or {}).get('path'),
                        reasons=d.get('reasons',[]), state=d.get('state'))
                   for d in rows if not d.get('selected') or d.get('state') in ('blocked','skipped')])
-    rejected = result.get('session_errors') or result.get('evidence_errors')
+    rejected = result.get('session_errors') or result.get('evidence_errors') or result.get('io_admission_state')=='unconfirmed'
     if rejected and claimed:
         result['coverage']['claimed_exercised']=claimed
         result['coverage']['exercised']=[]
+    unconfirmed = (result.get('io_admission_state') == 'unconfirmed'
+                   or (result.get('io_admission_state') != 'not_admitted'
+                       and execution_facts(result) and result.get('terminal_published') is False))
+    result['coverage']['unconfirmed'] = [
+        identity for identity in result['coverage']['eligible']
+        if unconfirmed and identity not in result['coverage']['exercised']]
     result['drive_outcomes'] = []
     for identity in dict.fromkeys([d['device_id'] for d in rows]+list(executed)):
         drive = deepcopy(executed.get(identity) or {})
@@ -489,14 +495,17 @@ def normalize(payload, *, requested=None, readiness=None):
             if (drive.get('access_mode','exclusive')!='exclusive' or drive.get('temperature_status')!='monitored' or drive.get('temperature_warning')) and drive_result['verdict']=='PASS':drive_result['verdict']='WARN'
             device_errors=device_completion_errors(drive,result.get('configuration'),plan) if drive.get('state')=='completed' else []
             outcome='ERROR' if rejected or device_errors else _outcome(drive_result, True, device=True)
-        else:outcome='NOT_RUN';device_errors=[]
+        else:
+            outcome='ERROR' if identity in result['coverage']['unconfirmed'] else 'NOT_RUN'
+            device_errors=[]
         result['drive_outcomes'].append(dict(device_id=identity,auxiliary_outcome=outcome,
             selected=bool(row.get('selected')), reasons=row.get('reasons',[]),evidence_errors=device_errors,
+            **({'execution_disposition':'unconfirmed'} if identity in result['coverage']['unconfirmed'] else {}),
             execution={k:drive.get(k) for k in ('state','read_ios','read_bytes','errors','stop_reason',
                 'started_monotonic','ended_monotonic','effective_rate','fio_activity','fio_cpu',
                 'temperature_status','temperature_start_c','temperature_end_c','temperature_peak_c',
                 'temperature_sources','temperature_policy','final_temperature',
-                'cleanup_confirmed','terminal_published')},
+                'cleanup_confirmed','terminal_published','topology_revalidation')},
             configured_rate=row.get('rate',{})))
         if inactive_by_id.get(identity):
             result['drive_outcomes'][-1]['inactive_members'] = inactive_by_id[identity]
@@ -574,8 +583,13 @@ def summary_text(summary, *, include_drive_details=True):
     for stage in summary['stages']:
         r=stage['result']
         lines.append(f"{stage['display_name']}: {r['auxiliary_outcome']}; exercised {len(r['coverage']['exercised'])} drive(s)")
+        if r['coverage'].get('unconfirmed'):
+            lines[-1] += f"; execution unconfirmed for {len(r['coverage']['unconfirmed'])} drive(s)"
         for d in r['drive_outcomes'] if include_drive_details else ():
-            e=d['execution'];lines.append(f"  {d['device_id']}: {d['auxiliary_outcome']}; reads={e.get('read_ios') if e.get('read_ios') is not None else 'unavailable'}; bytes={e.get('read_bytes') if e.get('read_bytes') is not None else 'unavailable'}; peak={e.get('temperature_peak_c')} C; reasons={d['reasons']}; stop={e.get('stop_reason','')}")
+            unconfirmed = d.get('execution_disposition') == 'unconfirmed'
+            e = {} if unconfirmed else d['execution']
+            outcome = 'ERROR (execution unconfirmed)' if unconfirmed else d['auxiliary_outcome']
+            lines.append(f"  {d['device_id']}: {outcome}; reads={e.get('read_ios') if e.get('read_ios') is not None else 'unavailable'}; bytes={e.get('read_bytes') if e.get('read_bytes') is not None else 'unavailable'}; peak={e.get('temperature_peak_c')} C; reasons={d['reasons']}; stop={e.get('stop_reason','')}")
             if e.get('fio_activity') or e.get('read_ios'):
                 lines.append('    ' + fio_rate_summary(e))
             for member in d.get('inactive_members', ()):

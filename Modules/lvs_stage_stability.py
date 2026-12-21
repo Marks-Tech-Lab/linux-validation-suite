@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
 
 from .lvs_gpu_backend_catalog import GPU_3D_BACKEND_CATALOG
+from .lvs_faults import HARDWARE_FAULT_CATEGORIES
 
 
 WindowPredicateFn = Callable[[Any], bool]
@@ -279,7 +280,11 @@ class StageStabilityInterpreter:
     ) -> str:
         if window.verdict == "aborted":
             return "none"
-        if integrity_error_count > 0 or window.verdict == "fail":
+        errors = {event.get("category") for event in
+                  [*getattr(window, "error_events", []), *getattr(window, "system_faults", [])]
+                  if event.get("severity") == "error"}
+        hardware_only = bool(errors) and errors <= HARDWARE_FAULT_CATEGORIES
+        if integrity_error_count > 0 or (window.verdict == "fail" and not hardware_only):
             return "failed"
         load_classes = {
             str(profile.get("load_class", "") or "")
@@ -446,6 +451,11 @@ class StageStabilityInterpreter:
             return {
                 "OutcomeClass": "aborted",
                 "Summary": "Stage aborted before completing the planned workload.",
+            }
+        if error_category_counts and set(error_category_counts) <= HARDWARE_FAULT_CATEGORIES and not integrity_error_count:
+            return {
+                "OutcomeClass": "hardware_fault_failure",
+                "Summary": "Stage failed due to recorded hardware faults despite successful workload verification.",
             }
         if error_category_counts or integrity_error_count > 0 or window.verdict == "fail":
             return {

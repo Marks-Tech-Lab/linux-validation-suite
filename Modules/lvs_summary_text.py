@@ -86,7 +86,7 @@ class SummaryTextBuilder:
                              f"start/end {stats.get('Start')}/{stats.get('End')} °C | "
                              f"{stats.get('SampleCount', 0)} observations, "
                              f"{coverage.get('ObservedRows', 0)}/{coverage.get('TotalRows', 0)} rows | "
-                             f"Thermal Assist {'exercised' if stage.get('thermal_assist_exercised') else 'unexercised'}")
+                             f"Thermal Assist {'exercised' if stage.get('thermal_assist_exercised') else 'execution unconfirmed' if stage.get('thermal_assist_exercised') is None else 'unexercised'}")
         # Only the auxiliary renderer is contained. Primary summary errors still
         # propagate to the caller rather than fabricating a valid primary report.
         auxiliary_lines = []
@@ -102,6 +102,8 @@ class SummaryTextBuilder:
                         f"Storage Thermal Assist {segment.get('Label', '-')}: {status}. "
                         f"Exercised drives: {exercised}."
                     )
+                    if coverage.get("unconfirmed"):
+                        auxiliary_lines[-1] += f" Execution unconfirmed for {len(coverage['unconfirmed'])} drive(s)."
             auxiliary = result.get("StorageThermalSummary")
             if isinstance(auxiliary, dict):
                 from .lvs_storage_thermal_results import summary_text as thermal_summary_text

@@ -234,6 +234,14 @@ recorded coverage and unit for each statistic. The existing
 `Segments[].StorageThermal` export supplies assigned rates and achieved
 auxiliary fio counters. It remains separate from all-process device activity,
 kernel busy time, and the configured intensity.
+When authenticated terminal execution evidence is unavailable, the auxiliary
+outcome remains ERROR, affected eligible drives appear in
+`coverage.unconfirmed`, and their activity rows carry
+`execution_disposition: unconfirmed`. Assigned and measured auxiliary values
+are null in those rows. The per-drive temperature assessment remains usable;
+its Thermal Assist exercised field is null when execution is unconfirmed.
+Confirmed nonexecution continues to use NOT_RUN. Kernel device activity
+does not establish authenticated auxiliary execution or cleanup.
 
 ## Historical physical evidence
 

@@ -108,7 +108,12 @@ class TemperatureMetricSectionBuilder:
             key=self.storage_drive_index_from_key,
         )
         entries: List[Dict[str, Any]] = []
-        executed = set((getattr(window, "storage_thermal_summary", None) or {}).get("executed_devices", ()))
+        thermal = getattr(window, "storage_thermal_summary", None) or {}
+        coverage = thermal.get("coverage") or {}
+        executed = set(coverage.get("exercised", thermal.get("executed_devices", ())))
+        unconfirmed = set(coverage.get("unconfirmed", ()))
+        if thermal.get("io_admission_state") == "unconfirmed":
+            unconfirmed.update(coverage.get("eligible", ()))
         for key in drive_keys:
             source = source_by_key.get(key, {})
             drive_index = self.storage_drive_index_from_key(key)
@@ -138,7 +143,9 @@ class TemperatureMetricSectionBuilder:
                     "PhysicalDriveId": source.get("physical_drive_id") or "",
                     "Serial": source.get("serial") or "",
                     "Attachment": source.get("attachment") or "",
-                    "ThermalAssistExercised": source.get("physical_drive_id") in executed,
+                    "ThermalAssistExercised": (
+                        True if source.get("physical_drive_id") in executed
+                        else None if source.get("physical_drive_id") in unconfirmed else False),
                     "ThermalAssessment": assessment,
                     "WarningC": warning,
                     "EmergencyStopC": failure,

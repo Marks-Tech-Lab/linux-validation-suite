@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+from Modules.lvs_faults import HARDWARE_FAULT_CATEGORIES
+
 from Modules.lvs_worker_integrity import worker_result_successful, worker_verification_satisfied, worker_cleanup_satisfied
 
 
@@ -59,6 +61,7 @@ def friendly_report_category(category: Any) -> str:
         "operator_stop": "operator manual stop",
         "report_only_threshold_recommendation": "report-only performance recommendation",
         "workload_or_system_error": "workload/system error",
+        "hardware_fault": "Hardware fault",
         "skipped_stage": "skipped stage",
     }
     return labels.get(key, key.replace("_", " ") if key else "uncategorized")
@@ -923,7 +926,12 @@ def build_report_action_item_details(
             "GPU temperature fail threshold was reached. Treat this as a cooling, airflow, ambient, fan, paste/contact, or chassis thermal issue before treating the unit as passing.",
             count=gpu_temp_error_count,
         )
-    generic_error_count = len(error_events) - nvidia_xid_count - gpu_temp_error_count
+    hardware_fault_count = sum(event.get("category") in HARDWARE_FAULT_CATEGORIES for event in error_events)
+    if hardware_fault_count:
+        add_item("error", "hardware_fault",
+                 "Review recorded hardware faults, including corrected PCIe errors, before treating this unit as passing.",
+                 count=hardware_fault_count)
+    generic_error_count = len(error_events) - nvidia_xid_count - gpu_temp_error_count - hardware_fault_count
     if generic_error_count > 0:
         add_item(
             "error",
@@ -1109,6 +1117,13 @@ def overall_report_outcome_summary(
         return {
             "OutcomeClass": "aborted",
             "Summary": "Run aborted before all requested workloads completed.",
+        }
+    if (error_category_counts and set(error_category_counts) <= HARDWARE_FAULT_CATEGORIES
+            and any(item.get("OutcomeClass") == "hardware_fault_failure" for item in interpretations)
+            and all(item.get("OutcomeClass") != "workload_or_integrity_failure" for item in interpretations)):
+        return {
+            "OutcomeClass": "hardware_fault_failure",
+            "Summary": "Run failed due to recorded hardware faults; workload verification did not establish a computational integrity failure.",
         }
     if state == "unstable" or error_category_counts:
         return {

@@ -11,7 +11,7 @@ from .lvs_storage_thermal import (
 )
 from .lvs_storage_thermal_smart import ThermalTemperatureReader
 from .lvs_storage_activity import PhysicalDriveActivity, activity_catalog
-from .lvs_telemetry_storage_sources import discover_storage_temp_sources, storage_block_devices
+from .lvs_telemetry_storage_sources import discover_storage_temp_sources, storage_block_devices, valid_storage_firmware_limit
 
 STATUS_CODES = {
     'unavailable': 0, 'available': 1, 'cached': 2, 'stale': 3,
@@ -118,8 +118,8 @@ class DriveTelemetry:
             path = Path(source['path'])
             sensors.append(dict(path=str(path), label=source['label'], source='hwmon',
                                 value_c=self.read_temperature(path),
-                                warning_c=self.read_temperature(path.with_name(path.name.replace('_input', '_max'))),
-                                critical_c=self.read_temperature(path.with_name(path.name.replace('_input', '_crit'))),
+                                warning_c=valid_storage_firmware_limit(self.read_temperature(path.with_name(path.name.replace('_input', '_max')))),
+                                critical_c=valid_storage_firmware_limit(self.read_temperature(path.with_name(path.name.replace('_input', '_crit')))),
                                 sampled_at_monotonic=time.monotonic()))
         values = [s['value_c'] for s in sensors if s['value_c'] is not None]
         return dict(value_c=max(values, default=None), complete=bool(sensors) and len(values)==len(sensors),

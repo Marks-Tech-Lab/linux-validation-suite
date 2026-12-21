@@ -100,7 +100,12 @@ No global core-dump/security policy is changed.
 ## Lifetime, evidence and recovery
 
 A run holds an authenticated liveness connection through setup, primary execution
-and terminal publication. It conveys no admission or CLEAN authority. Cancellation,
+and terminal publication. The liveness connection follows the foreground
+process lifetime, including profiles of 24 hours or longer. Stage admission
+leases remain independently bounded; EOF or unexpected hold data releases the
+hold, and the transient supervisor's idle retirement grace begins after its
+last child has been reaped with confirmed group cleanup.
+It conveys no admission or CLEAN authority. Cancellation,
 heatsoak failure, metadata failure, normal return and process exit release it.
 Escape cancels TUI preparation and Ctrl-C cancels synchronous CLI preparation.
 Preparation checks cancellation before requesting startup and before issuing a

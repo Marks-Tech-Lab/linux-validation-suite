@@ -21,6 +21,7 @@ from .lvs_storage_benchmark_target import parse_mountinfo, StorageTargetResolver
 from .lvs_telemetry_storage_sources import (
     looks_like_storage_hwmon,
     read_storage_temperature_path,
+    valid_storage_firmware_limit,
     sensor_label,
 )
 
@@ -892,7 +893,7 @@ def selected(record: dict, config) -> bool:
 def temperature(record: dict) -> dict:
     def reported_limit(sensor, field):
         path = sensor.get(field)
-        return read_storage_temperature_path(Path(path)) if path else None
+        return valid_storage_firmware_limit(read_storage_temperature_path(Path(path))) if path else None
 
     sensors = []
     for source in record['sensors']:

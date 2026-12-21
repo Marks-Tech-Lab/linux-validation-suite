@@ -936,7 +936,6 @@ class ThermalStageSession:
                 self.admission.close();self.admission=None
         if not self.terminal_read and not self.evidence.get('rejected_terminal_evidence'):
             self.evidence.setdefault('execution_context',dict(self.context))
-        self.evidence=normalize(self.evidence,readiness=self.plan)
         self.evidence['admission_lease_identity']=self.admission_identity
         self.evidence['supervisor_forced_kill']=self.supervisor_forced_kill
         self.evidence['admission_revocation_confirmed']=self.revocation_confirmed
@@ -958,6 +957,7 @@ class ThermalStageSession:
         self.evidence['io_admission_state']='committed' if committed else 'unconfirmed' if uncertain or not trusted else 'not_admitted'
         starts=[d.get('started_monotonic') for d in self.evidence.get('devices',[]) if d.get('started_monotonic') is not None]
         self.evidence['startup_seconds_to_first_worker']=max(0,min(starts)-self.started) if starts else None
+        self.evidence=normalize(self.evidence,readiness=self.plan)
         if self.evidence['auxiliary_outcome'] == 'NOT_RUN' and self.evidence['io_admission_state'] == 'not_admitted':
             # The primary owns this disposition, and saves it in the ordinary
             # manifest and parsed results.

@@ -523,10 +523,11 @@ def build_opencl_vram_workload_script(
             ratio = achieved / float(target) if target else 0.0
             state["actual_allocated_bytes"] = achieved
             state["allocation_ratio"] = round(ratio, 6)
+            aligned_target = target - target % state["allocation_granularity_bytes"]
             state["allocation_outcome"] = (
                 "runtime_failure_after_partial_allocation" if state.get("allocation_runtime_failed") and achieved > 0
                 else "allocation_failed" if state.get("allocation_runtime_failed")
-                else "full_target_achieved" if achieved >= target and target > 0
+                else "full_target_achieved" if achieved >= aligned_target and aligned_target > 0
                 else "substantial_partial_allocation" if ratio >= 0.85
                 else "partial_allocation" if ratio >= 0.60
                 else "insufficient_partial_allocation" if achieved > 0

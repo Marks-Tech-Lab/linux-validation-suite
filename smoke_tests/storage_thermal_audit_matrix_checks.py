@@ -334,7 +334,9 @@ finally:f.close()
      @functools.wraps(original)
      def wrapped(**kw):
       origin=kw['stage_start']
-      def stop(workers):timing['cpu_cleanup_start']=time.monotonic()-origin;time.sleep(1);timing['cpu_cleanup_end']=time.monotonic()-origin
+      def stop(workers, *, allow_persistence_grace=False):
+       assert not allow_persistence_grace
+       timing['cpu_cleanup_start']=time.monotonic()-origin;time.sleep(1);timing['cpu_cleanup_end']=time.monotonic()-origin
       kw['stop_stage_processes']=stop
       return original(**kw)
      origin=time.monotonic()

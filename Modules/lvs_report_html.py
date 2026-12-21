@@ -1375,7 +1375,7 @@ def _drive_temperature_details(stages):
             coverage = drive.get("Coverage") or {}
             cells = (stage.get("label") or stage.get("stage_id"), drive.get("DeviceName"),
                      drive.get("PhysicalDriveId"), drive.get("Serial"), drive.get("Attachment"),
-                     drive.get("ThermalAssessment"), "Yes" if drive.get("ThermalAssistExercised") else "No",
+                     drive.get("ThermalAssessment"), "Yes" if drive.get("ThermalAssistExercised") else "Unconfirmed" if drive.get("ThermalAssistExercised") is None else "No",
                      *(stats.get(key) for key in ("Min", "Avg", "Max", "Start", "End", "SampleCount")),
                      f"{coverage.get('ObservedRows', 0)}/{coverage.get('TotalRows', 0)}",
                      ", ".join(coverage.get("Sources", ())))
@@ -1390,7 +1390,8 @@ def _drive_temperature_details(stages):
     for drive in summary:
         stats = drive.get("run_temperatures", {})
         cells = ("Run analysis windows", drive["device"], drive["physical_drive_id"], "", "",
-                 drive["run_assessment"], "Yes" if any(s.get("thermal_assist_exercised") for s in drive["stages"]) else "No",
+                 drive["run_assessment"], "Yes" if any(s.get("thermal_assist_exercised") for s in drive["stages"])
+                 else "Unconfirmed" if any(s.get("thermal_assist_exercised") is None for s in drive["stages"]) else "No",
                  *(stats.get(key) for key in ("min", "avg", "max", "start", "end", "sample_count")), "", "")
         rows.append("<tr>" + "".join(f"<td>{_escape(v if v is not None else '—')}</td>" for v in cells) + "</tr>")
     headers = ("Stage", "Drive", "Physical identity", "Serial", "Attachment", "Assessment",

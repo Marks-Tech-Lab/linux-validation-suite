@@ -184,6 +184,8 @@ def preserve_legacy_worker_evidence_contract(value: Any) -> Any:
         # A versioned diagnostic boundary includes physical GPU identities
         # inside records; legacy recursive field suppression must not erase them.
         return deepcopy(value)
+    if str(value.get("kind") or "").lower() == "cpu" and value.get("verification_contract") == "legacy_native_cpu_v1":
+        return deepcopy(value)
     if (str(value.get("kind") or "").lower() == "cpu"
             and (value.get("verification_contract") in ("neon_fp32_fma_v1", "sve_fp32_fma_v1", "avx_vnni_v1", "avx512_vnni_v1", "sve2_smlal_v1", "neon_dotprod_v1", "neon_i8mm_v1", "neon_fp16_v1", "neon_fhm_v1", "neon_bf16_v1", "sve_i8mm_v1")
                  or value.get("kernel_flavor") == "sve_fp32_fma"

@@ -63,7 +63,52 @@ def verified_sve2_worker(payload: Dict[str, Any]) -> bool:
             or payload.get("verification_contract") == "sve2_smlal_v1")
 
 
+LEGACY_NATIVE_CPU_VERIFICATION = "legacy_native_cpu_v1"
+LEGACY_NATIVE_CPU_KERNELS = frozenset({
+    "scalar", "sse2", "sse2_int", "avx", "avx_fma", "avx2", "avx2_fma",
+    "avx512_fma", "avx512_int", "neon",
+})
+
+
+def legacy_native_cpu_worker(payload: Dict[str, Any]) -> bool:
+    requested = payload.get("requested_kernel_flavor")
+    actual = payload.get("kernel_flavor")
+    return (payload.get("verification_contract") == LEGACY_NATIVE_CPU_VERIFICATION
+            or (isinstance(requested, str) and requested in LEGACY_NATIVE_CPU_KERNELS)
+            or (payload.get("kind") == "cpu" and isinstance(actual, str)
+                and actual in LEGACY_NATIVE_CPU_KERNELS))
+
+
+def legacy_native_cpu_verified(payload: Dict[str, Any]) -> bool:
+    rows = payload.get("threads_detail")
+    count = payload.get("threads")
+    if (payload.get("kind") != "cpu" or type(count) is not int or count <= 0 or not isinstance(rows, list)
+            or len(rows) != count or any(type(payload.get(k)) is not int or payload[k] != count for k in
+                ("requested_thread_count", "actual_worker_count"))
+            or not _zero_error_counter(payload.get("error_count"))):
+        return False
+    actual = payload.get("kernel_flavor")
+    if (not isinstance(actual, str) or actual not in LEGACY_NATIVE_CPU_KERNELS
+            or payload.get("requested_kernel_flavor", actual) != actual):
+        return False
+    indices = set()
+    for row in rows:
+        if not isinstance(row, dict) or type(row.get("thread_index")) is not int:
+            return False
+        indices.add(row["thread_index"])
+        if not _zero_error_counter(row.get("error_count")) or any(
+                type(row.get(k)) is not int or row[k] <= 0 for k in ("verify_passes", "canary_passes")):
+            return False
+    return (indices == set(range(count)) and all(
+        type(payload.get(k)) is int and payload[k] == sum(row[k] for row in rows)
+        for k in ("verify_passes", "canary_passes")) and all(
+        type(payload[k]) is int and payload[k] == payload["verify_passes"]
+        for k in ("verification_passes", "VerificationPasses") if k in payload))
+
+
 def worker_verification_required(payload: Dict[str, Any]) -> bool:
+    if legacy_native_cpu_worker(payload):
+        return True
     if verified_fp32_worker(payload) or verified_vnni_worker(payload) or verified_sve2_worker(payload) or verified_dotprod_worker(payload) or verified_i8mm_worker(payload) or verified_half_worker(payload) or verified_bf16_worker(payload) or verified_sve_i8mm_worker(payload):
         return True
     for key in ("verification_required", "VerificationRequired"):
@@ -90,6 +135,8 @@ def worker_verification_passes(payload: Dict[str, Any]) -> int:
 
 
 def worker_verification_satisfied(payload: Dict[str, Any]) -> bool:
+    if legacy_native_cpu_worker(payload) and not legacy_native_cpu_verified(payload):
+        return False
     if verified_sve_i8mm_worker(payload) and not _verified_sve_i8mm_satisfied(payload):
         return False
     if verified_bf16_worker(payload) and not _verified_bf16_satisfied(payload):
@@ -331,7 +378,7 @@ def worker_integrity_error_count(worker_results: List[Dict[str, Any]]) -> int:
                 value = int(payload.get(key) or 0)
                 # Invalid negative v1 counters cannot cancel the blocking
                 # verification failure (or another worker's real errors).
-                payload_error_count += max(0, value) if verified_fp32_worker(payload) or verified_vnni_worker(payload) or verified_sve2_worker(payload) or verified_dotprod_worker(payload) or verified_i8mm_worker(payload) or verified_half_worker(payload) or verified_bf16_worker(payload) or verified_sve_i8mm_worker(payload) else value
+                payload_error_count += max(0, value) if legacy_native_cpu_worker(payload) or verified_fp32_worker(payload) or verified_vnni_worker(payload) or verified_sve2_worker(payload) or verified_dotprod_worker(payload) or verified_i8mm_worker(payload) or verified_half_worker(payload) or verified_bf16_worker(payload) or verified_sve_i8mm_worker(payload) else value
             except Exception:
                 continue
         status_failed = str(payload.get("status") or "").lower() in {"error", "failed", "fail"}

@@ -520,6 +520,16 @@ class ThermalRunner:
                             refreshed = matches[0] if len(matches) == 1 else {}
                         if refreshed is not None and (not refreshed.get('eligible') or any(
                                 refreshed.get(key) != row.get(key) for key in ('identity', 'holder_proofs', 'storage_ownership', 'system_authorization'))):
+                            changed = {key: refreshed.get(key) for key in
+                                       ('identity', 'holder_proofs', 'storage_ownership', 'system_authorization')
+                                       if refreshed.get(key) != row.get(key)}
+                            r.topology_revalidation = dict(
+                                matching_endpoints=len(matches),
+                                observed_paths=[entry.get('identity', {}).get('path') for entry in matches],
+                                observed_reasons=[entry.get('reasons', []) for entry in matches],
+                                changed_fields=list(changed), observed_changes=changed)
+                            event('topology_revalidation_rejected', device_id=row['device_id'],
+                                  **r.topology_revalidation)
                             stop(job,'device identity/topology changed',True);emergency=True;stop_all=True
                         counters=activity.get((row['identity']['major'],row['identity']['minor']))
                         baseline=job.get('baseline')

@@ -128,6 +128,34 @@ Both arms retained the existing admission, monitoring and cleanup protections.
 The [comparison evidence](docs/storage_thermal_stage2b5_calibration.md#bb-se-0005-controlled-cpu-scheduling-comparison)
 records the observations and calibration limits.
 
+The BB-SE-0005 24-hour production run retained its failed verdict for three
+corrected PCIe GHES records (57 diagnostic lines) at stages 2 and 4. The
+focused corrective pass groups hardware fault records, enforces legacy native
+CPU per-thread verification, preserves the authorized runtime through the
+foreground run lifetime, distinguishes unconfirmed terminal evidence from
+nonexecution, and retains the observed topology rejection details. The original
+stage 16 terminal and cleanup evidence remains unavailable. The saved CPU
+evidence passes the strengthened verifier; production confirmation of the
+runtime lifetime correction remains pending through ordinary deployment.
+New native legacy CPU records preserve their per-thread verification under
+the additive `legacy_native_cpu_v1` evidence contract in compatibility exports.
+Focused verification and the consolidated smoke inventory passed 571 of 573
+checks, including targeted reruns of corrected verification and cancellation
+fixtures. Two pre-existing organization assertions reproduce at `e4605c3`:
+the static Thermal Assist import cycle and the additional optional Textual
+import in the run execution adapter. They are outside this corrective scope.
+
+- [ ] **DIMM/BMC telemetry continuity (deferred).** Investigate the absence of
+  DIMM observations in all eight RAM stages on BB-SE-0005 despite discovered
+  sensors. Establish the actual cause of BMC query/refresh delays under load
+  before changing deadlines or stale-data policy.
+- [ ] **Result persistence on slow system storage (deferred).** Investigate
+  excessive synchronous result-persistence activity and storage contention.
+  BB-SE-0005 recorded approximately 4.88 TiB of total system USB-device writes
+  and substantial write activity during GPU-only stages. These are kernel
+  counters including unrelated system I/O; LVS write attribution requires
+  separate measurement. Preserve durable evidence and bounded worker shutdown.
+
 - [ ] **Thermal Assist scheduling follow-up (deferred).** Review and characterize
   bounded scheduling improvements that reduce auxiliary run-queue delay while
   preserving primary CPU workload integrity, thread targeting, throughput,

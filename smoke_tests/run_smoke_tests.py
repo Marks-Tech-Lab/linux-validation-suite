@@ -29543,8 +29543,11 @@ from smoke_tests.storage_thermal_configuration_checks import (run_thermal_guided
     run_thermal_guided_cli_checks, run_thermal_guided_tui_checks, run_thermal_automatic_budget_checks,
     run_thermal_automatic_runner_planning_checks, run_thermal_moderate_budget_checks, run_thermal_system_review_checks)
 
+from smoke_tests.bb_se_0005_checks import run_bb_se_0005_corrections_checks
+
 def main() -> int:
     tests = [
+        run_bb_se_0005_corrections_checks,
         run_thermal_guided_configuration_checks,
         run_thermal_guided_cli_checks,
         run_thermal_guided_tui_checks,

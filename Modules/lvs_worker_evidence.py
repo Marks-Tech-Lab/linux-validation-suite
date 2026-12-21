@@ -12,6 +12,9 @@ from Modules.lvs_stability_events import create_stability_event
 from Modules.lvs_cpu_targeting import parse_linux_cpu_list
 from Modules.lvs_gpu_vram_evidence import is_vram_worker, vram_readback_status
 from Modules.lvs_worker_integrity import (
+    LEGACY_NATIVE_CPU_KERNELS,
+    LEGACY_NATIVE_CPU_VERIFICATION,
+    legacy_native_cpu_worker,
     worker_cleanup_satisfied,
     worker_verification_required,
     worker_verification_satisfied,
@@ -102,6 +105,8 @@ def apply_worker_entry_context(
     command = list(getattr(entry, "command", []) or [])
     if "--kernel-flavor" in command:
         index = command.index("--kernel-flavor")
+        if command[index + 1:index + 2] and command[index + 1] in LEGACY_NATIVE_CPU_KERNELS:
+            payload["requested_kernel_flavor"] = command[index + 1]
         if command[index + 1:index + 2] in (["neon_fp32_fma"], ["sve_fp32_fma"]):
             kernel = command[index + 1]
             # Command intent remains authoritative even if the worker crashes
@@ -198,6 +203,8 @@ def apply_worker_entry_context(
         payload.setdefault("stdout_tail", stdout_tail)
     if stderr_tail:
         payload.setdefault("stderr_tail", stderr_tail)
+    if legacy_native_cpu_worker(payload):
+        payload.setdefault("verification_contract", LEGACY_NATIVE_CPU_VERIFICATION)
     payload["verification_required"] = worker_verification_required(payload)
     if is_vram_worker(payload):
         payload["readback_verification_status"] = vram_readback_status(payload)

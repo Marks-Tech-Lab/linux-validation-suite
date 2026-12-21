@@ -294,6 +294,7 @@ class ThermalResult:
     temperature_status: str = 'unmeasured'
     heating_status: str = 'unmeasured'
     stop_reason: str = ''
+    topology_revalidation: dict = field(default_factory=dict)
 
     def to_dict(self):
         if self.state not in STATES or not self.device_id or not isinstance(self.identity, dict):

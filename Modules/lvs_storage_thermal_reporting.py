@@ -33,7 +33,11 @@ def activity_projection(payload):
         device_id = row["device_id"]
         record = row.get("execution") or {}
         activity = record.get("fio_activity") or {}
-        admitted = not blocked and row.get("auxiliary_outcome") != "NOT_RUN"
+        unconfirmed = (row.get("execution_disposition") == "unconfirmed"
+                       or (payload.get("io_admission_state") == "unconfirmed"
+                           and device_id in (payload.get("coverage") or {}).get("eligible", ())
+                           and not record.get("state")))
+        admitted = not blocked and not unconfirmed and row.get("auxiliary_outcome") != "NOT_RUN"
         observed = admitted and (device_id in executed or _number(activity.get("active_seconds")) not in (None, 0))
         # Executed devices include interrupted workers even before their first
         # read. Readiness-only candidates have no actual assignment.
@@ -42,7 +46,7 @@ def activity_projection(payload):
         active_seconds = _number(activity.get("active_seconds")) if observed else None
         drives.append({
             "physical_drive_id": device_id,
-            "outcome": row.get("auxiliary_outcome") or (
+            "outcome": "ERROR" if unconfirmed else row.get("auxiliary_outcome") or (
                 "NOT_RUN" if blocked else str(record.get("state") or "unavailable").upper()),
             "active_seconds": active_seconds,
             "read_operations": _count(record.get("read_ios")) if observed else None,
@@ -53,6 +57,9 @@ def activity_projection(payload):
             "achieved_bytes_per_second": rates[1] if rates else None,
             "stop_reason": record.get("stop_reason") or None,
         })
+        if unconfirmed:
+            drives[-1]["execution_disposition"] = "unconfirmed"
+            drives[-1]["stop_reason"] = "Authenticated terminal execution evidence unavailable"
         if row.get("inactive_members"):
             drives[-1]["inactive_members"] = list(row["inactive_members"])
     return {

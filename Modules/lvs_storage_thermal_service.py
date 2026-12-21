@@ -126,6 +126,17 @@ class RuntimePolicy:
 
 
 
+def hold_until_disconnect(conn):
+    conn.settimeout(1)
+    while True:
+        try:
+            if conn.recv(1):
+                raise ValueError('unexpected hold data')
+            return
+        except socket.timeout:
+            continue
+
+
 def client(root,manifest,generation):
     conn=socket.socket(fileno=os.dup(0));conn.settimeout(3);received=[]
     try:
@@ -181,12 +192,9 @@ def client(root,manifest,generation):
             elif op=='hold':
                 require(set(request)=={'operation'} and manifest.get('runtime_mode')=='lvs.thermal.transient.data.v1','invalid temporary-runtime hold')
                 send(conn,dict(generation=generation,source=manifest['source']))
-                conn.settimeout(1);deadline=time.monotonic()+86400
-                while time.monotonic()<deadline:
-                    try:
-                        if conn.recv(1):raise ValueError('unexpected hold data')
-                        break
-                    except socket.timeout:continue
+                # The authenticated foreground connection owns the run lifetime.
+                # Individual stage leases retain their independent bounded deadlines.
+                hold_until_disconnect(conn)
             elif op=='terminal':
                 require(set(request)=={'operation','session'},'invalid terminal envelope')
                 from .lvs_storage_thermal_recovery import evidence_operation
@@ -245,7 +253,9 @@ def serve(root,manifest):
         os.chown(target,0,gid);os.chmod(target,0o660);listener.listen(MAX_CLIENTS);listener.setblocking(False)
         while not stop[0]:
             for child in children[:]:
-                if child.poll() is not None and child.group_cleanup_confirmed():children.remove(child)
+                if child.poll() is not None and child.group_cleanup_confirmed():
+                    children.remove(child)
+                    last_activity=time.monotonic()
             if temporary and not children and time.monotonic()-last_activity>=30:
                 from .lvs_storage_thermal_recovery import blocker
                 if not blocker(STATE/'storage_thermal_recovery_required.json'):break

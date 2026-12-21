@@ -17,7 +17,7 @@ from .lvs_gpu_vram_evidence import is_vram_worker, vram_allocation_evidence
 from .lvs_run_completion_evidence import completion_from_directory
 from .lvs_worker_integrity import (
     VERIFIED_FP32_KERNELS, verified_fp32_worker, verified_vnni_worker, verified_sve2_worker, verified_dotprod_worker, verified_i8mm_worker, verified_half_worker, verified_bf16_worker, verified_sve_i8mm_worker, worker_result_successful,
-    worker_verification_required,
+    worker_verification_required, legacy_native_cpu_worker, LEGACY_NATIVE_CPU_VERIFICATION,
 )
 from .lvs_output_contract_identity import (
     REPORT_DATA_CONTRACT_ID,
@@ -611,12 +611,7 @@ def _stage_shell(index: int, window: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _reported_software_verification(worker: Dict[str, Any], selected_kernel: Any) -> Dict[str, Any]:
-    """Affirm recorded versioned verification, never a vacuously satisfied check.
-
-    This is presentation only: legacy worker acceptance and runtime integrity
-    predicates deliberately retain their established semantics. Unknown legacy
-    contracts cannot establish the versioned arithmetic verification claim shown here.
-    """
+    """Affirm recorded verification using the applicable worker contract."""
     kernel = worker.get("kernel_flavor")
     contract = worker.get("verification_contract")
     status = str(worker.get("status") or worker.get("Status") or "").lower().strip()
@@ -645,6 +640,14 @@ def _reported_software_verification(worker: Dict[str, Any], selected_kernel: Any
             assessment = "failed_or_incomplete"
         else:
             assessment = "verified"
+    elif legacy_native_cpu_worker(worker):
+        if (contract in (None, "", LEGACY_NATIVE_CPU_VERIFICATION)
+                and (not selected_kernel or selected_kernel == kernel) and worker_result_successful(worker)):
+            assessment = "verified"
+        elif contract == LEGACY_NATIVE_CPU_VERIFICATION or "threads_detail" in worker:
+            assessment = "failed_or_incomplete"
+        else:
+            assessment = "insufficient_evidence"
     elif contract:
         assessment = "insufficient_evidence"
     elif (worker.get("verification_required") is False

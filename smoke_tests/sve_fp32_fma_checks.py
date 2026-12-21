@@ -328,11 +328,14 @@ def run_fp32_error_evidence_checks() -> None:
             # JSON forbids these counters; the checker also rejects them directly.
             for value in (float("nan"), float("inf")):
                 assert not worker_verification_satisfied(dict(valid, error_count=value))
-        # Unversioned historical worker interpretation is deliberately unchanged.
-        for kernel in ("scalar", "neon", "sse", "avx2"):
+        # Aggregate counters alone cannot verify a known native CPU mode.
+        for kernel in ("scalar", "neon", "avx2"):
             historical = dict(kind="cpu", kernel_flavor=kernel, status="ok",
                               verification_required=True, verify_passes=1)
-            assert worker_verification_satisfied(historical)
+            assert not worker_verification_satisfied(historical)
+        # Preserve the historical non-native kernel spelling.
+        assert worker_verification_satisfied(dict(kind="cpu", kernel_flavor="sse",
+            status="ok", verification_required=True, verify_passes=1))
     print(f"PASS FP32 error evidence: {cases} complete artifact round trips (SVE and NEON v1)")
 
 
@@ -708,8 +711,8 @@ def run_software_verification_reporting_checks() -> None:
     for kernel in ("scalar", "neon", "avx2_fma"):
         legacy = dict(kind="cpu", kernel_flavor=kernel, status="ok", error_count=0,
                       verification_required=False, canary_passes=10)
-        assert worker_result_successful(legacy)  # runtime legacy contract unchanged
-        cases.append((legacy, "not_required"))
+        assert not worker_result_successful(legacy)
+        cases.append((legacy, "insufficient_evidence"))
     valid = _sve_fixture()
     for mutation in (
         lambda w: w.pop("kernel_flavor"),

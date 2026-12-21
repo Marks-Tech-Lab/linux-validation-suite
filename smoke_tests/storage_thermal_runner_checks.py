@@ -328,6 +328,9 @@ def run_thermal_cancellation_and_race_checks():
             return []
         _,result=f.run(configured_fixture(duration_seconds=8),control=control)
         assert result['verdict']=='FAIL' and result['devices'][0]['safety_stop']
+        rejection = next(event for event in result['control_events'] if event['kind']=='topology_revalidation_rejected')
+        assert rejection['matching_endpoints']==1 and 'identity' in rejection['changed_fields']
+        assert result['devices'][0]['topology_revalidation']['observed_changes']['identity']['size_bytes']==1
     with tempfile.TemporaryDirectory() as root:
         f=RunnerFixture(root);f.targets.open=lambda row:(_ for _ in ()).throw(PermissionError('permission changed'))
         rejects(lambda:f.run(configured_fixture(duration_seconds=1)))
