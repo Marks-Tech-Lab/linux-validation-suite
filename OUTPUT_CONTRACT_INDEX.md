@@ -176,7 +176,9 @@ The contract has the following mappings:
 | `raw_evidence[]` | `stage_number` (nullable) and the complete `event` diagnostic record. The event is an opaque raw evidence boundary. |
 
 Only nonempty groups appear. Category counts sum occurrence counts, while
-`items` contains grouped findings. The existing `Result`, `Segments[].Verdict`,
+`items` contains grouped findings. Human-readable LVS reports partition the
+evidence references by `raw_evidence[].stage_number` and display equivalent
+findings and occurrence counts separately within each stage. The existing `Result`, `Segments[].Verdict`,
 `ReportSummary`, and raw stage events retain their established semantics.
 Baselines v4 can display findings alongside its own metric grading.
 The native HTML report additionally renders existing report-derived provider

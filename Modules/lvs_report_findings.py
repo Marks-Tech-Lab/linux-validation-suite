@@ -344,6 +344,36 @@ def build_findings(segments, system_info, *, run_events=(), skipped_stages=(), c
             "groups": groups, "raw_evidence": raw_evidence}
 
 
+def findings_by_stage(*contracts):
+    """Project run-wide groups onto their recorded stage occurrences for display.
+
+    Evidence references retain the original occurrence and stage location.
+    A kernel record mirrored at a stage boundary has one recorded occurrence.
+    The unassociated bucket contains only evidence without a stage number.
+    """
+    by_stage = defaultdict(dict)
+    for contract in contracts:
+        evidence = contract.get("raw_evidence") or []
+        for group in contract.get("groups") or []:
+            category = group["category"]
+            for item in group["items"]:
+                records = defaultdict(list)
+                for index in item["evidence_indices"]:
+                    record = evidence[index]
+                    records[record.get("stage_number")].append((index, record))
+                for stage_number, stage_records in records.items():
+                    stage_group = by_stage[stage_number].setdefault(
+                        category, {"category": category, "label": group["label"], "count": 0, "items": []})
+                    stage_group["count"] += len(stage_records)
+                    stage_group["items"].append({
+                        **item, "count": len(stage_records), "stage_numbers": [stage_number] if stage_number else [],
+                        "evidence_indices": [index for index, _ in stage_records],
+                        "raw_evidence": [record for _, record in stage_records],
+                    })
+    return {stage: [groups[category] for category in CATEGORIES if category in groups]
+            for stage, groups in by_stage.items()}
+
+
 def finding_lines(item, category):
     """Only concise factual labels; both report renderers use these fields."""
     label = "Warning" if category == "warnings" else "Finding" if category == "incomplete_evidence" else "Error"
@@ -366,5 +396,3 @@ def finding_lines(item, category):
         yield "Scope: Report metric observation"
     if item.get("count", 0) > 1:
         yield f"Occurrences: {item['count']}"
-    if item.get("stage_numbers"):
-        yield "Stages: " + ", ".join(map(str, item["stage_numbers"]))

@@ -267,8 +267,8 @@ def _system_identity(hardware: Dict[str, Any], components: Optional[Dict[str, Di
     )
 
 
-def _review_summary(review: Dict[str, Any]) -> str:
-    from .lvs_report_findings import CATEGORIES, build_findings, finding_lines
+def _review_summary(review: Dict[str, Any], stages: List[Dict[str, Any]]) -> str:
+    from .lvs_report_findings import build_findings, findings_by_stage, finding_lines
     findings = review.get("findings")
     if not isinstance(findings, dict):
         # Older compiled reports can still be displayed without regeneration.
@@ -288,26 +288,39 @@ def _review_summary(review: Dict[str, Any]) -> str:
                      for item in review.get("warnings", [])
                      if item.get("category") == "provider_temperature_warning"]
     metric_findings = build_findings([], {}, run_events=metric_events)
-    groups = []
-    for category, label in CATEGORIES.items():
-        sources = [(group, contract["raw_evidence"]) for contract in (findings, metric_findings)
-                   for group in contract.get("groups") or [] if group["category"] == category]
-        if not sources:
-            continue
-        heading = f"{label} ({sum(group['count'] for group, _ in sources)})"
-        items = []
-        for item, raw_evidence in ((item, evidence) for group, evidence in sources for item in group["items"]):
-            rows = "".join(f"<div>{_escape(line)}</div>" for line in finding_lines(item, category))
-            records = [raw_evidence[index] for index in item.get("evidence_indices", [])]
-            diagnostic = _escape(json.dumps(records, ensure_ascii=False, indent=2))
-            items.append(
-                f'<article class="review-finding">{rows}'
-                f'<details class="nested-disclosure"><summary>Raw diagnostic evidence</summary>'
-                f'<pre style="white-space:pre-wrap;overflow-wrap:anywhere">{diagnostic}</pre></details></article>'
-            )
-        style = "warning" if category in ("warnings", "incomplete_evidence") else "fail"
-        groups.append(f'<section class="review-card {style}"><h3>{_escape(heading)}</h3>{"".join(items)}</section>')
-    return "".join(groups)
+    by_stage = findings_by_stage(findings, metric_findings)
+
+    def render_groups(groups):
+        sections = []
+        for group in groups:
+            category = group["category"]
+            heading = f"{group['label']} ({group['count']})"
+            items = []
+            for item in group["items"]:
+                rows = "".join(f"<div>{_escape(line)}</div>" for line in finding_lines(item, category))
+                diagnostic = _escape(json.dumps(item["raw_evidence"], ensure_ascii=False, indent=2))
+                items.append(
+                    f'<article class="review-finding">{rows}'
+                    f'<details class="nested-disclosure"><summary>Raw diagnostic evidence</summary>'
+                    f'<pre style="white-space:pre-wrap;overflow-wrap:anywhere">{diagnostic}</pre></details></article>'
+                )
+            style = "warning" if category in ("warnings", "incomplete_evidence") else "fail"
+            sections.append(f'<section class="review-card {style}"><h4>{_escape(heading)}</h4>{"".join(items)}</section>')
+        return "".join(sections)
+
+    stage_names = {stage.get("index", index) + 1: _stage_title_parts(stage)[0]
+                   for index, stage in enumerate(stages)}
+    stage_sections = []
+    for number in sorted(key for key in by_stage if key is not None):
+        title = stage_names.get(number)
+        heading = f"Stage {number}" + (f" - {title}" if title else "")
+        stage_sections.append(
+            f'<section class="stage-evidence-card"><h3>{_escape(heading)}</h3>{render_groups(by_stage[number])}</section>')
+    stage_evidence = ('<div class="section-heading"><h2>Stage evidence</h2></div>'
+                      + '<div class="stage-evidence-grid">' + "".join(stage_sections) + '</div>') if stage_sections else ""
+    run_evidence = ('<div class="section-heading"><h2>Run findings</h2></div>'
+                    + render_groups(by_stage[None])) if None in by_stage else ""
+    return run_evidence + stage_evidence
 
 
 def _component_index(components: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
@@ -1385,7 +1398,7 @@ def render_report_html(report: Dict[str, Any], chart_data: Optional[Dict[str, An
     status = _status_class(report_outcome)
     stage_cards = "".join(_stage_card(stage, components) for stage in stages) or '<div class="panel"><p class="muted">No executed stages were recorded.</p></div>'
     stage_details = "".join(_metric_table(stage, components) for stage in stages)
-    review_summary = _review_summary(review)
+    review_summary = _review_summary(review, stages)
     title = str(run.get("profile_name") or "Linux Validation Suite result")
     run_description = str(run.get("description") or "").strip()
     description = (
@@ -1418,7 +1431,7 @@ html,body{max-width:100%;min-width:0}.shell{width:calc(100% - 48px);max-width:16
     <section class="panel run-details"><h2>Run details</h2><dl class="identity"><dt>Started</dt><dd>{_escape(_timestamp(run.get("started_at")))}</dd><dt>Ended</dt><dd>{_escape(_timestamp(run.get("ended_at")))}</dd><dt>Profile file</dt><dd>{_escape(run.get("profile_file") or "-")}</dd></dl><p style="overflow-wrap:anywhere">{source_description}</p><details><summary>Recorded source provenance (not binary attestation)</summary><pre>{source_provenance}</pre></details></section>
   </section>
   <div class="section-heading"><h2>System identity</h2></div><section class="identity-grid">{_system_identity(hardware, components)}</section>
-  {('<div class="section-heading"><h2>Review summary</h2></div>' + review_summary) if review_summary else ''}
+  {review_summary}
   <div class="section-heading"><h2>Stage overview</h2><span class="section-note">Primary per-stage temperatures, clocks, and power</span></div><div class="stage-grid" aria-live="polite">{stage_cards}{stage_details}</div>
   {_drive_temperature_details(stages)}
   {_drive_activity_details(stages)}

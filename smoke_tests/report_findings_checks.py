@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 from Modules.lvs_faults import LinuxFaultCollector
 from Modules.lvs_compat_export_helpers import preserve_legacy_worker_evidence_contract
-from Modules.lvs_report_findings import build_findings
+from Modules.lvs_report_findings import build_findings, findings_by_stage
 from Modules.lvs_report_data import compile_report_data
 from Modules.lvs_report_html import render_report_html
 from Modules.lvs_summary_text import SummaryTextBuilder
@@ -89,5 +89,55 @@ def run_report_findings_checks():
                         "Samsung SSD 990 PRO 4TB"):
             assert heading in html and heading in text, heading
         assert "Raw diagnostic evidence" in html and "TLP" not in text
-        assert "Stage evidence</h2>" not in html and "Action Items" not in text
+        assert "Stage evidence</h2>" in html and "Action Items" not in text
         assert "Warnings (0)" not in html and "Warnings (0)" not in text
+
+    # BB-SE-0005 had two equivalent events in stage 2 and one in stage 4.
+    # The exported run-wide finding stays grouped, while both displays
+    # partition its raw records and count only the matching stage occurrences.
+    third = LinuxFaultCollector()._collect_from_lines(
+        [line.replace("{4}", "{7}").replace("19:32:10", "19:32:13") for line in lines[:6]],
+        source="kernel", boot_scope="current")[0]
+    stages = [
+        {"Label": "Power (CPU + GPU)", "Verdict": "pass"},
+        {"Label": "Baseline SIMD (CPU + RAM/VRAM)", "Verdict": "fail", "SystemFaults": current[:2]},
+        {"Label": "High-Throughput SIMD (CPU + RAM)", "Verdict": "pass"},
+        {"Label": "GPU (3D + VRAM)", "Verdict": "fail", "SystemFaults": [third]},
+    ]
+    run_warning = dict(category="oom", severity="warning", source="kernel", message="Unassociated run warning")
+    grouped = build_findings(stages, inventory, run_events=[run_warning])
+    original = deepcopy(grouped)
+    projection = findings_by_stage(grouped)
+    assert grouped == original and grouped["groups"][0]["count"] == 3
+    assert projection[2][0]["count"] == 2 and projection[4][0]["count"] == 1
+    assert [row["stage_number"] for row in projection[2][0]["items"][0]["raw_evidence"]] == [2, 2]
+    assert [row["stage_number"] for row in projection[4][0]["items"][0]["raw_evidence"]] == [4]
+    assert projection[None][0]["category"] == "warnings"
+    grouped_compat = {"Segments": stages, "SystemInfo": inventory, "Findings": grouped,
+                      "ReportSummary": {"Result": "Failed", "StageOutcomes": stages}}
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        (root / "parsed_results_custom.json").write_text(json.dumps(grouped_compat))
+        report = compile_report_data(root)
+        assert report["review"]["findings"] == original
+        html = render_report_html(report)
+        text = SummaryTextBuilder().build(grouped_compat)
+        html2 = html.split("Stage 2 - Baseline SIMD (CPU + RAM/VRAM)", 1)[1].split("Stage 4 - GPU (3D + VRAM)", 1)[0]
+        html4 = html.split("Stage 4 - GPU (3D + VRAM)", 1)[1].split("Stage overview", 1)[0]
+        text2 = text.split("2. Baseline SIMD (CPU + RAM/VRAM)", 1)[1].split("3. High-Throughput SIMD", 1)[0]
+        text4 = text.split("4. GPU (3D + VRAM)", 1)[1]
+        for rendered2, rendered4, whole in ((html2, html4, html), (text2, text4, text)):
+            assert "Hardware errors (2)" in rendered2 and "Hardware errors (1)" not in rendered2
+            assert "Hardware errors (1)" in rendered4 and "Hardware errors (2)" not in rendered4
+            assert "Hardware errors (3)" not in whole
+            assert whole.count("Hardware errors (2)") == whole.count("Hardware errors (1)") == 1
+            assert "Run findings" in whole
+        assert '"stage_number": 4' not in html2.replace("&quot;", '"')
+        assert '"stage_number": 2' not in html4.replace("&quot;", '"')
+        # Historical text generation and native recompilation use the same
+        # stage partition even without a saved Findings object.
+        del grouped_compat["Findings"]
+        (root / "parsed_results_custom.json").write_text(json.dumps(grouped_compat))
+        historical = compile_report_data(root)
+        assert "Hardware errors (2)" in render_report_html(historical)
+        assert "Hardware errors (1)" in SummaryTextBuilder().build(grouped_compat)

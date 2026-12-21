@@ -45,17 +45,17 @@ class SummaryTextBuilder:
             lines.append(native_binary_text(binaries))
         lines.append("")
 
-        from .lvs_report_findings import build_findings, finding_lines
+        from .lvs_report_findings import build_findings, findings_by_stage
         findings = result.get("Findings")
         if not isinstance(findings, dict):
             findings = build_findings(result.get("Segments") or [], result.get("SystemInfo") or {},
                                       completion=result.get("ExecutionCompletion"), report_summary=report)
-        for group in findings.get("groups") or []:
-            lines.append(f"{group['label']} ({group['count']})")
-            lines.append("-" * len(lines[-1]))
-            for item in group["items"]:
-                lines.extend(finding_lines(item, group["category"]))
-                lines.append("")
+        by_stage = findings_by_stage(findings)
+        if None in by_stage:
+            lines.append("Run findings")
+            lines.append("------------")
+            self._append_findings(lines, by_stage[None])
+            lines.append("")
         gpu_details = result.get("GpuDetails") or {}
         for detail in gpu_details.get("validation_details", []) if isinstance(gpu_details, dict) else []:
             if not isinstance(detail, dict) or "ReadbackVerificationStatus" not in detail:
@@ -118,22 +118,83 @@ class SummaryTextBuilder:
             result['StorageThermalSummary'] = auxiliary
             auxiliary_lines = [reporting_error_text(auxiliary)]
         lines.extend(auxiliary_lines)
-        self._append_stage_summaries(lines, report, result.get("Segments") or [])
+        self._append_stage_summaries(lines, report, result.get("Segments") or [], by_stage)
         self._append_export_contract(lines, result)
         return "\n".join(lines).rstrip() + "\n"
 
-    def _append_stage_summaries(self, lines: List[str], report: Dict[str, Any], segments=()) -> None:
+    def _synthesize_department_use_summary(self, report: Dict[str, Any]) -> Dict[str, Any]:
+        warnings = report.get("WarningCategoryCounts") if isinstance(report.get("WarningCategoryCounts"), dict) else {}
+        errors = report.get("ErrorCategoryCounts") if isinstance(report.get("ErrorCategoryCounts"), dict) else {}
+        worker = report.get("GpuWorkerSummary") if isinstance(report.get("GpuWorkerSummary"), dict) else {}
+        worker_count = int(worker.get("WorkerResultCount") or 0)
+        worker_success = int(worker.get("SuccessfulWorkerResultCount") or 0)
+        worker_failures = int(worker.get("WorkerFailureCount") or 0)
+        skipped = int(report.get("SkippedStageCount") or 0)
+        result = str(report.get("Result") or "").strip().lower()
+        blocking = bool(errors or worker_failures or skipped or result in {"aborted", "manually_aborted", "manual_abort", "error", "failed", "fail"})
+        if blocking:
+            status = "not_ready"
+            decision = "Do not use as a passing department validation until the blocking item is resolved."
+        elif warnings:
+            status = "ready_with_warnings"
+            decision = "Usable for department validation with documented non-blocking warnings."
+        else:
+            status = "ready"
+            decision = "Usable for department validation."
+        caveats = [f"{self._format_issue_category(key)} ({value})" for key, value in sorted(warnings.items())]
+        if skipped:
+            caveats.append(f"{skipped} requested stage(s) were skipped")
+        notes = []
+        if "gpu_vram_telemetry_discrepancy" in warnings:
+            notes.append(
+                "Compare assigned coverage, worker errors and sampled readback with device telemetry; nominal allocation does not establish physical residency."
+            )
+        if "gpu_thermal_throttle_zone" in warnings or "gpu_temperature" in warnings:
+            notes.append("Review cooling, airflow, and ambient conditions for thermal warnings.")
+        if not notes and status == "ready":
+            notes.append("No warning or error categories were reported.")
+        return {
+            "Status": status,
+            "Decision": decision,
+            "Blocking": blocking,
+            "Confidence": "worker_verified" if worker_count and worker_count == worker_success and not worker_failures else "telemetry_only_or_cpu_memory",
+            "WorkerResultCount": worker_count,
+            "SuccessfulWorkerResultCount": worker_success,
+            "WorkerFailureCount": worker_failures,
+            "VerificationPasses": int(worker.get("VerificationPasses") or 0),
+            "PrimaryCaveats": caveats,
+            "OperatorNotes": notes,
+        }
+
+    def _append_findings(self, lines: List[str], groups, indent="") -> None:
+        from .lvs_report_findings import finding_lines
+        for group in groups:
+            lines.append(f"{indent}{group['label']} ({group['count']})")
+            for item in group["items"]:
+                lines.extend(indent + "  " + line for line in finding_lines(item, group["category"]))
+
+    def _append_stage_summaries(self, lines: List[str], report: Dict[str, Any], segments=(), by_stage=None) -> None:
         stage_outcomes = report.get("StageOutcomes") if isinstance(report.get("StageOutcomes"), list) else []
-        if not stage_outcomes:
+        by_stage = by_stage or {}
+        stage_numbers = sorted(set(range(1, len(stage_outcomes) + 1))
+                               | {number for number in by_stage if number is not None})
+        if not stage_numbers:
             return
         lines.append("Stages")
         lines.append("------")
-        for index, stage in enumerate(stage_outcomes, start=1):
+        for index in stage_numbers:
+            segment = segments[index - 1] if index <= len(segments) else {}
+            if not isinstance(segment, dict):
+                segment = {}
+            stage = stage_outcomes[index - 1] if index <= len(stage_outcomes) else segment
             if not isinstance(stage, dict):
-                continue
-            label = stage.get("Label") or f"Stage {index}"
+                stage = {}
+            label = stage.get("Label") or segment.get("Label") or segment.get("DisplayName") or segment.get("TestType") or f"Stage {index}"
             lines.append(f"{index}. {label}")
             lines.append(f"   Verdict: {stage.get('Verdict') or '-'}")
+            self._append_findings(lines, by_stage.get(index, []), "   ")
+            if index > len(stage_outcomes):
+                continue
             if index <= len(segments) and isinstance(segments[index - 1], dict):
                 from .lvs_storage_thermal_reporting import activity_projection, activity_text
                 thermal = segments[index - 1].get("StorageThermal")
@@ -262,6 +323,31 @@ class SummaryTextBuilder:
             "unknown": "unknown",
         }
         return labels.get(text, text.replace("_", " "))
+
+    def _format_department_status(self, value: Any) -> str:
+        text = str(value or "").strip()
+        labels = {
+            "ready": "Ready",
+            "ready_with_warnings": "Ready with documented warnings",
+            "not_ready": "Not ready",
+        }
+        return labels.get(text, text.replace("_", " ") if text else "-")
+
+    def _format_issue_category(self, value: Any) -> str:
+        text = str(value or "").strip()
+        labels = {
+            "gpu_thermal_throttle_zone": "GPU thermal warning zone",
+            "gpu_temperature": "GPU temperature threshold",
+            "storage_temperature": "Physical drive thermal validation",
+            "gpu_vram_telemetry_discrepancy": "OS VRAM telemetry under-report",
+            "gpu_vram_target_attainment": "VRAM allocation target miss",
+            "gpu_backend_effectiveness": "GPU backend effectiveness",
+            "nvidia_xid": "NVIDIA Xid driver/GPU fault",
+            "report_only_threshold_recommendation": "report-only performance recommendation",
+            "workload_or_system_error": "workload/system error",
+            "skipped_stage": "skipped stage",
+        }
+        return labels.get(text, text.replace("_", " ") if text else "uncategorized")
 
     def _format_intel_gpu_top_sidecar(self, sidecar: Any) -> str:
         if not isinstance(sidecar, dict) or not sidecar:
