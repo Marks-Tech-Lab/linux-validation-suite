@@ -1471,6 +1471,16 @@ def compile_report_data(run_dir: Path | str, *, generated_at: Optional[str] = No
             "reason": source.get("measurement_reason", ""),
         })
     source_review = review_result_source_payloads([manifest, extended, system_info, custom])
+    from .lvs_report_findings import build_findings, finding_segments, CONTRACT_ID
+    compatibility = extended.get("compatibility_export") or custom
+    findings = compatibility.get("Findings") if isinstance(compatibility, dict) else None
+    if not isinstance(findings, dict) or findings.get("contract_id") != CONTRACT_ID or findings.get("contract_version") != 1:
+        findings = build_findings(
+            finding_segments(segments, windows), system_info,
+            run_events=[*(manifest.get("error_events") or []), *(manifest.get("warning_events") or [])],
+            skipped_stages=manifest.get("skipped_stages") or (), completion=completion,
+            report_summary=compatibility.get("ReportSummary") if isinstance(compatibility, dict) else None,
+        )
     payload: Dict[str, Any] = {
         "generated_at": generated_at,
         "generator": {"name": APP_NAME, "version": APP_VERSION, "module": "Modules.lvs_report"},
@@ -1492,7 +1502,7 @@ def compile_report_data(run_dir: Path | str, *, generated_at: Optional[str] = No
             "source_identity": source_review,
             "source_identity_text": source_identity_text(source_review),
         },
-        "review": {"failures": failures, "warnings": warnings, "information": information},
+        "review": {"failures": failures, "warnings": warnings, "information": information, "findings": findings},
         "hardware": _hardware(system_info),
         "hardware_references": {
             "temperature_limits": temperature_limits,

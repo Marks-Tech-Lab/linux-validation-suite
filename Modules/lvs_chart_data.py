@@ -623,7 +623,7 @@ def compile_chart_data(
                 chart_item = {
                     "series_id": field, "component_id": component_id,
                     "component_label": component_label, "field": field,
-                    "label": f"{component_label} — {metric_label}", "display_label": component_label,
+                    "label": f"{component_label} - {metric_label}", "display_label": component_label,
                     "metric_label": metric_label,
                     "metric_family": family, "source_unit": str(item.get("unit") or ""),
                     "display_unit": display_unit, "primary": primary,
@@ -659,7 +659,7 @@ def compile_chart_data(
             )
             stages.append({
                 "stage_id": stage_id, "index": int(stage.get("index", stage_index)),
-                "label": f"Stage {int(stage.get('index', stage_index)) + 1} — {short_name}",
+                "label": f"Stage {int(stage.get('index', stage_index)) + 1} - {short_name}",
                 "description": description if separator else "",
                 "workload_component_class": workload_component_class,
                 "started_monotonic": window.get("started_monotonic"),

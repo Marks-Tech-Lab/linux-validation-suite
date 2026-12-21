@@ -18,7 +18,7 @@ def _escape(value: Any) -> str:
 
 def _number(value: Any, unit: str = "") -> str:
     if value is None or value == "":
-        return "—"
+        return "-"
     try:
         number = float(value)
         text = f"{number:,.2f}".rstrip("0").rstrip(".")
@@ -64,7 +64,7 @@ def gpu_inventory_presentation_detail(inventory: Dict[str, Any]) -> str:
 
 def _clock_range(metric: Optional[Dict[str, Any]]) -> str:
     if not metric:
-        return "—"
+        return "-"
     try:
         low = float(metric.get("minimum"))
         high = float(metric.get("maximum"))
@@ -102,7 +102,7 @@ def _duration(value: Any) -> str:
     try:
         seconds = max(0, int(round(float(value))))
     except (TypeError, ValueError):
-        return "—"
+        return "-"
     hours, remainder = divmod(seconds, 3600)
     minutes, seconds = divmod(remainder, 60)
     return f"{hours:d}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes:d}:{seconds:02d}"
@@ -111,7 +111,7 @@ def _duration(value: Any) -> str:
 def _timestamp(value: Any) -> str:
     text = str(value or "").strip()
     if not text:
-        return "—"
+        return "-"
     try:
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
@@ -233,7 +233,7 @@ def _system_identity(hardware: Dict[str, Any], components: Optional[Dict[str, Di
 
     gpu_rows: List[tuple[str, str]] = []
     mapped_gpus = sorted(
-        (item for item in (components or {}).values() if item.get("component_class") == "gpu"),
+        (item for item in (components or {}).values() if re.fullmatch(r"gpu:\d+", str(item.get("component_id") or ""))),
         key=lambda item: int(str(item.get("component_id") or "0").rsplit(":", 1)[-1]),
     )
     for index, gpu in enumerate(gpus if not mapped_gpus else mapped_gpus):
@@ -268,82 +268,46 @@ def _system_identity(hardware: Dict[str, Any], components: Optional[Dict[str, Di
 
 
 def _review_summary(review: Dict[str, Any]) -> str:
-    issue_groups = [
-        ("Failure", "fail", review.get("failures", [])),
-        ("Warning", "warning", review.get("warnings", [])),
-    ]
-    findings = [
-        (label, css_class, item)
-        for label, css_class, items in issue_groups
-        for item in (items if isinstance(items, list) else [])
-        if isinstance(item, dict)
-    ]
-    if not findings:
-        return '<div class="review-clean"><strong>No issues found</strong><span>No failures or warnings were recorded.</span></div>'
-    findings.extend(
-        ("Information", "info", item)
-        for item in (review.get("information", []) if isinstance(review.get("information"), list) else [])
-        if isinstance(item, dict)
-    )
-    primary_label, primary_class, primary = findings[0]
-    additional = "".join(
-        f'<li><span class="badge {css_class}">{_escape(label)}</span>{_escape(item.get("message"))}</li>'
-        for label, css_class, item in findings[1:]
-    )
-    evidence = "".join(
-        f'<tr><td>{index}</td><td>{_escape(label)}</td><td>{_escape(item.get("stage_id") or "Run")}</td>'
-        f'<td>{_escape(item.get("category") or "—")}</td><td>{_escape(item.get("source") or "—")}</td></tr>'
-        for index, (label, _css_class, item) in enumerate(findings, start=1)
-    )
-    return f'''<div class="review-card {primary_class}">
-      <span class="eyebrow">Primary finding</span>
-      <div class="review-primary"><span class="badge {primary_class}">{_escape(primary_label)}</span><strong>{_escape(primary.get("message"))}</strong></div>
-      {f'<ul class="additional-findings">{additional}</ul>' if additional else ''}
-      <details class="evidence-details secondary-disclosure"><summary>Finding source details</summary><div class="table-wrap"><table><thead><tr><th>#</th><th>Severity</th><th>Stage</th><th>Category</th><th>Source</th></tr></thead><tbody>{evidence}</tbody></table></div></details>
-    </div>'''
-
-
-def _stage_evidence(stages: List[Dict[str, Any]], review: Dict[str, Any], report_outcome: str) -> str:
-    if _status_class(report_outcome) == "pass":
-        return ""
-    review_by_stage: Dict[str, List[tuple[str, str]]] = {}
-    for bucket in ("failures", "warnings"):
-        for finding in review.get(bucket, []) if isinstance(review.get(bucket), list) else []:
-            if not isinstance(finding, dict) or not finding.get("stage_id") or not finding.get("message"):
-                continue
-            review_by_stage.setdefault(str(finding["stage_id"]), []).append(
-                ("fail" if bucket == "failures" else "warning", str(finding["message"]))
-            )
-    cards = []
-    for stage in stages:
-        native = str(stage.get("native_outcome") or "unknown")
-        messages: List[str] = []
-        evidence_levels: List[str] = []
-        for key in ("failures", "warnings"):
-            values = stage.get(key, []) if isinstance(stage.get(key), list) else []
-            messages.extend(str(item.get("message") if isinstance(item, dict) else item) for item in values if item)
-            if values:
-                evidence_levels.append("fail" if key == "failures" else "warning")
-        for level, message in review_by_stage.get(str(stage.get("stage_id") or ""), []):
-            evidence_levels.append(level)
-            messages.append(message)
-        if _status_class(native) in {"fail", "warning", "aborted"} and not messages:
-            messages.append(f'Stage reported {native.replace("_", " ").upper()}.')
-            evidence_levels.append(_status_class(native))
-        unique = list(dict.fromkeys(message for message in messages if message))
-        if not unique:
+    from .lvs_report_findings import CATEGORIES, build_findings, finding_lines
+    findings = review.get("findings")
+    if not isinstance(findings, dict):
+        # Older compiled reports can still be displayed without regeneration.
+        events = [dict(item, severity=severity) for severity, key in
+                  (("error", "failures"), ("warning", "warnings"))
+                  for item in review.get(key, []) if isinstance(item, dict)
+                  and item.get("category") != "provider_temperature_warning"]
+        observed = {(item.get("category"), item.get("source"), item.get("message"), item.get("timestamp"))
+                    for item in events if item.get("stage_index") is not None}
+        observed_messages = {item.get("message") for item in events if item.get("category") != "stage_failure"}
+        events = [item for item in events if not (
+            item.get("category") == "stage_failure" and item.get("message") in observed_messages
+            or item.get("stage_index") is None and
+               (item.get("category"), item.get("source"), item.get("message"), item.get("timestamp")) in observed)]
+        findings = build_findings([], {}, run_events=events)
+    metric_events = [dict(item, severity="warning", scope="report_metric")
+                     for item in review.get("warnings", [])
+                     if item.get("category") == "provider_temperature_warning"]
+    metric_findings = build_findings([], {}, run_events=metric_events)
+    groups = []
+    for category, label in CATEGORIES.items():
+        sources = [(group, contract["raw_evidence"]) for contract in (findings, metric_findings)
+                   for group in contract.get("groups") or [] if group["category"] == category]
+        if not sources:
             continue
-        title, _description = _stage_title_parts(stage)
-        status = "fail" if "fail" in evidence_levels else "warning" if "warning" in evidence_levels else _status_class(native)
-        evidence_label = "FAIL" if status == "fail" else "WARNING" if status == "warning" else native.replace("_", " ").upper()
-        bullets = "".join(f"<li>{_escape(message)}</li>" for message in unique)
-        cards.append(
-            f'<article class="stage-evidence-card status-{status}"><h3>Stage {_escape(stage.get("index", 0) + 1)} — {_escape(title)} '
-            f'<span class="badge {status}">{_escape(evidence_label)}</span></h3><ul>{bullets}</ul></article>'
-        )
-    if not cards:
-        return ""
-    return '<div class="section-heading"><h2>Stage evidence</h2></div><div class="stage-evidence-grid">' + "".join(cards) + "</div>"
+        heading = f"{label} ({sum(group['count'] for group, _ in sources)})"
+        items = []
+        for item, raw_evidence in ((item, evidence) for group, evidence in sources for item in group["items"]):
+            rows = "".join(f"<div>{_escape(line)}</div>" for line in finding_lines(item, category))
+            records = [raw_evidence[index] for index in item.get("evidence_indices", [])]
+            diagnostic = _escape(json.dumps(records, ensure_ascii=False, indent=2))
+            items.append(
+                f'<article class="review-finding">{rows}'
+                f'<details class="nested-disclosure"><summary>Raw diagnostic evidence</summary>'
+                f'<pre style="white-space:pre-wrap;overflow-wrap:anywhere">{diagnostic}</pre></details></article>'
+            )
+        style = "warning" if category in ("warnings", "incomplete_evidence") else "fail"
+        groups.append(f'<section class="review-card {style}"><h3>{_escape(heading)}</h3>{"".join(items)}</section>')
+    return "".join(groups)
 
 
 def _component_index(components: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
@@ -715,9 +679,9 @@ def _stage_card(stage: Dict[str, Any], components: Dict[str, Dict[str, Any]]) ->
     rows = "".join(
         '<div class="component-metric-row">'
         f'<strong class="component-name">{_escape(row["label"])}</strong>'
-        f'<span class="metric-cell">{_metric_number(row["temperature"], "maximum") if row["temperature"] else "—"}</span>'
+        f'<span class="metric-cell">{_metric_number(row["temperature"], "maximum") if row["temperature"] else "-"}</span>'
         f'<span class="metric-cell">{_clock_range(row["clock"])}</span>'
-        f'<span class="metric-cell">{_metric_number(row["power"], "maximum") if row["power"] else "—"}</span>'
+        f'<span class="metric-cell">{_metric_number(row["power"], "maximum") if row["power"] else "-"}</span>'
         '</div>'
         for row in _stage_component_rows(stage, components)
     )
@@ -833,13 +797,17 @@ def _stage_card(stage: Dict[str, Any], components: Dict[str, Dict[str, Any]]) ->
             f"{str(status).replace('_', ' ')}: {count}"
             for status, count in sorted(gpu_counts.items())
         )
-        gpu_evaluation_text = f'<span>GPU evaluation {_escape(summary)}</span>'
+        gpu_evaluation_text = f'<p class="muted compact">GPU evaluation {_escape(summary)}</p>'
+    workload_details = cpu_progress_text + gpu_evaluation_text
+    if workload_details:
+        workload_details = ('<details class="nested-disclosure"><summary>Workload evidence</summary>'
+                            + workload_details + '</details>')
     return f'''<article class="stage-card status-{status}" data-stage-card="stage-detail-{_escape(stage.get("index", 0))}">
       <div class="stage-heading"><div><span class="eyebrow">Stage {_escape(stage.get("index", 0) + 1)}</span><h3>{_escape(title)}</h3>{f'<p class="stage-description">{_escape(description)}</p>' if description else ''}</div></div>
-      <div class="stage-meta"><span class="badge {status}">{_escape(str(native).replace("_", " ").upper())}</span><span>Duration {_escape(_duration(stage.get("duration_seconds")))}</span>{analysis_text}{gpu_evaluation_text}</div>
+      <div class="stage-meta"><span class="badge {status}">{_escape(str(native).replace("_", " ").upper())}</span><span>Duration {_escape(_duration(stage.get("duration_seconds")))}</span>{analysis_text}</div>
       {metrics}
       {_stage_activity_avg(stage)}
-      {cpu_progress_text}
+      {workload_details}
       <button type="button" class="stage-detail-toggle" data-stage-detail="stage-detail-{_escape(stage.get("index", 0))}" aria-expanded="false">Show full min/avg/max metrics</button>
     </article>'''
 
@@ -949,7 +917,7 @@ def _metric_table(stage: Dict[str, Any], components: Dict[str, Dict[str, Any]]) 
     native = str(stage.get("native_outcome") or "unknown")
     status = _status_class(native)
     return f'''<section class="stage-detail-panel status-{status}" id="stage-detail-{_escape(stage.get("index", 0))}" hidden>
-      <header class="stage-detail-header"><div><h3>Stage {_escape(stage.get("index", 0) + 1)} — {_escape(title)}</h3><p>Full min/avg/max metrics</p></div><div class="stage-detail-actions"><span class="badge {status}">{_escape(native.replace("_", " ").upper())}</span><button type="button" class="stage-detail-close">Close</button></div></header>
+      <header class="stage-detail-header"><div><h3>Stage {_escape(stage.get("index", 0) + 1)} - {_escape(title)}</h3><p>Full min/avg/max metrics</p></div><div class="stage-detail-actions"><span class="badge {status}">{_escape(native.replace("_", " ").upper())}</span><button type="button" class="stage-detail-close">Close</button></div></header>
       <div class="stage-metric-groups">{content}</div>
     </section>'''
 
@@ -1088,7 +1056,7 @@ def _telemetry_field_rows(component: Dict[str, Any], series_by_field: Dict[str, 
         label = metric_name if component_id == "memory:system" else f'{component_label} {metric_phrase}'
         source = str(series.get("source_label") or identity.get("label") or "")
         provider = str(series.get("provider") or _value_from(identity, ("provider", "kind")))
-        provider_source = " · ".join(filter(None, (provider, source))) or "—"
+        provider_source = " · ".join(filter(None, (provider, source))) or "-"
         alias_note = ""
         if str(field).endswith("_gb"):
             canonical_field = f'{str(field)[:-3]}_gib'
@@ -1134,7 +1102,7 @@ def _advanced_telemetry_mapping(
     cpu = [item for item in components if item.get("component_class") in {"cpu", "cpu_package"}]
     cores = [item for item in components if item.get("component_class") == "cpu_core"]
     gpus = sorted(
-        (item for item in components if item.get("component_class") == "gpu"),
+        (item for item in components if re.fullmatch(r"gpu:\d+", str(item.get("component_id") or ""))),
         key=lambda item: int(str(item.get("component_id") or "0").rsplit(":", 1)[-1]),
     )
     memory = [item for item in components if item.get("component_class") in {"memory", "memory_module"}]
@@ -1348,9 +1316,9 @@ def _drive_activity_details(stages):
             for key, (metric, unit, _) in METRICS.items():
                 stats = drive["metrics"][key]
                 fraction = stats["coverage_fraction"]
-                coverage = f'{fraction:.1%}' if fraction is not None else '—'
+                coverage = f'{fraction:.1%}' if fraction is not None else '-'
                 cells = (f'{drive["label"]} ({drive["block_device"]})', metric, unit,
-                         *(f'{stats[k]:,.2f}' if stats[k] is not None else '—' for k in ("min", "avg", "max")),
+                         *(f'{stats[k]:,.2f}' if stats[k] is not None else '-' for k in ("min", "avg", "max")),
                          stats["sample_count"], coverage)
                 rows.append('<tr>' + ''.join(f'<td>{_escape(value)}</td>' for value in cells) + '</tr>')
         label = stage.get("display_label") or stage.get("stage_id")
@@ -1379,7 +1347,7 @@ def _drive_temperature_details(stages):
                      *(stats.get(key) for key in ("Min", "Avg", "Max", "Start", "End", "SampleCount")),
                      f"{coverage.get('ObservedRows', 0)}/{coverage.get('TotalRows', 0)}",
                      ", ".join(coverage.get("Sources", ())))
-            rows.append("<tr>" + "".join(f"<td>{_escape(v if v is not None else '—')}</td>" for v in cells) + "</tr>")
+            rows.append("<tr>" + "".join(f"<td>{_escape(v if v is not None else '-')}</td>" for v in cells) + "</tr>")
     if not rows:
         return ""
     summary = build_storage_temperature_tests([
@@ -1393,7 +1361,7 @@ def _drive_temperature_details(stages):
                  drive["run_assessment"], "Yes" if any(s.get("thermal_assist_exercised") for s in drive["stages"])
                  else "Unconfirmed" if any(s.get("thermal_assist_exercised") is None for s in drive["stages"]) else "No",
                  *(stats.get(key) for key in ("min", "avg", "max", "start", "end", "sample_count")), "", "")
-        rows.append("<tr>" + "".join(f"<td>{_escape(v if v is not None else '—')}</td>" for v in cells) + "</tr>")
+        rows.append("<tr>" + "".join(f"<td>{_escape(v if v is not None else '-')}</td>" for v in cells) + "</tr>")
     headers = ("Stage", "Drive", "Physical identity", "Serial", "Attachment", "Assessment",
                "Assist exercised", "Min °C", "Avg °C", "Max °C", "Start °C", "End °C",
                "Samples", "Covered rows", "Source")
@@ -1417,7 +1385,7 @@ def render_report_html(report: Dict[str, Any], chart_data: Optional[Dict[str, An
     status = _status_class(report_outcome)
     stage_cards = "".join(_stage_card(stage, components) for stage in stages) or '<div class="panel"><p class="muted">No executed stages were recorded.</p></div>'
     stage_details = "".join(_metric_table(stage, components) for stage in stages)
-    stage_evidence = _stage_evidence(stages, review, report_outcome)
+    review_summary = _review_summary(review)
     title = str(run.get("profile_name") or "Linux Validation Suite result")
     run_description = str(run.get("description") or "").strip()
     description = (
@@ -1427,7 +1395,7 @@ def render_report_html(report: Dict[str, Any], chart_data: Optional[Dict[str, An
     telemetry_explorer = _telemetry_explorer(chart_data)
     chart_script = _chart_script()
     css = """
-:root{color-scheme:light;--bg-page:#f3f5f8;--bg-surface:#fff;--bg-surface-muted:#f7f8fa;--border:#e3e7ee;--border-strong:#cbd2dd;--text:#1c2430;--text-muted:#6b7280;--primary:#2563eb;--success:#157347;--success-soft:#e7f6ec;--warning:#92610a;--warning-soft:#fdf3dd;--danger:#b42318;--danger-soft:#fbeaea;--info-soft:#eef1f6;--radius-sm:6px;--radius-md:10px}*{box-sizing:border-box}body{margin:0;background:var(--bg-page);color:var(--text);font:14px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.shell{width:min(1580px,calc(100% - 36px));margin:18px auto 48px}.topbar{margin-bottom:10px}h1{font-size:24px;margin:2px 0 3px}h2{font-size:17px;margin:0 0 8px}h3{font-size:14px;margin:0 0 6px}.description{color:var(--text-muted);max-width:900px;margin:0}.eyebrow{text-transform:uppercase;letter-spacing:.07em;font-size:11px;color:var(--text-muted);font-weight:700}.panel,.result-tile,.stage-card,.review-card{background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-md);box-shadow:0 1px 2px rgba(16,24,40,.06),0 1px 1px rgba(16,24,40,.04)}.panel{padding:13px 16px;margin-bottom:10px}.summary-grid{display:grid;grid-template-columns:minmax(280px,.72fr) minmax(0,1.28fr);gap:10px;margin-bottom:10px}.result-tile{padding:13px 16px;border-top:4px solid var(--border-strong)}.result-tile.pass{border-top-color:var(--success)}.result-tile.warning{border-top-color:var(--warning)}.result-tile.fail{border-top-color:var(--danger)}.result-value{display:flex;align-items:center;gap:10px;font-size:24px;font-weight:700;margin:3px 0}.run-meta{display:flex;flex-wrap:wrap;gap:5px 14px;color:var(--text-muted);font-size:.9em}.identity-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin-bottom:10px;align-items:start;background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-md)}.identity-card{padding:10px 14px;border:0;border-left:1px solid var(--border);border-radius:0;background:transparent;box-shadow:none}.identity-card:first-child{border-left:0}.identity-card h3{text-transform:uppercase;letter-spacing:.06em;font-size:11px;color:var(--text-muted)}.identity{display:grid;grid-template-columns:128px minmax(0,1fr);gap:5px 10px;margin:0}.identity dt{color:var(--text-muted);font-weight:600}.identity dd{margin:0;min-width:0;overflow-wrap:anywhere}.badge{display:inline-flex;align-items:center;border-radius:999px;padding:1px 9px;font-size:.82em;font-weight:600;background:var(--info-soft);color:var(--text-muted);white-space:nowrap}.badge.pass{background:var(--success-soft);color:var(--success)}.badge.warning{background:var(--warning-soft);color:var(--warning)}.badge.fail{background:var(--danger-soft);color:var(--danger)}.badge.info,.badge.aborted,.badge.unknown{background:var(--info-soft);color:var(--text-muted)}.review-clean{display:inline-flex;align-items:baseline;gap:10px;margin:0 0 8px;padding:5px 10px;border:1px solid var(--border);border-left:3px solid var(--success);border-radius:var(--radius-sm);background:var(--bg-surface);font-size:.9em}.review-clean span{color:var(--text-muted)}.review-card{padding:12px 16px;margin:6px 0 10px;border-left:4px solid var(--border-strong)}.review-card.warning{border-left-color:var(--warning)}.review-card.fail{border-left-color:var(--danger)}.review-card.info{border-left-color:var(--primary)}.review-primary{display:flex;gap:8px;align-items:center;margin-top:3px}.additional-findings{list-style:none;padding:0;margin:7px 0 0}.additional-findings li{display:flex;gap:8px;align-items:flex-start;padding:4px 0;border-top:1px solid var(--border)}.evidence-details{margin-top:7px}.section-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:14px 0 6px}.section-heading h2{margin:0}.section-note{color:var(--text-muted);font-size:.85em}.stage-evidence-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;margin:6px 0 10px}.stage-evidence-card{border:1px solid var(--border);border-left:3px solid var(--border-strong);border-radius:var(--radius-sm);padding:8px 12px;background:var(--bg-surface)}.stage-evidence-card.status-warning{border-left-color:var(--warning)}.stage-evidence-card.status-fail{border-left-color:var(--danger)}.stage-evidence-card h3{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.stage-evidence-card ul{margin:3px 0 0 17px;padding:0;font-size:.92em}.stage-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr));gap:12px;margin:6px 0 10px;align-items:start}.stage-card{padding:10px 14px;border-left:4px solid var(--border-strong)}.stage-card.status-pass{border-left-color:var(--success)}.stage-card.status-warning{border-left-color:var(--warning)}.stage-card.status-fail{border-left-color:var(--danger)}.stage-heading{margin-bottom:2px}.stage-heading h3{font-size:15px;margin:1px 0;line-height:1.25}.stage-description{margin:1px 0 5px;color:var(--text-muted);font-size:.86em}.stage-meta{display:flex;justify-content:space-between;align-items:center;gap:10px;color:var(--text-muted);font-size:.85em;margin:0 0 7px}.component-metric-grid{font-size:.9em}.component-metric-head,.component-metric-row{display:grid;grid-template-columns:30fr 22fr 26fr 22fr;gap:6px 8px;align-items:stretch}.component-metric-head{color:var(--text-muted);font-size:.82em;font-weight:600;padding:0 4px 2px}.component-metric-row{margin-top:6px}.component-name,.metric-cell{display:flex;align-items:center;min-width:0;min-height:34px;background:var(--bg-surface-muted);border:1px solid var(--border);border-radius:var(--radius-sm);padding:6px 10px}.metric-cell{justify-content:flex-end;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.no-stage-metrics{padding-top:6px}.detail-disclosure,.secondary-disclosure,.nested-disclosure{border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-surface);margin:10px 0;box-shadow:0 1px 2px rgba(16,24,40,.06),0 1px 1px rgba(16,24,40,.04)}.detail-disclosure>summary,.secondary-disclosure>summary,.nested-disclosure>summary{cursor:pointer;list-style:none;padding:9px 12px;font-size:.9em;font-weight:600}.detail-disclosure>summary::-webkit-details-marker,.secondary-disclosure>summary::-webkit-details-marker,.nested-disclosure>summary::-webkit-details-marker{display:none}.detail-disclosure>summary:before,.secondary-disclosure>summary:before,.nested-disclosure>summary:before{content:"▸";display:inline-block;width:16px;color:var(--text-muted)}.detail-disclosure[open]>summary:before,.secondary-disclosure[open]>summary:before,.nested-disclosure[open]>summary:before{content:"▾"}.detail-disclosure[open]>summary,.secondary-disclosure[open]>summary,.nested-disclosure[open]>summary{border-bottom:1px solid var(--border)}.secondary-disclosure{background:var(--bg-surface-muted);box-shadow:none}.secondary-disclosure>summary{color:var(--text-muted);font-size:.88em}.nested-disclosure{margin:6px 0;border-radius:var(--radius-sm);box-shadow:none}.nested-disclosure>summary{padding:7px 10px;font-size:.86em}.stage-metrics{margin:8px 0 0}.stage-metric-groups{padding:8px 10px}.metric-section{margin:0 0 9px}.metric-section h4{margin:0 0 2px;color:var(--text-muted);font-size:.78em;text-transform:uppercase;letter-spacing:.05em}.full-metric-grid{padding:0;font-size:.9em;overflow:auto}.full-metric-head,.full-metric-row{display:grid;grid-template-columns:28fr 20fr 17.34fr 17.33fr 17.33fr;gap:6px 8px;min-width:620px}.full-metric-head{color:var(--text-muted);font-size:.82em;font-weight:600;padding:0 4px 2px}.full-metric-row{margin-top:6px}.full-metric-cell{display:flex;flex-direction:column;justify-content:center;min-width:0;min-height:34px;padding:6px 10px;background:var(--bg-surface-muted);border:1px solid var(--border);border-radius:var(--radius-sm)}.full-metric-cell.num{align-items:flex-end;font-variant-numeric:tabular-nums;white-space:nowrap}.full-metric-cell small,.mapping-note{display:block;color:var(--text-muted);font-size:.8em;font-weight:400;overflow-wrap:anywhere}.metric-subgroup>.full-metric-grid{padding:8px}.component-key-list{margin:0;padding:8px 14px}.component-key-group{display:grid;grid-template-columns:128px minmax(0,1fr);gap:10px;border-top:1px solid var(--border);padding:6px 0}.component-key-group:first-child{border-top:0}.component-key-group dt{color:var(--text-muted);font-size:.78em;font-weight:700;text-transform:uppercase;letter-spacing:.05em}.component-key-group dd{margin:0}.component-key-group ul{list-style:none;margin:0;padding:0}.component-key-group li{display:grid;grid-template-columns:180px minmax(0,1fr);gap:10px;padding:3px 0}.component-key-group li strong{font-weight:600}.component-key-group li span{min-width:0;overflow-wrap:anywhere}.advanced-telemetry-mapping{margin:0 10px 10px;background:var(--bg-surface)}.advanced-group-list{padding:4px 10px 8px}.telemetry-group{background:var(--bg-surface-muted)}.telemetry-group-body{padding:2px 10px 7px}.telemetry-component{background:var(--bg-surface)}.telemetry-subgroup{background:var(--bg-surface)}.telemetry-field-list{list-style:none;margin:0;padding:6px 10px}.telemetry-field-list li{padding:4px 0;border-top:1px solid var(--border)}.telemetry-field-list li:first-child{border-top:0}.telemetry-field-list small{display:block;color:var(--text-muted);font-size:.82em;overflow-wrap:anywhere}.disclosure-body{padding:10px 14px}.disclosure-body h3{margin-top:10px}.disclosure-body h3:first-child{margin-top:0}.evidence-details .table-wrap{padding:0 10px 10px}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:.86em}th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--border);vertical-align:top}th{background:var(--bg-surface-muted);color:var(--text-muted);font-weight:600}td small{display:block;color:var(--text-muted);margin-top:2px}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.9em;color:#475467}.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.muted{color:var(--text-muted)}.compact{margin:4px 0}.telemetry-placeholder{background:var(--bg-surface-muted);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;color:var(--text-muted)}footer{color:var(--text-muted);font-size:.85em;text-align:center;margin-top:18px}@media(max-width:1100px){.identity-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.identity-card:nth-child(3){border-left:0;border-top:1px solid var(--border)}}@media(max-width:760px){.shell{width:min(100% - 20px,1580px);margin-top:12px}.summary-grid{display:block}.result-tile{margin-bottom:10px}.identity-grid{grid-template-columns:1fr}.identity-card,.identity-card:nth-child(3){border-left:0;border-top:1px solid var(--border)}.identity-card:first-child{border-top:0}.identity{grid-template-columns:105px minmax(0,1fr)}.component-metric-head,.component-metric-row{grid-template-columns:28fr 22fr 28fr 22fr;gap:4px}.component-name,.metric-cell{padding:6px}.review-primary{align-items:flex-start}.review-clean{display:flex;flex-direction:column;gap:1px}.section-heading{display:block}.section-note{display:block;margin-top:2px}.component-key-group{grid-template-columns:1fr}.component-key-group li{grid-template-columns:130px minmax(0,1fr)}}
+:root{color-scheme:light;--bg-page:#f3f5f8;--bg-surface:#fff;--bg-surface-muted:#f7f8fa;--border:#e3e7ee;--border-strong:#cbd2dd;--text:#1c2430;--text-muted:#6b7280;--primary:#2563eb;--success:#157347;--success-soft:#e7f6ec;--warning:#92610a;--warning-soft:#fdf3dd;--danger:#b42318;--danger-soft:#fbeaea;--info-soft:#eef1f6;--radius-sm:6px;--radius-md:10px}*{box-sizing:border-box}body{margin:0;background:var(--bg-page);color:var(--text);font:14px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.shell{width:min(1580px,calc(100% - 36px));margin:18px auto 48px}.topbar{margin-bottom:10px}h1{font-size:24px;margin:2px 0 3px}h2{font-size:17px;margin:0 0 8px}h3{font-size:14px;margin:0 0 6px}.description{color:var(--text-muted);max-width:900px;margin:0}.eyebrow{text-transform:uppercase;letter-spacing:.07em;font-size:11px;color:var(--text-muted);font-weight:700}.panel,.result-tile,.stage-card,.review-card{background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-md);box-shadow:0 1px 2px rgba(16,24,40,.06),0 1px 1px rgba(16,24,40,.04)}.panel{padding:13px 16px;margin-bottom:10px}.summary-grid{display:grid;grid-template-columns:minmax(280px,.72fr) minmax(0,1.28fr);gap:10px;margin-bottom:10px}.result-tile{padding:13px 16px;border-top:4px solid var(--border-strong)}.result-tile.pass{border-top-color:var(--success)}.result-tile.warning{border-top-color:var(--warning)}.result-tile.fail{border-top-color:var(--danger)}.result-value{display:flex;align-items:center;gap:10px;font-size:24px;font-weight:700;margin:3px 0}.run-meta{display:flex;flex-wrap:wrap;gap:5px 14px;color:var(--text-muted);font-size:.9em}.identity-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin-bottom:10px;align-items:start;background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-md)}.identity-card{padding:10px 14px;border:0;border-left:1px solid var(--border);border-radius:0;background:transparent;box-shadow:none}.identity-card:first-child{border-left:0}.identity-card h3{text-transform:uppercase;letter-spacing:.06em;font-size:11px;color:var(--text-muted)}.identity{display:grid;grid-template-columns:128px minmax(0,1fr);gap:5px 10px;margin:0}.identity dt{color:var(--text-muted);font-weight:600}.identity dd{margin:0;min-width:0;overflow-wrap:anywhere}.badge{display:inline-flex;align-items:center;border-radius:999px;padding:1px 9px;font-size:.82em;font-weight:600;background:var(--info-soft);color:var(--text-muted);white-space:nowrap}.badge.pass{background:var(--success-soft);color:var(--success)}.badge.warning{background:var(--warning-soft);color:var(--warning)}.badge.fail{background:var(--danger-soft);color:var(--danger)}.badge.info,.badge.aborted,.badge.unknown{background:var(--info-soft);color:var(--text-muted)}.review-clean{display:inline-flex;align-items:baseline;gap:10px;margin:0 0 8px;padding:5px 10px;border:1px solid var(--border);border-left:3px solid var(--success);border-radius:var(--radius-sm);background:var(--bg-surface);font-size:.9em}.review-clean span{color:var(--text-muted)}.review-card{padding:12px 16px;margin:6px 0 10px;border-left:4px solid var(--border-strong)}.review-card.warning{border-left-color:var(--warning)}.review-card.fail{border-left-color:var(--danger)}.review-card.info{border-left-color:var(--primary)}.review-finding+.review-finding{border-top:1px solid var(--border);margin-top:8px;padding-top:8px}.review-primary{display:flex;gap:8px;align-items:center;margin-top:3px}.additional-findings{list-style:none;padding:0;margin:7px 0 0}.additional-findings li{display:flex;gap:8px;align-items:flex-start;padding:4px 0;border-top:1px solid var(--border)}.evidence-details{margin-top:7px}.section-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:14px 0 6px}.section-heading h2{margin:0}.section-note{color:var(--text-muted);font-size:.85em}.stage-evidence-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;margin:6px 0 10px}.stage-evidence-card{border:1px solid var(--border);border-left:3px solid var(--border-strong);border-radius:var(--radius-sm);padding:8px 12px;background:var(--bg-surface)}.stage-evidence-card.status-warning{border-left-color:var(--warning)}.stage-evidence-card.status-fail{border-left-color:var(--danger)}.stage-evidence-card h3{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.stage-evidence-card ul{margin:3px 0 0 17px;padding:0;font-size:.92em}.stage-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr));gap:12px;margin:6px 0 10px;align-items:start}.stage-card{padding:10px 14px;border-left:4px solid var(--border-strong)}.stage-card.status-pass{border-left-color:var(--success)}.stage-card.status-warning{border-left-color:var(--warning)}.stage-card.status-fail{border-left-color:var(--danger)}.stage-heading{margin-bottom:2px}.stage-heading h3{font-size:15px;margin:1px 0;line-height:1.25}.stage-description{margin:1px 0 5px;color:var(--text-muted);font-size:.86em}.stage-meta{display:flex;justify-content:space-between;align-items:center;gap:10px;color:var(--text-muted);font-size:.85em;margin:0 0 7px}.component-metric-grid{font-size:.9em}.component-metric-head,.component-metric-row{display:grid;grid-template-columns:30fr 22fr 26fr 22fr;gap:6px 8px;align-items:stretch}.component-metric-head{color:var(--text-muted);font-size:.82em;font-weight:600;padding:0 4px 2px}.component-metric-row{margin-top:6px}.component-name,.metric-cell{display:flex;align-items:center;min-width:0;min-height:34px;background:var(--bg-surface-muted);border:1px solid var(--border);border-radius:var(--radius-sm);padding:6px 10px}.metric-cell{justify-content:flex-end;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.no-stage-metrics{padding-top:6px}.detail-disclosure,.secondary-disclosure,.nested-disclosure{border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-surface);margin:10px 0;box-shadow:0 1px 2px rgba(16,24,40,.06),0 1px 1px rgba(16,24,40,.04)}.detail-disclosure>summary,.secondary-disclosure>summary,.nested-disclosure>summary{cursor:pointer;list-style:none;padding:9px 12px;font-size:.9em;font-weight:600}.detail-disclosure>summary::-webkit-details-marker,.secondary-disclosure>summary::-webkit-details-marker,.nested-disclosure>summary::-webkit-details-marker{display:none}.detail-disclosure>summary:before,.secondary-disclosure>summary:before,.nested-disclosure>summary:before{content:"▸";display:inline-block;width:16px;color:var(--text-muted)}.detail-disclosure[open]>summary:before,.secondary-disclosure[open]>summary:before,.nested-disclosure[open]>summary:before{content:"▾"}.detail-disclosure[open]>summary,.secondary-disclosure[open]>summary,.nested-disclosure[open]>summary{border-bottom:1px solid var(--border)}.secondary-disclosure{background:var(--bg-surface-muted);box-shadow:none}.secondary-disclosure>summary{color:var(--text-muted);font-size:.88em}.nested-disclosure{margin:6px 0;border-radius:var(--radius-sm);box-shadow:none}.nested-disclosure>summary{padding:7px 10px;font-size:.86em}.stage-metrics{margin:8px 0 0}.stage-metric-groups{padding:8px 10px}.metric-section{margin:0 0 9px}.metric-section h4{margin:0 0 2px;color:var(--text-muted);font-size:.78em;text-transform:uppercase;letter-spacing:.05em}.full-metric-grid{padding:0;font-size:.9em;overflow:auto}.full-metric-head,.full-metric-row{display:grid;grid-template-columns:28fr 20fr 17.34fr 17.33fr 17.33fr;gap:6px 8px;min-width:620px}.full-metric-head{color:var(--text-muted);font-size:.82em;font-weight:600;padding:0 4px 2px}.full-metric-row{margin-top:6px}.full-metric-cell{display:flex;flex-direction:column;justify-content:center;min-width:0;min-height:34px;padding:6px 10px;background:var(--bg-surface-muted);border:1px solid var(--border);border-radius:var(--radius-sm)}.full-metric-cell.num{align-items:flex-end;font-variant-numeric:tabular-nums;white-space:nowrap}.full-metric-cell small,.mapping-note{display:block;color:var(--text-muted);font-size:.8em;font-weight:400;overflow-wrap:anywhere}.metric-subgroup>.full-metric-grid{padding:8px}.component-key-list{margin:0;padding:8px 14px}.component-key-group{display:grid;grid-template-columns:128px minmax(0,1fr);gap:10px;border-top:1px solid var(--border);padding:6px 0}.component-key-group:first-child{border-top:0}.component-key-group dt{color:var(--text-muted);font-size:.78em;font-weight:700;text-transform:uppercase;letter-spacing:.05em}.component-key-group dd{margin:0}.component-key-group ul{list-style:none;margin:0;padding:0}.component-key-group li{display:grid;grid-template-columns:180px minmax(0,1fr);gap:10px;padding:3px 0}.component-key-group li strong{font-weight:600}.component-key-group li span{min-width:0;overflow-wrap:anywhere}.advanced-telemetry-mapping{margin:0 10px 10px;background:var(--bg-surface)}.advanced-group-list{padding:4px 10px 8px}.telemetry-group{background:var(--bg-surface-muted)}.telemetry-group-body{padding:2px 10px 7px}.telemetry-component{background:var(--bg-surface)}.telemetry-subgroup{background:var(--bg-surface)}.telemetry-field-list{list-style:none;margin:0;padding:6px 10px}.telemetry-field-list li{padding:4px 0;border-top:1px solid var(--border)}.telemetry-field-list li:first-child{border-top:0}.telemetry-field-list small{display:block;color:var(--text-muted);font-size:.82em;overflow-wrap:anywhere}.disclosure-body{padding:10px 14px}.disclosure-body h3{margin-top:10px}.disclosure-body h3:first-child{margin-top:0}.evidence-details .table-wrap{padding:0 10px 10px}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:.86em}th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--border);vertical-align:top}th{background:var(--bg-surface-muted);color:var(--text-muted);font-weight:600}td small{display:block;color:var(--text-muted);margin-top:2px}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.9em;color:#475467}.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.muted{color:var(--text-muted)}.compact{margin:4px 0}.telemetry-placeholder{background:var(--bg-surface-muted);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;color:var(--text-muted)}footer{color:var(--text-muted);font-size:.85em;text-align:center;margin-top:18px}@media(max-width:1100px){.identity-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.identity-card:nth-child(3){border-left:0;border-top:1px solid var(--border)}}@media(max-width:760px){.shell{width:min(100% - 20px,1580px);margin-top:12px}.summary-grid{display:block}.result-tile{margin-bottom:10px}.identity-grid{grid-template-columns:1fr}.identity-card,.identity-card:nth-child(3){border-left:0;border-top:1px solid var(--border)}.identity-card:first-child{border-top:0}.identity{grid-template-columns:105px minmax(0,1fr)}.component-metric-head,.component-metric-row{grid-template-columns:28fr 22fr 28fr 22fr;gap:4px}.component-name,.metric-cell{padding:6px}.review-primary{align-items:flex-start}.review-clean{display:flex;flex-direction:column;gap:1px}.section-heading{display:block}.section-note{display:block;margin-top:2px}.component-key-group{grid-template-columns:1fr}.component-key-group li{grid-template-columns:130px minmax(0,1fr)}}
 """
     css += """
 html,body{max-width:100%;min-width:0}.shell{width:calc(100% - 48px);max-width:1650px;margin-inline:auto}.shell>*,.summary-grid>*,.identity-grid>*,.stage-grid>*,.stage-detail-panel,.stage-metric-groups,.metric-section,.component-key-group>*,.disclosure-body{min-width:0}.stage-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.stage-card{min-width:0}.stage-card.active{border-color:var(--primary);border-left-color:var(--primary);box-shadow:0 0 0 2px rgba(37,99,235,.12)}.stage-detail-toggle,.stage-detail-close{font:inherit;color:var(--primary);background:transparent;border:0;padding:5px 0;cursor:pointer;font-size:.86em;font-weight:600}.stage-detail-toggle{margin-top:7px}.stage-detail-toggle:hover,.stage-detail-close:hover{text-decoration:underline}.stage-detail-region{display:none}.stage-detail-panel{grid-column:1/-1;width:100%;min-width:0;margin:0 0 2px;background:var(--bg-surface);border:1px solid var(--primary);border-left:4px solid var(--primary);border-radius:var(--radius-md);box-shadow:0 1px 2px rgba(16,24,40,.06),0 1px 1px rgba(16,24,40,.04)}.stage-detail-header{position:sticky;top:0;z-index:2;display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:10px 14px;border-bottom:1px solid var(--border);background:#f7faff}.stage-detail-header h3{margin:1px 0}.stage-detail-header p{margin:1px 0;color:var(--text-muted);font-size:.88em}.stage-detail-actions{display:flex;align-items:center;gap:12px}.stage-detail-panel .stage-metric-groups{padding:10px 14px}.component-metric-head,.component-metric-row{grid-template-columns:minmax(0,1.45fr) minmax(0,.78fr) minmax(0,1.25fr) minmax(0,.78fr)}.component-metric-head>*{min-width:0}.component-name,.metric-cell{overflow:hidden}.full-metric-grid{width:100%;min-width:0;overflow:visible}.full-metric-head,.full-metric-row{width:100%;min-width:0;grid-template-columns:minmax(120px,.8fr) minmax(180px,1.5fr) repeat(3,minmax(76px,.52fr)) minmax(52px,.3fr)}.full-metric-group-label{margin:9px 0 2px;padding:4px 8px;border-bottom:1px solid var(--border);color:var(--text-muted);font-size:.78em;font-weight:700;text-transform:uppercase;letter-spacing:.05em}.full-metric-cell{overflow-wrap:anywhere}.full-metric-cell.num{white-space:nowrap;text-align:right}.full-metric-cell.samples{align-items:flex-end;font-variant-numeric:tabular-nums}.component-key-group li{grid-template-columns:minmax(220px,.85fr) minmax(0,1.8fr)}.component-key-group li strong,.component-key-group li span,.stage-description,.description{min-width:0;overflow-wrap:anywhere}.advanced-telemetry-mapping{margin:10px 0 0}.telemetry-map-table th:nth-child(1){width:28%}.telemetry-map-table th:nth-child(2){width:36%}.telemetry-map-table th:nth-child(3){width:36%}.table-wrap{min-width:0;overflow:visible}table{table-layout:fixed}th,td{overflow-wrap:anywhere}.telemetry-map-table code{overflow-wrap:anywhere;word-break:break-word}.identity-card,.panel,.result-tile,.review-card,.stage-card,.secondary-disclosure{max-width:100%}[hidden]{display:none!important}@media(max-width:1599px){.stage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:1039px){.stage-grid{grid-template-columns:1fr}.identity-grid{grid-template-columns:1fr}.identity-card,.identity-card:nth-child(3){border-left:0;border-top:1px solid var(--border)}.identity-card:first-child{border-top:0}}@media(max-width:680px){.shell{width:calc(100% - 20px)}.summary-grid{display:block}.result-tile{margin-bottom:10px}.stage-detail-header{display:block}.stage-detail-actions{margin-top:6px}.component-metric-grid{font-size:.84em}.component-metric-head,.component-metric-row{gap:3px}.component-name,.metric-cell{padding:5px 4px}.full-metric-head{display:none}.full-metric-row{grid-template-columns:minmax(90px,.7fr) minmax(0,1.3fr);gap:4px;margin-top:8px}.full-metric-cell.num,.full-metric-cell.samples{grid-column:1/-1;display:flex;flex-direction:row;justify-content:space-between;align-items:center;min-height:28px}.full-metric-cell.num:nth-child(3):before{content:"Min";color:var(--text-muted)}.full-metric-cell.num:nth-child(4):before{content:"Average";color:var(--text-muted)}.full-metric-cell.num:nth-child(5):before{content:"Max";color:var(--text-muted)}.full-metric-cell.samples:before{content:"Samples";color:var(--text-muted)}.component-key-group li{grid-template-columns:1fr}.component-key-group li span{padding-left:0}.identity{grid-template-columns:105px minmax(0,1fr)}}
@@ -1442,16 +1410,15 @@ html,body{max-width:100%;min-width:0}.shell{width:calc(100% - 48px);max-width:16
 .chart-stage-description{margin:6px 0 0;color:var(--text-muted);font-size:.84em}.chart-empty-state{position:absolute;inset:0;display:grid;place-items:center;padding:20px;text-align:center;color:var(--text-muted);background:var(--bg-surface-muted)}.chart-advanced-body{min-width:0;margin-top:7px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-surface-muted)}.chart-core-series{min-width:0;margin-bottom:8px}.chart-core-series>summary{min-width:0;cursor:pointer;color:var(--text);font-size:.86em;font-weight:650}.chart-core-title{overflow-wrap:anywhere}.chart-core-actions{float:right;display:inline-flex;align-items:center;gap:4px;margin-left:12px;font-weight:400}.chart-core-action{border:0;background:none;color:var(--primary);font:inherit;font-weight:650;padding:0 2px;cursor:pointer}.chart-core-action:hover{text-decoration:underline}.chart-core-series>.chart-series-list{clear:both;margin-top:7px}.chart-advanced-body>.chart-series-list+.chart-series-list{margin-top:7px}.chart-legend-item{transition:opacity .12s ease}.chart-legend-item.deemphasized{opacity:.28}.chart-legend-item.emphasized{color:var(--text);font-weight:650}
 """
     return f'''<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{_escape(title)} — LVS report</title><style>{css}</style></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{_escape(title)} - LVS report</title><style>{css}</style></head>
 <body><main class="shell">
   <header class="topbar"><span class="eyebrow">Linux Validation Suite result</span><h1>{_escape(title)}</h1>{description}</header>
   <section class="summary-grid">
     <div class="result-tile {status}"><span class="eyebrow">Final result</span><div class="result-value">{_escape(report_outcome.replace("_", " "))}</div><p class="compact">Native outcome: <strong>{_escape(run.get("native_outcome") or "unknown")}</strong></p><div class="run-meta"><span>Duration {_escape(_duration(run.get("duration_seconds")))}</span><span>{_escape(len(stages))} stages</span><span>Run version: {_escape(run.get("lvs_version") or "unknown")}</span></div></div>
-    <section class="panel run-details"><h2>Run details</h2><dl class="identity"><dt>Started</dt><dd>{_escape(_timestamp(run.get("started_at")))}</dd><dt>Ended</dt><dd>{_escape(_timestamp(run.get("ended_at")))}</dd><dt>Profile file</dt><dd>{_escape(run.get("profile_file") or "—")}</dd></dl><p style="overflow-wrap:anywhere">{source_description}</p><details><summary>Recorded source provenance (not binary attestation)</summary><pre>{source_provenance}</pre></details></section>
+    <section class="panel run-details"><h2>Run details</h2><dl class="identity"><dt>Started</dt><dd>{_escape(_timestamp(run.get("started_at")))}</dd><dt>Ended</dt><dd>{_escape(_timestamp(run.get("ended_at")))}</dd><dt>Profile file</dt><dd>{_escape(run.get("profile_file") or "-")}</dd></dl><p style="overflow-wrap:anywhere">{source_description}</p><details><summary>Recorded source provenance (not binary attestation)</summary><pre>{source_provenance}</pre></details></section>
   </section>
   <div class="section-heading"><h2>System identity</h2></div><section class="identity-grid">{_system_identity(hardware, components)}</section>
-  <div class="section-heading"><h2>Review summary</h2></div>{_review_summary(review)}
-  {stage_evidence}
+  {('<div class="section-heading"><h2>Review summary</h2></div>' + review_summary) if review_summary else ''}
   <div class="section-heading"><h2>Stage overview</h2><span class="section-note">Primary per-stage temperatures, clocks, and power</span></div><div class="stage-grid" aria-live="polite">{stage_cards}{stage_details}</div>
   {_drive_temperature_details(stages)}
   {_drive_activity_details(stages)}

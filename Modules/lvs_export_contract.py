@@ -49,6 +49,7 @@ def build_export_contract(app_name: str, app_version: str) -> Dict[str, Any]:
         ],
         "AdditiveLinuxFields": [
             "ReportSummary",
+            "Findings",
             "report_summary",
             "Metadata.ReportSummary",
             "ReportSummary.ActionItemDetails",

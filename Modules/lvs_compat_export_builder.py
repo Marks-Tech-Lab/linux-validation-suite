@@ -14,6 +14,7 @@ from .lvs_compat_export_finalizer import finalize_compatibility_export
 from .lvs_compat_export_hardware import build_compatibility_hardware_sections
 from .lvs_compat_export_metadata import build_compatibility_metadata_block
 from .lvs_report_helpers import build_overall_stability_interpretation, build_report_summary
+from .lvs_report_findings import build_findings, finding_segments
 
 
 def build_compatibility_export_document(
@@ -100,4 +101,9 @@ def build_compatibility_export_document(
 
     completion = execution_completion({"verdict": overall_result, "ended": ended_iso,
         "stage_windows": [asdict(w) if is_dataclass(w) else vars(w) for w in windows]})
+    output["Findings"] = build_findings(
+        finding_segments(parser_output.get("Segments", []), windows), system_info,
+        skipped_stages=context["skipped_stages"], completion=completion,
+        report_summary=report_summary,
+    )
     return with_completion(output, completion)

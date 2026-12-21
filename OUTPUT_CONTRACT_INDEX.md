@@ -149,6 +149,77 @@ binding nor software fixtures imply physical workload acceptance.
 
 ## Generated Artifact Index
 
+### Categorized findings for Baselines v4
+
+The additive `linux_validation_suite.report_findings` version 1 object
+(`kind: report_findings`) records observed findings independently of grading.
+
+| Artifact | Field path |
+| --- | --- |
+| `parsed_results_custom.json` | `Findings` |
+| `parsed_results_extended.json` | `compatibility_export.Findings` |
+| `lvs_report_data.json` | `review.findings` |
+
+The contract has the following mappings:
+
+| Field | Meaning |
+| --- | --- |
+| `groups[].category` | Stable ID: `hardware_errors`, `computational_errors`, `workload_execution_errors`, `warnings`, or `incomplete_evidence`. |
+| `groups[].label` | Human-readable category heading. |
+| `groups[].count` | Number of observed records in the category after multiline record aggregation. |
+| `groups[].items[]` | Distinct equivalent findings grouped by error class, severity, source and recorded device identity. |
+| `items[].error_class`, `severity`, `source` | Factual error label, severity ID, and observed reporting mechanism. Hardware severity IDs include `corrected`, `uncorrected`, `uncorrected_nonfatal`, `uncorrected_fatal`, and `unknown`. |
+| `items[].reporting_device`, `associated_device` | Nullable objects with `name` and `pci_address`. Each property may be null. Association reflects captured topology or an explicit reported endpoint. |
+| `items[].scope` | `primary` for recorded run/stage findings or `auxiliary` for Thermal Assist observations. |
+| `items[].count`, `stage_numbers` | Occurrence count and one-based positions in the executed stage array. |
+| `items[].evidence_indices` | Zero-based indexes into the same object's `raw_evidence` array. |
+| `raw_evidence[]` | `stage_number` (nullable) and the complete `event` diagnostic record. The event is an opaque raw evidence boundary. |
+
+Only nonempty groups appear. Category counts sum occurrence counts, while
+`items` contains grouped findings. The existing `Result`, `Segments[].Verdict`,
+`ReportSummary`, and raw stage events retain their established semantics.
+Baselines v4 can display findings alongside its own metric grading.
+The native HTML report additionally renders existing report-derived provider
+temperature warnings from `review.warnings` as report metric observations.
+Historical exports without `Findings` remain valid. LVS derives findings from
+available raw stage records when reading them; missing diagnostic details
+appear as incomplete evidence.
+
+Representative group from BB-SE-0005 (the raw evidence records are stored
+separately at the referenced indexes):
+
+```json
+{
+  "category": "hardware_errors",
+  "label": "Hardware errors",
+  "count": 3,
+  "items": [
+    {
+      "error_class": "PCIe Receiver Error",
+      "severity": "corrected",
+      "source": "APEI/GHES",
+      "reporting_device": {
+        "pci_address": "0000:72:00.0",
+        "name": "downstream switch port"
+      },
+      "associated_device": {
+        "pci_address": "0000:73:00.0",
+        "name": "Samsung SSD 990 PRO 4TB"
+      },
+      "scope": "primary",
+      "count": 3,
+      "stage_numbers": [2, 4],
+      "evidence_indices": [0, 1, 2]
+    }
+  ]
+}
+```
+
+The receiver-error class is decoded from the observed AER status using
+the Linux PCI register definitions (`PCI_ERR_COR_RCVR`). The recorded
+`PcieLink.SysfsPath` establishes the immediate downstream association.
+The original run's failed verdict remains authoritative.
+
 ### Optional Vulkan slow-operation evidence
 
 Native compute worker `slow_operation_evidence` is an additive versioned

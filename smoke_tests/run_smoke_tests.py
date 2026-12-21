@@ -7875,6 +7875,8 @@ def test_compatibility_export_document_builder() -> None:
         "compat document GPU validation details",
     )
     assert_equal(output["ReportSummary"]["Result"], "Warning", "compat document report result")
+    assert_equal(output["Findings"]["groups"][0]["category"], "warnings", "compat document structured warning")
+    assert_equal(output["Findings"]["groups"][0]["count"], 1, "compat document warning count")
     assert_equal(output["ReportSummary"], output["Metadata"]["ReportSummary"], "compat document report mirror")
     assert_equal(output["Recovery"], recovery, "compat document recovery")
     assert_true("CPU Package Power (Power)" in output["Cpu"]["tests"], "compat document CPU power tests")
@@ -8784,10 +8786,10 @@ def test_run_summary_text_fixture() -> None:
     )
     assert_true("Linux Validation Suite Run Summary" in text, "summary title")
     assert_true("Test: Summary Fixture" in text, "summary test name")
-    assert_true("Status: Ready with documented warnings" in text, "summary department status")
-    assert_true("GPU workers: 2/2 successful, 15 verification passes" in text, "summary worker line")
-    assert_true("OS VRAM telemetry under-report: 1" in text, "summary warning category")
-    assert_true("Report-only threshold caveats: 2" in text, "summary threshold caveats")
+    assert_true("Result: Warning" in text, "summary retains authoritative verdict")
+    assert_true("GPU Worker Summary" not in text, "summary avoids a redundant worker outcome")
+    assert_true("Incomplete evidence (" in text and "Recorded error or warning details unavailable" in text, "historical aggregate warning retains evidence limitation")
+    assert_true("Issue Categories" not in text, "summary avoids redundant categories")
     assert_true("Coverage note: Separate concurrent VRAM worker omitted for GPU 1." in text, "summary coverage note")
     assert_true("Purpose: GPU compute + VRAM stress candidate" in text, "summary purpose avoids a saturation claim")
     assert_true("Backend selection confidence: worker verified" in text, "summary labels backend confidence narrowly")
@@ -8801,12 +8803,8 @@ def test_run_summary_text_fixture() -> None:
         in text,
         "summary GPU highlight",
     )
-    assert_true("Severity counts: info=1" in text, "summary action severity counts")
-    assert_true(
-        "Review assigned allocation coverage, readback errors and device-memory telemetry semantics separately"
-        in text,
-        "summary action message override",
-    )
+    assert_true("Action Items" not in text, "summary avoids redundant action items")
+    assert_true("Review assigned allocation coverage" not in text, "summary omits troubleshooting recommendations")
     assert_true("Schema: linux_validation_suite.compat_export.v1" in text, "summary export contract")
 
 
@@ -29545,8 +29543,11 @@ from smoke_tests.storage_thermal_configuration_checks import (run_thermal_guided
 
 from smoke_tests.bb_se_0005_checks import run_bb_se_0005_corrections_checks
 
+from smoke_tests.report_findings_checks import run_report_findings_checks
+
 def main() -> int:
     tests = [
+        run_report_findings_checks,
         run_bb_se_0005_corrections_checks,
         run_thermal_guided_configuration_checks,
         run_thermal_guided_cli_checks,

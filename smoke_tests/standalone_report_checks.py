@@ -211,7 +211,7 @@ def _synthetic_dense_core_chart(core_count: int, *, heterogeneous: bool) -> Dict
     return {
         "contract_id": CHART_DATA_CONTRACT_ID, "contract_version": 1,
         "kind": CHART_DATA_KIND, "available": True, "stages": [{
-            "stage_id": "cpu_stage", "index": 0, "label": "Stage 1 — CPU workload",
+            "stage_id": "cpu_stage", "index": 0, "label": "Stage 1 - CPU workload",
             "description": "", "families": ["Utilization"], "series": series,
             "analysis_duration_seconds": 1, "trim_start_seconds": 0,
             "trim_end_seconds": 0, "workload_component_class": "cpu",
@@ -732,7 +732,7 @@ def run_standalone_report_checks() -> None:
         failed_report = compile_report_data(failed, generated_at="fixed")
         assert failed_report["run"]["report_outcome"] == "FAIL"
         failed_html = render_report_html(failed_report)
-        assert "Stage evidence" in failed_html and "Worker integrity failed" in failed_html
+        assert "Workload execution errors (1)" in failed_html and "Worker integrity failed" in failed_html
 
         fallback = root / "fallback"
         fallback.mkdir()
@@ -882,7 +882,7 @@ def run_standalone_report_checks() -> None:
         assert chart_path.read_bytes() == deterministic_chart
         assert html_path.read_bytes() == deterministic_html
         assert not list(root.glob(".*.tmp"))
-        for heading in ("System identity", "Review summary", "Stage overview", "Component mapping", "Hardware references and advanced details", "Telemetry explorer"):
+        for heading in ("System identity", "Stage overview", "Component mapping", "Hardware references and advanced details", "Telemetry explorer"):
             assert heading in html_text
         assert html_text.index("Stage overview") < html_text.index("Telemetry explorer") < html_text.index("Component mapping")
         assert "Component key" not in html_text
@@ -906,14 +906,14 @@ def run_standalone_report_checks() -> None:
         assert '<details class="component-mapping secondary-disclosure"><summary>Component mapping</summary>' in html_text
         assert '<details class="advanced-telemetry-mapping secondary-disclosure"><summary>Advanced telemetry mapping</summary>' in html_text
         assert '<section class="identity-grid">' in html_text
-        assert 'class="review-clean"' in html_text and "No issues found" in html_text
+        assert "Hardware errors (" not in html_text and "Workload execution errors (" not in html_text
         assert "Stage evidence" not in html_text
         informational_only = json.loads(json.dumps(report))
         informational_only["review"]["information"] = [{"message": "Optional telemetry absent"}]
-        assert 'class="review-clean"' in render_report_html(informational_only)
+        assert "Review summary</h2>" not in render_report_html(informational_only)
         for identity_class in ("identity-card-system", "identity-card-memory", "identity-card-devices"):
             assert identity_class in html_text
-        identity_html = html_text[html_text.index("System identity"):html_text.index("Review summary")]
+        identity_html = html_text[html_text.index("System identity"):html_text.index("Stage overview")]
         assert "Module 1" in identity_html and "Module 2" in identity_html
         assert "Controller0-ChannelA-DIMM1" not in identity_html
         stage_overview = html_text[html_text.index("Stage overview"):html_text.index("Telemetry explorer")]
@@ -946,7 +946,7 @@ def run_standalone_report_checks() -> None:
         assert "repeat(3,minmax(76px,.52fr)) minmax(52px,.3fr)" in html_text
         assert "<span>Samples</span>" in stage_overview and "samples</small>" not in stage_overview
         assert "4.00 GHz" in html_text and "4,000 MHz" not in html_text
-        assert "Stage 1 — CPU &lt;load&gt;</h3><p>Full min/avg/max metrics" in stage_overview
+        assert "Stage 1 - CPU &lt;load&gt;</h3><p>Full min/avg/max metrics" in stage_overview
         assert stage_overview.count('class="full-metric-head"') == len(report["stages"])
         assert 'class="full-metric-group-label">CPU</div>' in stage_overview
         assert 'class="full-metric-group-label">GPU 1</div>' in stage_overview
@@ -1036,7 +1036,7 @@ def run_standalone_report_checks() -> None:
         assert "http://" not in html_text and "https://" not in html_text
         assert '<canvas id="telemetry-canvas"' in html_text
         assert '<option value="" selected>Select a stage…</option>' not in html_text
-        assert '<option value="cpu_stage" selected>Stage 1 — CPU workload</option>' in html_text
+        assert '<option value="cpu_stage" selected>Stage 1 - CPU workload</option>' in html_text
         assert "Loading telemetry graph…" in html_text
         assert "Select a stage above to view its telemetry graph." not in html_text
         assert '<button id="telemetry-view"' not in html_text and ">View<" not in html_text
@@ -1047,8 +1047,8 @@ def run_standalone_report_checks() -> None:
         assert "var resolved=stageById(stageSelect.value),chartable=chartableStages()" in html_text
         assert "if(resolved){stageSelect.value=resolved.stage_id;loadStage(resolved);return;}" in html_text
         assert "chart-frame" in html_text and "chart-empty-state" in html_text
-        assert "Stage 1 — CPU &lt;load&gt;" in html_text
-        assert "Stage 1 — CPU &lt;load&gt; —" not in html_text
+        assert "Stage 1 - CPU &lt;load&gt;" in html_text
+        assert "Stage 1 - CPU &lt;load&gt; -" not in html_text
         assert "function defaultSeries(items){selected.clear()" in html_text
         assert "if(choice)selected.add(choice.series_id);" in html_text
         assert "slice(0,3)" not in html_text
@@ -1312,7 +1312,7 @@ def run_standalone_report_checks() -> None:
         memory_semantics = json.loads(json.dumps(report))
         memory_semantics["hardware"]["memory"] = {"TotalPhysicalMemoryGB": 93, "Modules": []}
         memory_html = render_report_html(memory_semantics)
-        identity_section = memory_html[memory_html.index("System identity"):memory_html.index("Review summary")]
+        identity_section = memory_html[memory_html.index("System identity"):memory_html.index("Stage overview")]
         assert "OS-reported memory</dt><dd>93 GB" in identity_section
 
         core_stage = {
