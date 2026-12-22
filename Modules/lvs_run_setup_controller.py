@@ -33,6 +33,7 @@ class RunSetupPromptCallbacks:
     update_pending_heatsoak: Callable[[float], None]
     recalled_heatsoak: Callable[[], float | None] = lambda: None
     notify: Callable[[str], None] = lambda _message: None
+    system_drive: Callable[[Any], None] = lambda _profile: None
 
 
 class RunSetupActionController:
@@ -58,6 +59,8 @@ class RunSetupActionController:
             self.callbacks.notify(f"Advanced debug logging {'enabled' if enabled else 'disabled'} for this run.")
         elif action.action == "stage_override_picker":
             self.callbacks.stage_overrides(setup.profile)
+        elif action.action == "system_drive_picker":
+            self.callbacks.system_drive(setup.profile)
         elif action.action == "segment_label_picker":
             setup.labels = self.callbacks.edit_labels(setup.labels)
         elif action.action == "picker":

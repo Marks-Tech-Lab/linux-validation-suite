@@ -161,16 +161,20 @@ endpoints to exclude unmounted multi-device Btrfs, including missing peers.
 An NVMe controller enumeration failure is target-local when host ancestry
 resolves. See [storage compatibility and exclusions](storage_thermal_shared_data.md#filesystem-and-attachment-compatibility).
 Automatic mixed-provider selection/global legacy-default promotion is not implemented.
-Shared automatic groups request data drives by default. In **Stage Overrides →
-Thermal Assist system drive for all enabled shared stages**, choose one identified
-system drive and explicitly allow shared reads and co-located LVS records for
-this run. The request adds the named system drive to the existing data selection
+Shared automatic groups request data drives by default. In **Run Setup →
+Thermal Assist system drive** (I), choose one identified system drive and
+explicitly allow shared reads and co-located LVS records for this run. Run Setup
+shows inclusion or exclusion and the number of enabled shared stages covered.
+The request adds the named system drive to the existing data selection
 in every currently enabled shared Thermal Assist stage. For a stage enabled
 later, reapply the run-wide choice or configure that stage individually.
 **Review and run** still requires privileged eligibility and final confirmation
 of the effective scope. Unknown system status and blocked requested data drives
 remain visible as coverage exclusions. Saved profiles and setup history do not
 carry this authorization.
+Reapplying the current enabled state, provider or drive group preserves the
+request. Changing a setting that clears system authorization displays a notice
+on the affected stage. A changed effective plan still requires final review.
 
 The run-wide picker and combined system/data planning are software-verified.
 The accepted physical system-drive witness exercised one drive and kept the

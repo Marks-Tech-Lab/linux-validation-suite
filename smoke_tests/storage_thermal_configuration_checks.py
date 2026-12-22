@@ -251,6 +251,48 @@ def run_thermal_guided_cli_checks():
         assert [stage_config(s).system_device_ids for s in profile.stages[:3]] == [
             ['wwn:private-0'], ['wwn:private-0'], (),
         ]
+        from dataclasses import replace
+        from Modules.lvs_tui_run_setup_flow import run_setup_passthrough_callbacks
+        from Modules.lvs_storage_thermal_configuration import run_system_drive_summary
+        setup = service.create_run_setup(quick)
+        setup.profile = profile
+        manager = service.run_setup_manager
+        manager.environment_mode_label_provider = lambda: 'Production'
+        action = next(a for a in manager.setup_action_specs(setup) if a.key == 'i')
+        assert action.action == 'system_drive_picker' and 'Included in 2/2' in action.detail
+        assert 'Thermal Assist system drive: Included in 2/2' in manager.run_setup_summary_text(setup)
+        assert 'Thermal Assist system drive: Included in 2/2' in manager.run_setup_overview_text(setup)
+        callbacks = replace(run_setup_passthrough_callbacks(service, lambda _: None),
+                            system_drive=prompts._configure_run_system_drive)
+        controller = service.create_run_setup_action_controller(callbacks)
+        with patch('Modules.lvs_cli_run_setup_prompts.drive_choices',
+                   return_value=[dict(rows()[0], system_drive=True, topology_complete=True)]), redirect_stdout(output):
+            answers = iter(['1'])
+            controller.handle_action(setup, action)
+            assert 'Excluded in all 2' in run_system_drive_summary(profile)
+            answers = iter(['2'])
+            controller.handle_action(setup, action)
+        assert 'Included in 2/2' in run_system_drive_summary(profile)
+        assert 'wwn:private-0' in manager.run_setup_overview_text(setup)
+        # Reapplying the current group, enabled state or shared provider must
+        # preserve the authorization and manual caps, even after run review.
+        selected = ProfileEditState(quick, deepcopy(profile), list(setup.labels))
+        selected.profile.stages[0].modules.storage_thermal.budget_mode = 'manual'
+        module = selected.profile.stages[0].modules.storage_thermal
+        module.aggregate_iops_limit, module.aggregate_bps_limit = 128, 8388608
+        expected = stage_config(selected.profile.stages[0]).to_dict()
+        for name, value in [('enabled', 'true'), ('targets', 'all_internal'),
+                            ('provider', 'shared_readonly_opt_in')]:
+            assert apply(selected, 0, 'thermal_ui_'+name, value, service.validator, run_only=True) == 'Unchanged'
+            assert stage_config(selected.profile.stages[0]).to_dict() == expected
+        for name, value in [('enabled', 'false'), ('targets', 'ssd'), ('provider', 'exclusive'), ('system', 'false')]:
+            changed = deepcopy(selected)
+            message = apply(changed, 0, 'thermal_ui_'+name, value, service.validator, run_only=True)
+            cfg = stage_config(changed.profile.stages[0])
+            assert 'System-drive authorization cleared for this stage' in message
+            assert not cfg.system_device_ids and not cfg.control_plane_colocation and not cfg.system_swap
+            assert stage_config(changed.profile.stages[1]).system_device_ids == ['wwn:private-0']
+            assert 'Included in 1/' in run_system_drive_summary(changed.profile)
         assert quick.read_bytes() == original
 
 
@@ -487,5 +529,23 @@ def run_thermal_guided_tui_checks():
                     for stage in app.run_setup.profile.stages[:2]:
                         config = stage_config(stage)
                         assert config.selection == 'all_internal' and config.system_device_ids == ['wwn:system']
+                    await app._restore_setup_sidebar()
+                    direct = next(a for a in app.setup_actions if a.action == 'system_drive_picker')
+                    assert 'Included in 2/' in direct.detail
+                    await pilot.press('i');await pilot.pause()
+                    assert app.setup_picker_key == 'run_thermal_system_drive_setup'
+                    assert app.query_one('#items').index == 1
+                    await pilot.press('escape');await pilot.pause()
+                    assert app.view_mode == 'setup'
+                    await pilot.press('i');await pilot.pause()
+                    app.query_one('#items').index = 0
+                    await pilot.press('enter');await pilot.pause()
+                    assert app.view_mode == 'setup'
+                    assert 'Excluded' in next(a.detail for a in app.setup_actions if a.action == 'system_drive_picker')
+                    await pilot.press('i');await pilot.pause()
+                    app.query_one('#items').index = 1
+                    await pilot.press('enter');await pilot.pause()
+                    assert app.view_mode == 'setup'
+                    assert all(stage_config(s).system_device_ids == ['wwn:system'] for s in app.run_setup.profile.stages[:2])
                     assert source.read_bytes() == before
     asyncio.run(check())

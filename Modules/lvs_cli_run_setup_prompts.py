@@ -5,7 +5,8 @@ from typing import List
 from .lvs_cli_compat import BackRequested
 from .lvs_profile_models import ValidationProfile
 from .lvs_storage_thermal_configuration import (
-    RUN_SYSTEM_DRIVE_LABEL, drive_choices, run_system_drive_choices, set_run_system_drive, shared_run_stages,
+    RUN_SYSTEM_DRIVE_LABEL, drive_choices, run_system_drive_choices, run_system_drive_summary,
+    set_run_system_drive, shared_run_stages,
 )
 
 
@@ -85,6 +86,7 @@ class RunSetupPromptMixin:
         try:
             rows = drive_choices()
             choices = run_system_drive_choices(rows)
+            print(f"Thermal Assist system drive: {run_system_drive_summary(profile)}")
             for index, label in enumerate(choices, 1):
                 print(f"{index}. {label}")
             raw = self._input("System drive choice [Enter/B back]: ").strip().lower()

@@ -10,9 +10,8 @@ Use the normal repository-managed `.venv`, CLI/TUI and production run service.
 The privileged installed runtime remains root-owned and independently approved;
 the interface and primary workloads remain unprivileged.
 
-In the system-drive development candidate, use ordinary startup authorization,
-then **Run Overrides → Stage Workloads → Thermal Assist → Drives → Choose
-physical drives**. Enable shared read-only access and choose one positively
+Use ordinary startup authorization, enable shared read-only Thermal Assist,
+then select **Thermal Assist system drive** from Run Setup. Choose one positively
 identified system drive. Its picker option acknowledges that LVS records can
 share that drive. The existing **Review and run** approves the exact prepared
 scope. Group selection and saved profiles continue to exclude system-drive
@@ -26,6 +25,19 @@ affirmative review before executing a system workload. Topology generation
 and worker identity are also checked at admission and terminal acceptance.
 Classification remains `system_drive=true`. This candidate still requires
 the scoped native physical verification before a release claims that support.
+
+On December 22, a readiness-only review on SE-CC-0004 confirmed all nine
+physical drives eligible for its 16-stage PL Validation 24hr profile. The
+Samsung system NVMe retained the explicit ID, co-location and swap intent
+through privileged preparation. Authoritative topology identified memory-only
+zram and no disk-backed swap on the NVMe. Its planned rate was 64 IOPS at
+64 KiB (4 MiB/s), within the 1,368 IOPS combined automatic budget. The helper
+hold was released without execution confirmation or a physical workload.
+The original December 18 run had empty authorization in every retained
+preflight. Reapplying unchanged enabled/group controls was independently
+reproduced as a cause of authorization loss; the historical operator action
+sequence is unavailable. Run Setup now exposes the request and preserves
+unchanged controls while disclosing when an edited stage loses its request.
 
 The 25% system intensity remains provisional intent. It is not calibrated drive
 utilization or permission to execute. Advanced rates remain bounded by existing

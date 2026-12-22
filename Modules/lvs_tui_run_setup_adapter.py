@@ -12,7 +12,7 @@ from typing import Optional
 
 from Modules.lvs_service_models import FrontendActionSpec, RunSetupHistoryEntry, SetupPickerSpec
 from Modules.lvs_storage_thermal_configuration import (
-    RUN_SYSTEM_DRIVE_LABEL, drive_choices, run_system_drive_choices, set_run_system_drive,
+    RUN_SYSTEM_DRIVE_LABEL, drive_choices, run_system_drive_choices, set_run_system_drive, shared_run_stages,
 )
 from Modules.lvs_tui_input_state import tui_input_state
 from Modules.lvs_tui_navigation_state import tui_navigation_reset
@@ -144,6 +144,8 @@ class TuiRunSetupAdapterMixin:
             await self._open_power_limit_picker()
         elif action.action == "stage_override_picker":
             await self._open_stage_override_picker()
+        elif action.action == "system_drive_picker":
+            await self._open_run_system_drive_picker()
         elif action.action == "segment_label_picker":
             await self._open_segment_label_picker()
         elif action.action == "load_history":
@@ -328,19 +330,32 @@ class TuiRunSetupAdapterMixin:
             return
         await self._open_custom_setup_picker(spec=self.service.setup_segment_label_picker_spec(self.run_setup))
 
+    async def _open_run_system_drive_picker(self, *, from_overrides=False) -> None:
+        if self.run_setup is None:
+            return
+        stages = shared_run_stages(self.run_setup.profile)
+        if not stages:
+            self._set_status('Enable shared Thermal Assist in a stage first.')
+            return
+        try:
+            choices = run_system_drive_choices(drive_choices())
+        except RuntimeError as exc:
+            self._set_status(str(exc))
+            return
+        selections = {tuple(getattr(stage.modules.storage_thermal, '_system_device_ids', ())) for stage in stages}
+        current = next((label for label, identity in choices.items()
+                        if selections == {(identity,) if identity else ()}), '')
+        await self._open_custom_setup_picker(
+            key='run_thermal_system_drive' if from_overrides else 'run_thermal_system_drive_setup',
+            title=RUN_SYSTEM_DRIVE_LABEL, options=list(choices), current=current,
+        )
+
     async def _handle_stage_override_choice(self, selected: str) -> None:
         if self.run_setup is None:
             return
         choice = str(selected or "").strip().lower()
         if RUN_SYSTEM_DRIVE_LABEL.lower() in choice:
-            try:
-                options = list(run_system_drive_choices(drive_choices()))
-            except RuntimeError as exc:
-                self._set_status(str(exc))
-                return
-            await self._open_custom_setup_picker(
-                key="run_thermal_system_drive", title=RUN_SYSTEM_DRIVE_LABEL, options=options,
-            )
+            await self._open_run_system_drive_picker(from_overrides=True)
             return
         if "workload" in choice:
             await self._open_stage_workload_picker()
@@ -426,7 +441,7 @@ class TuiRunSetupAdapterMixin:
         if key == "stage_override":
             await self._handle_stage_override_choice(selected)
             return
-        if key == "run_thermal_system_drive":
+        if key in {"run_thermal_system_drive", "run_thermal_system_drive_setup"}:
             try:
                 rows = drive_choices()
                 choices = run_system_drive_choices(rows)
@@ -434,7 +449,10 @@ class TuiRunSetupAdapterMixin:
                     raise ValueError("Drive inventory changed. Reopen the system drive picker.")
                 count = set_run_system_drive(self.run_setup.profile, choices[selected], rows)
                 self._set_status(f"Updated {count} enabled shared stages. Review and run verifies the effective scope.")
-                await self._open_stage_override_picker(4)
+                if key == "run_thermal_system_drive":
+                    await self._open_stage_override_picker(4)
+                else:
+                    await self._restore_setup_sidebar()
             except (ValueError, RuntimeError) as exc:
                 self._set_status(f"System drive setting unchanged: {exc}")
             return

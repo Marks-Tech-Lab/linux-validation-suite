@@ -41,6 +41,28 @@ def shared_run_stages(profile):
             and stage.modules.storage_thermal.access_mode == 'shared_readonly_opt_in']
 
 
+def run_system_drive_summary(profile):
+    stages = shared_run_stages(profile)
+    if not stages:
+        return 'Excluded (no enabled shared Thermal Assist stages)'
+    selected = {}
+    included = 0
+    for stage in stages:
+        ids = getattr(stage.modules.storage_thermal, '_system_device_ids', ())
+        if ids:
+            included += 1
+            for identity in ids:
+                selected[identity] = selected.get(identity, 0) + 1
+    if not included:
+        return f'Excluded in all {len(stages)} enabled shared stages'
+    details = ', '.join(f'{identity} ({count} stages)' for identity, count in selected.items())
+    excluded = len(stages) - included
+    coverage = f'Included in {included}/{len(stages)} enabled shared stages'
+    if excluded:
+        coverage += f'; excluded in {excluded}'
+    return f'{coverage}; {details}. Pending final readiness review'
+
+
 def run_system_drive_choices(rows):
     return {EXCLUDE_RUN_SYSTEM_DRIVE: None, **{
         f'Allow shared reads with LVS records and disk-backed swap for this run · {drive_label(row)} · {row["device_id"]}': row['device_id']
@@ -155,7 +177,7 @@ def help_text(section='thermal'):
             'It supports qualified internal HDD/SSD/NVMe data drives, mounted or unmounted; '
             'execution requires an effective emergency stop, foreground authorization and final readiness review. '
             'For monitored shared data drives at 64 KiB, 50% sets the provisional maximum. '
-            'System drives are excluded by default. In run overrides, choose one system drive individually to allow '
+            'System drives are excluded by default. In Run Setup, choose one system drive to allow '
             'shared reads alongside LVS records and verified disk-backed swap. Review shows the resolved swap sources. '
             'Monitoring is required whenever available. Review and run can authorize bounded activity on specifically listed drives '
             'with unavailable telemetry. '
@@ -168,6 +190,7 @@ def apply(edit, index, key, raw, validator, rows=(), *, run_only=False):
     from .lvs_storage_thermal import stage_config, GROUPS
     candidate = deepcopy(edit);stage=candidate.profile.stages[index];m=stage.modules.storage_thermal
     name=key.removeprefix('thermal_ui_');text=str(raw).strip()
+    previous_system = tuple(getattr(m, '_system_device_ids', ()))
     def clear_system():
         for key in ('_system_device_ids', '_control_plane_colocation', '_system_swap'):
             m.__dict__.pop(key, None)
@@ -182,12 +205,19 @@ def apply(edit, index, key, raw, validator, rows=(), *, run_only=False):
         return int(n)
     if name=='enabled':
         if text not in ('true','false'):raise ValueError('Choose On or Off')
-        m.enabled=text=='true'
+        enabled = text == 'true'
+        if m.enabled == enabled and (run_only or not previous_system):
+            stage_config(stage)
+            return 'Unchanged'
+        m.enabled=enabled
         if m.enabled:
             m.access_mode='shared_readonly_opt_in';m.budget_mode='automatic';m.monitoring='required'
         clear_system()
     elif name=='targets':
         if text not in GROUPS or text=='individual'and not m.device_ids:raise ValueError('Choose physical drives using the picker')
+        if m.selection == text:
+            stage_config(stage)
+            return 'Unchanged'
         m.selection=text
         if text != 'individual':
             clear_system()
@@ -228,6 +258,9 @@ def apply(edit, index, key, raw, validator, rows=(), *, run_only=False):
         m.monitoring='required'
     elif name=='provider':
         if text not in ('exclusive','shared_readonly_opt_in'):raise ValueError('Choose a supported provider')
+        if m.access_mode == text:
+            stage_config(stage)
+            return 'Unchanged'
         m.access_mode=text
         if text=='shared_readonly_opt_in':m.monitoring='required';m.budget_mode='automatic'
         else:clear_system()
@@ -271,6 +304,9 @@ def apply(edit, index, key, raw, validator, rows=(), *, run_only=False):
     errors=validator.validate(candidate.profile,candidate.labels)['errors']
     if errors:raise ValueError('; '.join(errors))
     edit.profile,edit.labels,edit.dirty=candidate.profile,candidate.labels,True
+    if previous_system and not getattr(m, '_system_device_ids', ()):
+        return ('Updated. System-drive authorization cleared for this stage. '
+                'Select the system drive again in Run Setup if it should be included.')
     return 'Updated'
 
 

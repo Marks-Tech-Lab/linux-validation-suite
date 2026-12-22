@@ -201,7 +201,7 @@ class TuiStageConfigurationMixin:
             if self.stage_configuration_for_run:
                 self.run_setup.profile, self.run_setup.labels = edit.profile, edit.labels
             self.confirm_run = False
-            detail = f"Updated: {result!r}"
+            detail = result if self.stage_configuration_key.startswith('thermal_ui_') else f"Updated: {result!r}"
         await self._show_stage_configuration(detail)
 
     async def _leave_stage_configuration(self) -> None:

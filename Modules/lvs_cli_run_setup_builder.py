@@ -56,6 +56,7 @@ class RunSetupBuilderMixin:
         return RunSetupPromptCallbacks(
             load_history=self._maybe_recall_run_setup_history,
             stage_overrides=self._run_overrides_menu,
+            system_drive=self._configure_run_system_drive,
             edit_labels=self._maybe_edit_labels,
             select_case_sku=self._select_case_sku,
             select_psu_rating=self._select_psu_rating,

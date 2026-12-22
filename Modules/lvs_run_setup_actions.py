@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Callable, List, Optional
 
 from .lvs_service_models import FrontendActionSpec, RunSetupState, SetupInputSpec, SetupPickerSpec
+from .lvs_storage_thermal_configuration import shared_run_stages
 
 
 INPUT_LABELS = {
@@ -54,6 +55,7 @@ SETUP_SPECIAL_ACTIONS = {
     "d": FrontendActionSpec("d", "toggle_debug_logging", label="toggle advanced debug logging"),
     "6": FrontendActionSpec("6", "power_limit_picker", label="edit power limit"),
     "o": FrontendActionSpec("o", "stage_override_picker", label="edit stage overrides"),
+    "i": FrontendActionSpec("i", "system_drive_picker", label="Thermal Assist system drive"),
     "l": FrontendActionSpec("l", "segment_label_picker", label="edit segment labels"),
 }
 
@@ -160,6 +162,9 @@ def setup_action_specs(
                 FrontendActionSpec("9", "input", "fan_details", "Fan details", detail_provider(setup, "fan_details")),
             ]
         )
+    if setup is not None and shared_run_stages(setup.profile):
+        actions.append(FrontendActionSpec("i", "system_drive_picker", label="Thermal Assist system drive",
+                                          detail=detail_provider(setup, "system_drive")))
     actions.extend(
         [
             FrontendActionSpec("o", "stage_override_picker", label="Stage Overrides: workloads / duration / trim / enabled", detail=detail_provider(setup, "stage_overrides")),

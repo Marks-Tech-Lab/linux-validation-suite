@@ -759,9 +759,9 @@ class ProfileCliEditor:
                         continue
                     key = 'thermal_ui_manual_caps'
                 edit = ProfileEditState(Path('<in-memory>'), profile, list(labels))
-                apply(edit, stage_index, key, value, self.host.profile_save.validator, rows, run_only=run_only)
+                result = apply(edit, stage_index, key, value, self.host.profile_save.validator, rows, run_only=run_only)
                 stage.modules = edit.profile.stages[stage_index].modules
-                print('Updated configuration; activity has not started.')
+                print(result)
             except BackRequested:
                 print('Setting cancelled; value unchanged.')
             except (ValueError, OSError, IndexError, RuntimeError) as exc:

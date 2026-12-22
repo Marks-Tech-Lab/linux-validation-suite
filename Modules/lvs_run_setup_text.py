@@ -7,6 +7,7 @@ from typing import Any, Callable, List
 
 from .lvs_service_models import FrontendActionSpec, RunSetupState
 from .lvs_stage_configuration import effective_stage_text
+from .lvs_storage_thermal_configuration import run_system_drive_summary, shared_run_stages
 
 
 def setup_action_detail_value(setup: RunSetupState | None, key: str) -> str:
@@ -21,6 +22,8 @@ def setup_action_detail_value(setup: RunSetupState | None, key: str) -> str:
     if key == "stage_overrides":
         enabled = sum(1 for stage in profile.stages if stage.enabled)
         return f"{enabled}/{len(profile.stages)} enabled"
+    if key == "system_drive":
+        return run_system_drive_summary(profile)
     if key == "segment_labels":
         return f"{len(setup.labels)} label(s)"
     if key == "advanced_debug_logging":
@@ -77,6 +80,9 @@ def setup_action_detail_text(
         lines.append("Type: stage override")
         lines.append(f"Stages enabled: {enabled}/{len(setup.profile.stages)}")
         lines.append("Edit workload configuration, durations, trim windows, or enabled state for this run only.")
+    elif action.action == "system_drive_picker":
+        lines.append("Choose whether to include one identified system drive in enabled shared Thermal Assist stages.")
+        lines.append("Shared reads, co-located LVS records and applicable disk-backed swap require final readiness review.")
     elif action.action == "segment_label_picker":
         lines.append("Type: segment label editor")
         lines.append(f"Labels available: {len(setup.labels)}")
@@ -127,6 +133,8 @@ def run_setup_summary_text(
         f"Heatsoak: {heatsoak_text(setup)}",
         f"Advanced debug logging: {'Enabled' if bool(metadata.advanced_debug_logging) else 'Disabled'}",
     ]
+    if any(stage.enabled and stage.modules.storage_thermal.enabled for stage in profile.stages):
+        lines.append(f"Thermal Assist system drive: {run_system_drive_summary(profile)}")
     if production:
         lines.extend(
             [
@@ -161,6 +169,8 @@ def run_setup_summary_text(
                 "- 9 Fan details text entry",
             ]
         )
+    if shared_run_stages(profile):
+        lines.append("- I Thermal Assist system drive for this run")
     lines.extend(
         [
             "- 2 Description text entry",
@@ -209,6 +219,8 @@ def run_setup_overview_text(
         f"Heatsoak: {heatsoak_text(setup)}",
         f"Advanced debug logging: {'Enabled' if bool(metadata.advanced_debug_logging) else 'Disabled'}",
     ]
+    if any(stage.enabled and stage.modules.storage_thermal.enabled for stage in profile.stages):
+        lines.append(f"Thermal Assist system drive: {run_system_drive_summary(profile)}")
     if production:
         lines.extend(
             [

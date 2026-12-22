@@ -324,7 +324,7 @@ class TuiEventAdapterMixin:
                     return
             stage_back = key == "b" and not self.pending_input_field and (
                 self.view_mode == "stage_configuration" or self.setup_picker_key in {
-                    "stage_override", "stage_duration", "stage_toggle", "stage_configuration_select", "run_thermal_system_drive"
+                    "stage_override", "stage_duration", "stage_toggle", "stage_configuration_select", "run_thermal_system_drive", "run_thermal_system_drive_setup"
                 }
             )
             if is_escape_key(event) or stage_back:
@@ -357,6 +357,9 @@ class TuiEventAdapterMixin:
             event.stop()
         elif action.action == "stage_override_picker":
             await self._open_stage_override_picker()
+            event.stop()
+        elif action.action == "system_drive_picker":
+            await self._open_run_system_drive_picker()
             event.stop()
         elif action.action == "segment_label_picker":
             await self._open_segment_label_picker()
