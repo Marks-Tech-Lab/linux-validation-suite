@@ -176,6 +176,8 @@ def preserve_legacy_worker_evidence_contract(value: Any) -> Any:
     if value.get("contract") in {"gpu_allocation_safety_v1", "gpu_allocation_feasibility_v1", "opencl_allocation_timing_v1", "opencl_allocation_progress_v1"}:
         # Versioned supplementary diagnostics must survive legacy field filtering.
         return deepcopy(value)
+    if "hardware_diagnostic_reference" in value:
+        return deepcopy(value)
     if value.get("contract_id") in {"linux_validation_suite.native_executable_provenance",
                                     "linux_validation_suite.report_findings"}:
         return deepcopy(value)

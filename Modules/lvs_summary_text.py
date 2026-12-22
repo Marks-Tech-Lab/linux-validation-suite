@@ -47,8 +47,11 @@ class SummaryTextBuilder:
 
         from .lvs_report_findings import build_findings, findings_by_stage
         findings = result.get("Findings")
+        from .lvs_hardware_diagnostics import DiagnosticResolver, resolve_finding_segments
+        resolver = DiagnosticResolver(result)
+        resolver.verify(result)
         if not isinstance(findings, dict):
-            findings = build_findings(result.get("Segments") or [], result.get("SystemInfo") or {},
+            findings = build_findings(resolve_finding_segments(result.get("Segments") or [], resolver), result.get("SystemInfo") or {},
                                       completion=result.get("ExecutionCompletion"), report_summary=report)
         by_stage = findings_by_stage(findings)
         if None in by_stage:

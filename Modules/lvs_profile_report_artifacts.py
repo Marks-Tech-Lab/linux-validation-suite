@@ -7,6 +7,7 @@ import re
 import os
 import json
 import tempfile
+import stat
 from uuid import uuid4
 from pathlib import Path
 from typing import Any, Dict, List
@@ -27,15 +28,30 @@ def profile_used_payload(profile: Any, labels: List[str]) -> Dict[str, Any]:
     return {**ProfileLoader.profile_payload(profile, labels), "segment_labels": list(labels)}
 
 
-def atomic_preflight_json(path: Path, payload: Any) -> None:
-    """Publish complete readiness JSON; never leave a truncated prior decision."""
+def atomic_preflight_json(path: Path, payload: Any, *, ordinary_permissions: bool = False) -> None:
+    """Publish complete JSON; never leave a truncated prior decision."""
     from .lvs_storage_thermal_system import charge_output
     charge_output(payload)
     path.parent.mkdir(parents=True, exist_ok=True)
     name = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=path.parent,delete=False) as handle:
-            name = handle.name
+        if ordinary_permissions:
+            # Compatibility exports historically use ordinary file permissions
+            # (0666 subject to umask). Preserve those semantics at publication.
+            candidate = path.parent / (".lvs-json-" + uuid4().hex)
+            fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+            name = str(candidate)
+            try:
+                if path.exists():
+                    os.fchmod(fd, stat.S_IMODE(path.stat().st_mode))
+                stream = os.fdopen(fd, "w", encoding="utf-8")
+            except BaseException:
+                os.close(fd)
+                raise
+        else:
+            stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+            name = stream.name
+        with stream as handle:
             json.dump(payload,handle,indent=2)
             handle.flush()
             os.fsync(handle.fileno())

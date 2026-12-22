@@ -106,4 +106,5 @@ def build_compatibility_export_document(
         skipped_stages=context["skipped_stages"], completion=completion,
         report_summary=report_summary,
     )
-    return with_completion(output, completion)
+    from .lvs_hardware_diagnostics import compact_compatibility
+    return with_completion(compact_compatibility(output), completion)

@@ -1185,6 +1185,13 @@ def compile_report_data(run_dir: Path | str, *, generated_at: Optional[str] = No
     manifest = _read_json(root / "run_manifest.json")
     extended = _read_json(root / "parsed_results_extended.json")
     custom = _read_json(root / "parsed_results_custom.json")
+    from .lvs_hardware_diagnostics import DiagnosticResolver, resolve_finding_segments
+    for name, document in (("run_manifest.json", manifest), ("parsed_results_extended.json", extended),
+                           ("parsed_results_custom.json", custom)):
+        try:
+            DiagnosticResolver(document).verify(document)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise ValueError(f"{name}: hardware diagnostic evidence unavailable: {exc}") from exc
     if not extended and custom:
         extended = {"compatibility_export": custom}
     system_info = _read_json(root / "system_info.json") or (
@@ -1475,9 +1482,11 @@ def compile_report_data(run_dir: Path | str, *, generated_at: Optional[str] = No
     compatibility = extended.get("compatibility_export") or custom
     findings = compatibility.get("Findings") if isinstance(compatibility, dict) else None
     if not isinstance(findings, dict) or findings.get("contract_id") != CONTRACT_ID or findings.get("contract_version") != 1:
+        source_document = manifest if manifest.get("stage_windows") else extended
+        resolver = DiagnosticResolver(source_document)
         findings = build_findings(
-            finding_segments(segments, windows), system_info,
-            run_events=[*(manifest.get("error_events") or []), *(manifest.get("warning_events") or [])],
+            resolve_finding_segments(finding_segments(segments, windows), resolver), system_info,
+            run_events=DiagnosticResolver(manifest).resolved_events([*(manifest.get("error_events") or []), *(manifest.get("warning_events") or [])]),
             skipped_stages=manifest.get("skipped_stages") or (), completion=completion,
             report_summary=compatibility.get("ReportSummary") if isinstance(compatibility, dict) else None,
         )

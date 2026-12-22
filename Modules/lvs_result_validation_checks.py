@@ -281,6 +281,8 @@ def validate_run_manifest(result_dir: Path, parsed: Dict[str, Any]) -> Dict[str,
             run_manifest = json.loads(run_manifest_path.read_text(encoding="utf-8"))
             if not isinstance(run_manifest, dict):
                 raise ValueError("run_manifest.json root is not an object")
+            from .lvs_hardware_diagnostics import DiagnosticResolver
+            DiagnosticResolver(run_manifest).verify(run_manifest)
             completion = completion_from_directory(result_dir, parsed)
             run_manifest_check["execution_completion"] = completion
             if not completion["complete"] or (completion["status"] == "fail" and str(run_manifest.get("verdict")).lower() not in {"fail", "failed", "error"}):

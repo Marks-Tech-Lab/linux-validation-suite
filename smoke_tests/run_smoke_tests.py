@@ -4933,8 +4933,8 @@ def test_report_summary_builder() -> None:
     assert_equal(cpu_report["GpuWorkerSummary"]["WorkerResultCount"], 0, "GPU worker summary remains GPU-only")
     cpu_summary_text = RunSummaryTextExporter().build({"ReportSummary": cpu_report})
     assert_true(
-        "Worker evidence: 1/1 successful, 152730 verification passes" in cpu_summary_text,
-        "CPU summary text uses generic worker-evidence label",
+        "Worker evidence: 1/1 successful, 152730 verification passes" not in cpu_summary_text,
+        "CPU summary retains the recorded verdict without a redundant worker-evidence outcome",
     )
 
     failed_cpu_report = build_report_summary(
@@ -4992,8 +4992,8 @@ def test_report_summary_builder() -> None:
     )
     mixed_gpu_summary_text = RunSummaryTextExporter().build({"ReportSummary": mixed_gpu_report})
     assert_true(
-        "GPU workers: 1/2 successful, 869 verification passes" in mixed_gpu_summary_text,
-        "run summary preserves the aggregate while exposing the unverified worker",
+        "GPU workers: 1/2 successful, 869 verification passes" not in mixed_gpu_summary_text,
+        "run summary uses the authoritative verdict and categorized evidence",
     )
 
 
@@ -29545,8 +29545,11 @@ from smoke_tests.bb_se_0005_checks import run_bb_se_0005_corrections_checks
 
 from smoke_tests.report_findings_checks import run_report_findings_checks
 
+from smoke_tests.hardware_diagnostic_serialization_checks import run_hardware_diagnostic_serialization_checks
+
 def main() -> int:
     tests = [
+        run_hardware_diagnostic_serialization_checks,
         run_report_findings_checks,
         run_bb_se_0005_corrections_checks,
         run_thermal_guided_configuration_checks,

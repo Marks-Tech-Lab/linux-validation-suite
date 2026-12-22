@@ -187,6 +187,84 @@ Historical exports without `Findings` remain valid. LVS derives findings from
 available raw stage records when reading them; missing diagnostic details
 appear as incomplete evidence.
 
+#### Lossless hardware diagnostic encoding
+
+New exports retain Findings v1, one complete inline record per distinct
+report in `raw_evidence`. The additive `hardware_diagnostic_encoding:
+inline_raw_lines_v1` identifies this representation. Hardware records carry
+`diagnostic_sha256` on the evidence row (SHA-256 of the original event
+serialized with sorted keys and compact JSON separators). Complete original
+kernel lines remain in `event.raw_lines`. When the original message was
+exactly those lines joined by newlines, `event.message` is a concise diagnostic
+identity and `event.original_message_format: joined_raw_lines` records the
+lossless reconstruction rule. Other original messages retain their full value.
+
+The existing event arrays in Segments, SegmentDetails and the Stability
+mirrors retain their ordering, stage association, source, severity, and
+event fields. Redundant hardware raw lines are represented by the additive
+`hardware_diagnostic_reference` object on each compact event:
+
+```json
+{
+  "collection": "findings",
+  "index": 0,
+  "sha256": "SHA-256 of the original complete event"
+}
+```
+
+`collection: findings` resolves within the enclosing JSON document at
+`Findings.raw_evidence[index]` (or
+`compatibility_export.Findings.raw_evidence[index]` in the extended export).
+The manifest independently retains the versioned
+`hardware_diagnostics.records` collection, using `collection: manifest`.
+All references are zero-based and document-relative. Matching the SHA-256,
+canonical record and compact event fields is mandatory. These complete
+collections make each of the three JSON documents independently portable.
+FailureReasons and StabilityInterpretation.Reasons refer to the same
+diagnostic identity with concise text. The original event and reason ordering
+are preserved, and no additional file or server is needed to resolve evidence.
+
+Numbered GHES sections are retained in each report's
+`raw_evidence[].hardware_sections`, including the observed error class,
+severity, reporting/associated device, AER registers and `section_numbers`.
+`section_count` at the evidence-row, grouped-item and category levels counts
+numbered sections. The existing `count` field continues to count distinct
+reports. Multiple conditions within one report appear together in its
+`error_class` and still reference that report exactly once. For stage-local
+section totals, sum `section_count` on the rows selected by each item's
+`evidence_indices`. The existing Baselines v4 v1 extractor and
+`raw_lines` renderer can display the report counts, all condition labels and
+raw diagnostics directly. An additive UI enhancement may display section
+totals separately using the above rule. Apps Script's existing streaming
+denylist and single-key extended parser remain compatible.
+
+Consumers that inspect full diagnostic text through legacy mirrored event
+arrays should resolve the explicit reference (LVS provides
+`DiagnosticResolver`) or read the canonical inline evidence. The v1
+categorized findings consumer remains self-contained. Historical input
+without the reference or encoding marker retains its original interpretation.
+No historical migration or re-import is required.
+
+Retained BB-SE-0005 16-hour replay (decimal MB, local tmpfs writes, Python
+peak RSS including parsing, MiB):
+
+| Artifact | Original MB | Optimized MB | Parse seconds before / after | Write seconds before / after | Peak RSS MiB before / after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Compatibility | 1149.36 | 148.21 | 1.86 / 0.31 | 2.05 / 0.89 | 3482 / 370 |
+| Extended | 1410.23 | 169.47 | 2.20 / 0.35 | 2.52 / 1.17 | 4256 / 414 |
+| Manifest | 823.94 | 131.66 | 1.31 / 0.26 | 1.65 / 0.65 | 1738 / 331 |
+
+The replay reconciled all 4693 reports, 46303 numbered sections and 754927
+original diagnostic lines and compared the non-diagnostic content. The
+existing Baselines v4 v1 reader resolved every inline record and stage count.
+The actual Apps Script streaming parser was exercised locally against the
+original and compact compatibility exports and the extended single-key path.
+Compatibility parsing took 8.74 seconds before and 1.18 seconds after in the
+local Node runtime; cloud execution and storage latency vary. Complete inline
+compatibility diagnostics were retained because the current Baselines reader
+uses them directly. New section metadata accounts for the difference from the
+earlier approximately 135 MB estimate.
+
 Representative group from BB-SE-0005 (the raw evidence records are stored
 separately at the referenced indexes):
 

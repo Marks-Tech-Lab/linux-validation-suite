@@ -6,10 +6,10 @@ import json
 import re
 from collections import defaultdict
 
-from .lvs_faults import HARDWARE_FAULT_CATEGORIES, LinuxFaultCollector
+from .lvs_faults import LinuxFaultCollector
+from .lvs_hardware_diagnostics import HARDWARE_CATEGORIES as _HARDWARE_CATEGORIES, record_digest
 
 CONTRACT_ID = "linux_validation_suite.report_findings"
-_HARDWARE_CATEGORIES = HARDWARE_FAULT_CATEGORIES | {"apei", "ghes", "aer", "mce", "edac"}
 CATEGORIES = {
     "hardware_errors": "Hardware errors",
     "computational_errors": "Computational errors",
@@ -147,6 +147,80 @@ def _hardware_finding(event, inventory):
     }
 
 
+def _ghes_sections(event, inventory):
+    """Classify every numbered section while preserving one report occurrence."""
+    lines = event.get("raw_lines") or []
+    starts = []
+    for index, line in enumerate(lines):
+        match = re.search(r"\[Hardware Error\]:\s*Error (\d+), type:\s*([^\n]+)", line, re.I)
+        if match:
+            starts.append((index, int(match.group(1)), match.group(2).strip().lower()))
+    conditions = {}
+    for position, (start, number, severity) in enumerate(starts):
+        stop = starts[position + 1][0] if position + 1 < len(starts) else len(lines)
+        section_lines = lines[start:stop]
+        reported = {"corrected": "corrected", "recoverable": "uncorrected_nonfatal",
+                    "fatal": "uncorrected_fatal", "uncorrected": "uncorrected",
+                    "uncorrected (fatal)": "uncorrected_fatal",
+                    "uncorrected (non-fatal)": "uncorrected_nonfatal"}.get(severity, "unknown")
+        section = _hardware_finding({**event, "raw_lines": section_lines, "hardware_error_type": None,
+                                     "message": section_lines[0], "hardware_severity": reported}, inventory)
+        section_type = next((line.split("section_type:", 1)[1].strip() for line in section_lines
+                             if "section_type:" in line), None)
+        if section_type and not section["error_class"].startswith("PCIe"):
+            section["error_class"] = section_type
+        section.pop("category")
+        section.pop("discriminator")
+        registers = {}
+        for line in section_lines:
+            for key, value in re.findall(r"(aer_(?:cor|uncor)_(?:status|mask|severity)):\s*(0x[0-9a-f]+)", line, re.I):
+                registers[key] = value
+        fields = {**section, "registers": registers}
+        key = json.dumps(fields, sort_keys=True)
+        conditions.setdefault(key, {**fields, "section_numbers": []})["section_numbers"].append(number)
+    return list(conditions.values())
+
+
+def _device_label(device):
+    if not device:
+        return "Unavailable"
+    name, address = device.get("name"), device.get("pci_address")
+    return f"{name} ({address})" if name and address else name or address or "Unavailable"
+
+
+def _hardware_report(event, inventory):
+    finding = _hardware_finding(event, inventory)
+    sections = _ghes_sections(event, inventory)
+    if sections:
+        # Group reports by their set of conditions, never by the number of
+        # repeated numbered sections or by a first-section approximation.
+        conditions = [{k: v for k, v in section.items() if k != "section_numbers"} for section in sections]
+        unique = {}
+        for section in conditions:
+            key = json.dumps({k: v for k, v in section.items() if k != "registers"}, sort_keys=True)
+            unique[key] = section
+        conditions = [unique[key] for key in sorted(unique)]
+        finding["discriminator"] = json.dumps(sorted(unique))
+        if len(conditions) == 1:
+            section = conditions[0]
+            finding.update({k: section[k] for k in ("error_class", "reporting_device", "associated_device")})
+        else:
+            descriptions = []
+            for section in conditions:
+                desc = f"{section['error_class']} - {_device_label(section['reporting_device'])}"
+                if section["associated_device"]:
+                    desc += f" (associated: {_device_label(section['associated_device'])})"
+                desc += f" [{section['severity'].replace('_', ' ')}]"
+                descriptions.append(desc)
+            finding["error_class"] = "; ".join(descriptions)
+            devices = {json.dumps(section["reporting_device"], sort_keys=True) for section in conditions}
+            associated = {json.dumps(section["associated_device"], sort_keys=True) for section in conditions}
+            finding["reporting_device"] = (conditions[0]["reporting_device"] if len(devices) == 1
+                                           else {"name": "Multiple reporting devices", "pci_address": None})
+            finding["associated_device"] = conditions[0]["associated_device"] if len(associated) == 1 else None
+    return finding, sections
+
+
 def _ordinary_finding(event, inventory):
     category = str(event.get("category") or "unspecified")
     severity = str(event.get("severity") or "unknown").lower()
@@ -220,7 +294,7 @@ def build_findings(segments, system_info, *, run_events=(), skipped_stages=(), c
     def signature(event):
         # Identical stage and run mirrors represent one observation. Retain
         # differing target/evaluation details even at the same timestamp.
-        return json.dumps(event, sort_keys=True, default=str)
+        return record_digest(event)
     for index, segment in enumerate(segments, 1):
         if not isinstance(segment, dict):
             continue
@@ -311,8 +385,9 @@ def build_findings(segments, system_info, *, run_events=(), skipped_stages=(), c
             kept.extend(collected)
             kept.extend(event for event in records if event["message"] not in retained_lines)
         for event in kept:
+            sections = []
             if event.get("category") in _HARDWARE_CATEGORIES:
-                finding = _hardware_finding(event, inventory)
+                finding, sections = _hardware_report(event, inventory)
             elif str(event.get("severity") or "").lower() in ("error", "warning"):
                 finding = _ordinary_finding(event, inventory)
             else:
@@ -336,10 +411,19 @@ def build_findings(segments, system_info, *, run_events=(), skipped_stages=(), c
                 seen_kernel_records.add(record_key)
             item["count"] += 1
             item["evidence_indices"].append(len(raw_evidence))
-            raw_evidence.append({"stage_number": event_stage, "event": event})
+            record = {"stage_number": event_stage, "event": event}
+            if sections:
+                record["hardware_sections"] = sections
+                count = sum(len(section["section_numbers"]) for section in sections)
+                record["section_count"] = count
+                item["section_count"] = item.get("section_count", 0) + count
+            raw_evidence.append(record)
     groups = [{"category": kind, "label": label, "count": sum(item["count"] for item in grouped[kind].values()),
                "items": list(grouped[kind].values())}
               for kind, label in CATEGORIES.items() if grouped[kind]]
+    for group in groups:
+        if any("section_count" in item for item in group["items"]):
+            group["section_count"] = sum(item.get("section_count", 0) for item in group["items"])
     return {"contract_id": CONTRACT_ID, "contract_version": 1, "kind": "report_findings",
             "groups": groups, "raw_evidence": raw_evidence}
 
@@ -365,11 +449,15 @@ def findings_by_stage(*contracts):
                     stage_group = by_stage[stage_number].setdefault(
                         category, {"category": category, "label": group["label"], "count": 0, "items": []})
                     stage_group["count"] += len(stage_records)
-                    stage_group["items"].append({
+                    projected = {
                         **item, "count": len(stage_records), "stage_numbers": [stage_number] if stage_number else [],
                         "evidence_indices": [index for index, _ in stage_records],
                         "raw_evidence": [record for _, record in stage_records],
-                    })
+                    }
+                    if "section_count" in item:
+                        projected["section_count"] = sum(record.get("section_count", 0) for _, record in stage_records)
+                        stage_group["section_count"] = stage_group.get("section_count", 0) + projected["section_count"]
+                    stage_group["items"].append(projected)
     return {stage: [groups[category] for category in CATEGORIES if category in groups]
             for stage, groups in by_stage.items()}
 
@@ -394,5 +482,7 @@ def finding_lines(item, category):
         yield "Scope: Auxiliary"
     elif item.get("scope") == "report_metric":
         yield "Scope: Report metric observation"
+    if item.get("section_count", 0) > item.get("count", 0):
+        yield f"Numbered hardware error sections: {item['section_count']}"
     if item.get("count", 0) > 1:
         yield f"Occurrences: {item['count']}"

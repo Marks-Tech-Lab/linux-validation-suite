@@ -83,6 +83,12 @@ def validate_export_contract_compatibility(parsed: Dict[str, Any]) -> Dict[str, 
     parsed = parsed if isinstance(parsed, dict) else {}
     issues: List[Dict[str, Any]] = []
     checks: Dict[str, Any] = {}
+    from .lvs_hardware_diagnostics import DiagnosticResolver
+    try:
+        DiagnosticResolver(parsed).verify(parsed)
+    except (ValueError, TypeError, KeyError) as exc:
+        issues.append({"severity": "error", "category": "hardware_diagnostic_evidence",
+                       "message": str(exc), "details": {}})
 
     missing_stable = [field for field in PARSER_FACING_STABLE_FIELDS if field not in parsed]
     if missing_stable:

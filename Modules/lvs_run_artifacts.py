@@ -194,7 +194,9 @@ def write_final_run_artifacts(
         kind=RUN_MANIFEST_KIND,
     )
     from .lvs_profile_report_artifacts import atomic_preflight_json
-    atomic_preflight_json(run_dir / "run_manifest.json", manifest_payload)
+    from .lvs_hardware_diagnostics import compact_manifest, compact_extended
+    serialized_manifest = compact_manifest(manifest_payload)
+    atomic_preflight_json(run_dir / "run_manifest.json", serialized_manifest)
 
     if keep_raw_telemetry:
         telemetry.write_csv(run_dir / "raw_telemetry.csv")
@@ -249,9 +251,10 @@ def write_final_run_artifacts(
     if compat.get("StorageThermalSummary") is not thermal_summary:
         thermal_summary = compat["StorageThermalSummary"]
         manifest_payload["storage_thermal_summary"] = thermal_summary
-        atomic_preflight_json(run_dir / "run_manifest.json", manifest_payload)
+        serialized_manifest = {**serialized_manifest, "storage_thermal_summary": thermal_summary}
+        atomic_preflight_json(run_dir / "run_manifest.json", serialized_manifest)
     if export_compatibility_json:
-        JsonStore.write(run_dir / "parsed_results_custom.json", compat)
+        atomic_preflight_json(run_dir / "parsed_results_custom.json", compat, ordinary_permissions=True)
     # Atomic replacement preserves the previous complete primary summary on
     # publication failure; genuine primary I/O failures remain visible.
     name = None
@@ -266,9 +269,9 @@ def write_final_run_artifacts(
     finally:
         if name is not None: Path(name).unlink(missing_ok=True)
     if export_extended_json:
-        JsonStore.write(
+        atomic_preflight_json(
             run_dir / "parsed_results_extended.json",
-            {
+            compact_extended({
                 "app_name": app_name,
                 "app_version": app_version,
                 **({"source_provenance": manifest_payload["source_provenance"],
@@ -304,7 +307,8 @@ def write_final_run_artifacts(
                 ),
                 "normalized_hardware_evidence": normalized_hardware_evidence,
                 "compatibility_export": compat,
-            },
+            }),
+            ordinary_permissions=True,
         )
 
     return FinalRunArtifactsResult(
