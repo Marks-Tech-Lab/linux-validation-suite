@@ -6,7 +6,8 @@ for _lvs_arg do
         printf '%s\n' 'Usage: ./setup.sh [environment-manager options]' \
             'Requires only /bin/sh to start. Detects Python, then opens the LVS Environment Manager.' \
             'PYTHON=/path/to/python overrides discovery; --python PATH also selects it.' \
-            'Options are forwarded, including --check and --wheelhouse PATH. No OS packages are installed.'
+            'Options are forwarded, including --check and --wheelhouse PATH.' \
+            'No OS packages are installed without explicit interactive review and approval.'
         exit 0 ;;
     esac
 done

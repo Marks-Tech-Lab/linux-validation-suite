@@ -71,6 +71,8 @@ Python 3 interpreters can display diagnostics and select a newer installed base
 Python; LVS itself still requires Python 3.10 or newer. The bootstrap syntax is
 checked against Python 3.6 syntax; it is not a claim of LVS runtime support on 3.6.
 There is no automatic Python download, system-package install, sudo or global pip.
+Interactive setup can separately review and authorize a supported native system
+package transaction before starting the contained Python setup.
 
 `--check` emits `python_environment_inspection` JSON with bootstrap-only scope.
 Exit zero means inspection completed, not that Python or hardware is ready:
@@ -82,7 +84,7 @@ The full LVS checker remains authoritative for runtime/hardware readiness.
 
 | Choice | Operation |
 |---|---|
-| 1 | **Set up or repair LVS**. Reuse a verified environment or review the creation, repair, synchronization, recovery or rebuild that LVS recommends. |
+| 1 | **Set up or repair LVS**. Review applicable supported system packages, then reuse a verified environment or review the creation, repair, synchronization, recovery or rebuild that LVS recommends. |
 | 2 | **Update LVS dependencies**. Synchronize the required pins and retained optional groups. LVS handles prerequisite maintenance in the same operation. |
 | 3 | **Google Drive support**. Install or update the optional packages, including prerequisite maintenance, or check Drive readiness separately. |
 | 4 | **Check system readiness**. Inspect Python, system dependencies and cached package providers, including on-demand Thermal Assist prerequisites. |
@@ -396,6 +398,43 @@ review. Recheck capabilities after the operation and report partial outcomes
 explicitly. If Python cannot start, the initial bootstrap remains advisory
 until an authorized pre-Python workflow is separately designed. See the
 [authoritative roadmap](../ROADMAP.md).
+
+Phase B supports reviewed installation through APT, DNF4, DNF5, Zypper,
+pacman and APK on a verified mutable native host or current container root. Unique providers of
+missing required, recommended and applicable hardware-dependent capabilities
+are proposed by default; optional packages require explicit selection. The
+native simulation must account for all versioned package changes, without
+removals. The selected packages are pinned to the simulated versions and the
+solver is checked again. After explicit approval, LVS rechecks the root,
+frontend, enabled repository policy, providers and exact solver changes before
+starting the interactive native installer. A changed review leaves installation
+pending. The native command retains its own confirmation and package database
+locks, and capabilities are inspected after the transaction regardless of exit
+status. Noninteractive checks remain read-only; automatic repository refresh
+and image-managed installs remain unavailable. DNF4 uses the installed native
+Python solver without privileged preview access. DNF4 and APK require cached
+package archives for their network-disabled installation commands; absent
+archives or expired repository metadata leave installation pending with
+administrator guidance. DNF5 downloads the reviewed archives using cached
+metadata. Pacman requires a current synchronized package state and will not
+begin a partial system upgrade. Zypper requires matching raw and solver cache
+metadata and holds dynamically managed repository services for separate review.
+Native package manager transaction protections, including configured plugins and
+hooks, remain active through installation. Confirm the native transaction only
+if the final summary matches the reviewed changes.
+
+Network-disabled disposable Ubuntu, Fedora, openSUSE and Arch containers
+verified native solver previews and exact package version resolution. The
+Ubuntu preview rejected an unrelated pending package configuration; the Fedora
+preview held expired metadata. Disposable Rocky Linux and Alpine containers
+verified the DNF4 and APK cache-only preview paths with prepared archives. The
+older Zypper frontend required matching raw and solver cache copies and did not
+support an alternate services-directory option; the compatibility path was
+verified with no repository services configured. DNF4 and APK also completed
+reviewed cache-only installations of a benign utility inside disposable
+containers with native confirmation and successful post-install checks. Other
+frontends have native solver and deterministic workflow evidence. No host
+system installation or physical workload was performed.
 
 ### Phase A verification
 

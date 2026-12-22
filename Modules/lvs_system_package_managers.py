@@ -53,7 +53,7 @@ class QuerySession:
     def __init__(self, scratch: Path, seconds: float = 20):
         self.scratch = scratch
         self.deadline = time.monotonic() + seconds
-        self.env = {'PATH': SYSTEM_PATH, 'LC_ALL': 'C', 'HOME': str(scratch),
+        self.env = {'PATH': SYSTEM_PATH, 'LC_ALL': 'C', 'TZ': 'UTC', 'HOME': str(scratch),
                     'XDG_CACHE_HOME': str(scratch), 'XDG_CONFIG_HOME': str(scratch),
                     'XDG_STATE_HOME': str(scratch), 'TMPDIR': str(scratch),
                     'ZYPP_LOGFILE': str(scratch / 'zypp.log'), 'ZYPP_LOCKFILE_ROOT': str(scratch),
@@ -151,18 +151,18 @@ class PackageManager:
         self.repo_aliases = ()
         self.apk_major = None
 
-    def call(self, *args, path=None):
-        return self.query.run([path or self.path, *args])
+    def call(self, *args, path=None, timeout=4):
+        return self.query.run([path or self.path, *args], timeout=timeout)
 
-    def run_other(self, tool, *args):
+    def run_other(self, tool, *args, timeout=4):
         path = self.tool(tool)
         if not path:
             raise QueryUnavailable('Required query utility unavailable: ' + tool)
-        return self.call(*args, path=path)
+        return self.call(*args, path=path, timeout=timeout)
 
-    def apt(self, *args, utility='apt-cache'):
+    def apt(self, *args, utility='apt-cache', timeout=4):
         return self.run_other(utility, '-o', 'Dir=/', '-o', 'Dir::State::status=/var/lib/dpkg/status',
-                              '-o', 'Dir::Cache::pkgcache=', '-o', 'Dir::Cache::srcpkgcache=', *args)
+                              '-o', 'Dir::Cache::pkgcache=', '-o', 'Dir::Cache::srcpkgcache=', *args, timeout=timeout)
 
     def rpm(self, *args):
         # RPM 4/6 query mode opens the installed database without creating it.
@@ -263,20 +263,29 @@ class PackageManager:
                     raise QueryUnavailable('Repository cache inspection budget reached')
                 for name in files:
                     file = Path(directory) / name
+                    if file.is_symlink() and name == '.repo_gpgcheck':
+                        link = os.readlink(file)
+                        if link in ('./true', './false', 'true', 'false'):
+                            copy = target / file.relative_to(source)
+                            copy.parent.mkdir(exist_ok=True, parents=True)
+                            copy.symlink_to(link)
+                        continue
                     if file.is_symlink() or name.endswith(('.rpm', '.lock', '.log')) or not file.is_file():
                         continue
-                    budget -= file.stat().st_size
+                    info = file.stat()
+                    budget -= info.st_size
                     if budget < 0:
                         raise QueryUnavailable('Repository cache exceeds the temporary inspection budget')
                     copy = target / file.relative_to(source)
                     copy.parent.mkdir(exist_ok=True, parents=True)
                     shutil.copyfile(file, copy)
+                    os.utime(copy, ns=(info.st_atime_ns, info.st_mtime_ns))
         except OSError as error:
             raise QueryUnavailable('Repository metadata could not be copied: ' + str(error)) from error
         self.cache = target
         return target
 
-    def dnf(self, *args, cache=False):
+    def dnf(self, *args, cache=False, quiet=True, timeout=4):
         version5 = self.name == 'dnf5' or Path(self.path).resolve().name == 'dnf5'
         source = self.root / ('var/cache/libdnf5' if version5 else 'var/cache/dnf')
         target = self.copy_cache(source) if cache else self.query.scratch / 'empty-cache'
@@ -284,26 +293,81 @@ class PackageManager:
                     '*.skip_if_unavailable=False']
         if version5:
             settings.append(f'system_cachedir={target}')
-        return self.call('--installroot=/', '--cacheonly', '--no-plugins' if version5 else '--noplugins', '--quiet',
-                         *('--setopt=' + item for item in settings), *args)
+        return self.call('--installroot=/', '--cacheonly', '--no-plugins' if version5 else '--noplugins',
+                         *(['--quiet'] if quiet else []), *('--setopt=' + item for item in settings), *args,
+                         timeout=timeout)
 
-    def zypp(self, *args, cache=True):
+    def dnf_repository_policy(self):
+        version5 = self.name == 'dnf5' or Path(self.path).resolve().name == 'dnf5'
+        result = (self.dnf('repo', 'info', '--enabled', cache=True, quiet=False)
+                  if version5 else self.dnf('repolist', '-v', cache=True, quiet=False))
+        if result.returncode or any(
+                line.strip() not in ('Updating and loading repositories:', 'Repositories loaded.')
+                and not (not version5 and line.startswith('Last metadata expiration check: '))
+                for line in result.stderr.splitlines() if line.strip()):
+            return 'unavailable', result.stderr or result.stdout
+        if version5:
+            repo_ids = re.findall(r'^Repo ID\s*:\s*(\S+)', result.stdout, re.M)
+            expiry = re.findall(r'^Metadata expire\s*:\s*(.+)$', result.stdout, re.M)
+            date_format = '%Y-%m-%d %H:%M:%S'
+        else:
+            repo_ids = re.findall(r'^Repo-id\s*:\s*(\S+)', result.stdout, re.M)
+            expiry = re.findall(r'^Repo-expire\s*:\s*(.+)$', result.stdout, re.M)
+            date_format = '%a %b %d %H:%M:%S %Y'
+        if not repo_ids or len(repo_ids) != len(expiry):
+            return 'unavailable', 'Repository metadata freshness could not be verified.'
+        now = datetime.now(timezone.utc)
+        for entry in expiry:
+            if re.fullmatch(r'never(?: \(last: [^)]+\))?', entry.strip(), re.I):
+                continue
+            match = re.fullmatch(r'(-?\d+) (?:seconds|second\(s\)) \(last: ([^)]+)\)', entry.strip())
+            if not match:
+                return 'unavailable', 'Repository metadata freshness could not be verified.'
+            try:
+                age = (now - datetime.strptime(match[2].strip(), date_format).replace(tzinfo=timezone.utc)).total_seconds()
+            except ValueError:
+                return 'unavailable', 'Repository metadata age is unavailable.'
+            if age < 0 or (int(match[1]) != -1 and age >= int(match[1])):
+                return 'expired', 'Repository metadata is expired.'
+        return 'cached', '\n'.join(line for line in result.stdout.splitlines() if not line.startswith('cachedir:'))
+
+    def zypp(self, *args, cache=True, timeout=4):
         source = self.root / 'var/cache/zypp'
         if cache:
-            target = self.copy_cache(source / 'solv')
+            target = self.copy_cache(source)
         else:
             target = self.query.scratch / 'empty-cache'
-        # The search targets enabled repos that already have local solver caches.
-        options = ['--cache-dir', str(self.query.scratch / 'zypp-cache'), '--solv-cache-dir', str(target),
-                   '--servicesd-dir', str(self.query.scratch / 'no-services')]
-        return self.call('--root', '/', '--non-interactive', '--no-refresh', '--xmlout', *options, *args)
+        # Retain raw metadata and its solver cache together. A solver cache
+        # without its matching raw metadata can cause zypper to fetch metadata
+        # even with --no-refresh.
+        options = ['--cache-dir', str(target), '--raw-cache-dir', str(target / 'raw'),
+                   '--solv-cache-dir', str(target / 'solv'), '--pkg-cache-dir', str(target / 'packages')]
+        # Older zypper versions do not implement --servicesd-dir. It is only
+        # needed to isolate configured repository services, not on a root with
+        # none. Keep the isolation requirement when services are present.
+        if self.zypp_has_services():
+            empty = self.query.scratch / 'no-services'
+            empty.mkdir(exist_ok=True)
+            options.extend(('--servicesd-dir', str(empty)))
+        return self.call('--root', '/', '--non-interactive', '--no-refresh', '--xmlout', *options, *args, timeout=timeout)
 
-    def pacman(self, *args):
+    def zypp_has_services(self):
+        for name in ('etc/zypp/services.d', 'usr/lib/zypp/plugins/services'):
+            try:
+                if any((self.root / name).iterdir()):
+                    return True
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                raise QueryUnavailable('Repository service configuration could not be verified.') from error
+        return False
+
+    def pacman(self, *args, timeout=4):
         return self.call('--root', '/', '--dbpath', '/var/lib/pacman',
-                         '--logfile', str(self.query.scratch / 'pacman.log'), *args)
+                         '--logfile', str(self.query.scratch / 'pacman.log'), *args, timeout=timeout)
 
-    def apk(self, *args):
-        return self.call('--root', '/', '--no-network', *args)
+    def apk(self, *args, timeout=4):
+        return self.call('--root', '/', '--no-network', *args, timeout=timeout)
 
     def metadata(self):
         if self.family == 'apt-get':
@@ -330,13 +394,21 @@ class PackageManager:
                 return 'unavailable'
             aliases = [row.get('alias') for row in ElementTree.fromstring(response.stdout).iter('repo')
                        if row.get('enabled') in ('1', 'true', 'yes')]
-            if aliases and all(alias and PACKAGE_NAME.fullmatch(alias) and
-                               (self.root / 'var/cache/zypp/solv' / alias / 'solv').is_file() for alias in aliases):
+            cache = self.root / 'var/cache/zypp'
+            if aliases and all(alias and PACKAGE_NAME.fullmatch(alias)
+                               and (cache / 'solv' / alias / 'solv').is_file()
+                               and (cache / 'solv' / alias / 'cookie').is_file()
+                               and any((cache / 'raw' / alias / name).is_file()
+                                       for name in ('repodata/repomd.xml', 'content', 'directory.yast'))
+                               for alias in aliases):
                 self.repo_aliases = tuple(aliases)
                 return 'cached'
             return 'unavailable'
         response = self.dnf('repoquery', '--available', '--queryformat', '%{name}\n', 'filesystem', cache=True)
-        return 'cached' if response.returncode == 0 and 'filesystem' in response.stdout.split() else 'unavailable'
+        if response.returncode or 'filesystem' not in response.stdout.split():
+            return 'unavailable'
+        state, _ = self.dnf_repository_policy()
+        return state
 
     def providers(self, capability):
         """Native file/virtual lookups where supported, verified name hints elsewhere."""

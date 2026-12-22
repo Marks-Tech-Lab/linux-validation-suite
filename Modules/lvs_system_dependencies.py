@@ -288,14 +288,21 @@ def resolve_plan(capabilities, manager, authority, context):
             'metadata': metadata, 'metadata_detail': metadata_detail, 'items': items}
 
 
+def inspect_system_dependency_context(report, thermal, query, tool=system_tool):
+    context = management_context(query, tool=tool)
+    context, managers, selected, authority = discover_managers(query, context, tool=tool)
+    rows = capability_inventory(report, thermal or {}, query, tool)
+    inspection = {'kind': 'system_dependency_inspection', 'schema_version': 1, 'context': context,
+                  'managers': managers, 'capabilities': rows,
+                  'proposed_plan': resolve_plan(rows, selected, authority, context)}
+    return inspection, selected
+
+
 def inspect_system_dependencies(report, thermal=None, *, tool=system_tool):
     with tempfile.TemporaryDirectory(prefix='lvs-system-readiness-') as scratch:
         query = QuerySession(Path(scratch))
-        context = management_context(query, tool=tool)
-        context, managers, selected, authority = discover_managers(query, context, tool=tool)
-        rows = capability_inventory(report, thermal or {}, query, tool)
-        return {'kind': 'system_dependency_inspection', 'schema_version': 1, 'context': context,
-                'managers': managers, 'capabilities': rows, 'proposed_plan': resolve_plan(rows, selected, authority, context)}
+        inspection, _ = inspect_system_dependency_context(report, thermal, query, tool)
+        return inspection
 
 
 def readiness_lines(report):

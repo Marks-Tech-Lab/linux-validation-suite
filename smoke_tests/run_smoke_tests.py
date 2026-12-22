@@ -34,6 +34,8 @@ from smoke_tests.system_dependency_checks import (
     run_system_dependency_context_checks, run_system_manager_authority_checks,
     run_system_provider_query_checks, run_system_dependency_plan_checks,
     run_system_dependency_readiness_checks, run_system_query_budget_checks,
+    run_system_package_installation_checks, run_system_package_setup_checks,
+    run_native_system_solver_checks,
 )
 from smoke_tests.environment_ui_checks import (
     run_environment_ui_terminal_checks, run_environment_ui_confirmation_checks,
@@ -29609,6 +29611,9 @@ def main() -> int:
         run_system_provider_query_checks,
         run_system_dependency_plan_checks,
         run_system_dependency_readiness_checks,
+        run_system_package_installation_checks,
+        run_system_package_setup_checks,
+        run_native_system_solver_checks,
         run_system_query_budget_checks,
         run_environment_technician_workflows,
         run_environment_review_race_checks,

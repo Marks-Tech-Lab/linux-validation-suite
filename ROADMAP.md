@@ -230,11 +230,13 @@ stage window. This confirmation covers the tested Git-less data-drive workflow.
      against existing repository metadata. The review-only plan records scoped
      outcomes and holds ambiguous, unavailable or image-managed cases. Completion
      is scoped to the [Environment Manager contract and focused verification](docs/environment_manager.md#system-dependency-management).
-   - [ ] **Phase B — controlled installation and setup integration.** Requires
-     separate maintainer approval. Preserve advisory-only system-package guidance
-     until then. Reuse the Phase A plan in the existing six-option experience,
-     keep Python dependencies contained, and present the applicable solver changes
-     and any privilege or refresh requirements for an informed approval.
+   - [ ] **Phase B — controlled installation and setup integration.** Active.
+     APT, DNF4, DNF5, Zypper, pacman and APK reuse the Phase A plan in the existing
+     six-option experience, with native solver review, post-approval revalidation
+     and post-transaction capability inspection. DNF4 and APK require cached
+     package archives. Repository refresh and full system upgrades remain
+     separate administrator operations. Scoped solver and software fixtures
+     are verified; installation acceptance on mutable real hosts remains pending.
 3. [ ] **Migration Manager — review the design, then implement the approved redesign.**
    Hold a separate maintainer design review before implementation. Evaluate the
    existing local migration implementation against the original usability,

@@ -1,5 +1,6 @@
 """Offline package database and readiness fixtures. No package operation is applied."""
 from pathlib import Path
+import json
 import subprocess
 import sys
 import tempfile
@@ -145,6 +146,12 @@ def run_system_provider_query_checks():
                 return response(args, 'aarch64\n') if '--eval' in args else response(args, code=1)
             if 'filesystem' in args:
                 return response(args, 'filesystem\n')
+            if 'repolist' in args or 'info' in args:
+                from datetime import datetime, timezone
+                now = datetime.now(timezone.utc)
+                if 'repo' in args:
+                    return response(args, 'Repo ID : fedora\nMetadata expire : 3600 seconds (last: {})\n'.format(now.strftime('%Y-%m-%d %H:%M:%S')))
+                return response(args, 'Repo-id : baseos\nRepo-expire : 3600 second(s) (last: {})\n'.format(now.strftime('%a %b %d %H:%M:%S %Y')))
             assert '--arch=aarch64,noarch' in args and '--whatprovides' in args
             return response(args, 'fio\nalternate-fio\n')
         for version, option in [('dnf4', '--noplugins'), ('dnf5', '--no-plugins')]:
@@ -176,6 +183,9 @@ def run_system_provider_query_checks():
             return response(args, '<stream><solvable name="fio" status="not-installed"/></stream>')
         write(root, 'var/cache/zypp/solv/oss/solv')
         manager = PackageManager('zypper', '/usr/bin/zypper', Commands(root, zypp), tools(), root)
+        assert manager.metadata() == 'unavailable'
+        write(root, 'var/cache/zypp/solv/oss/cookie')
+        write(root, 'var/cache/zypp/raw/oss/repodata/repomd.xml')
         assert manager.metadata() == 'cached'
         assert manager.providers(row) == (['fio'], [], True)
 
@@ -284,6 +294,269 @@ def run_system_dependency_readiness_checks():
             inspected = inspect_system_dependencies(report, tool=tools())
             assert inspected['proposed_plan']['authority'] == 'authority_unverified'
             assert set(root.iterdir()) == before
+
+
+def run_system_package_installation_checks():
+    from dataclasses import replace
+    from Modules import lvs_system_package_installation as install
+    from unittest.mock import Mock
+
+    def item(name, priority, providers, status='provider_available', observed='missing', installed=()):
+        return dict(capability=name, priority=priority, providers=list(providers), status=status,
+                    observed=observed, installed_providers=list(installed))
+
+    items = [item('compiler', 'recommended', ['gcc']), item('headers', 'required', ['gcc']),
+             item('nvme', 'hardware-dependent', ['nvme-cli']), item('fio', 'optional', ['fio']),
+             item('bad', 'required', ['bad'], observed='unusable'),
+             item('many', 'required', ['a', 'b'], status='multiple_providers'),
+             item('installed', 'required', ['old'], installed=['old']),
+             item('unsafe', 'required', ['--assume-yes'])]
+    plan = dict(authority='selected', scope='container', target='current_root', manager='apt-get',
+                manager_path='/usr/bin/apt-get', metadata='cached', items=items)
+    inspection = dict(context={'kind': 'container'}, proposed_plan=plan,
+                      capabilities=[dict(id=item['capability'], label=item['capability']) for item in items])
+    choices = install.package_choices(inspection)
+    assert [(c.package, c.default) for c in choices] == [('gcc', True), ('nvme-cli', True), ('fio', False)]
+    assert choices[0].capabilities == ('compiler', 'headers')
+    for change in ({'authority': 'ambiguous_managers'}, {'scope': 'image_based'}, {'target': 'another_root'},
+                   {'metadata': 'expired'}, {'metadata': 'unavailable'}):
+        assert not install.package_choices(dict(inspection, proposed_plan=dict(plan, **change)))
+
+    def simulation(name='gcc', version='12.1', *, code=0, removal=False):
+        text = ('0 upgraded, 2 newly installed, {} to remove and 0 not upgraded.\n'.format(int(removal))
+                + 'Inst libc6-dev (2.1 example [amd64])\n'
+                + f'Inst {name} ({version} example [amd64])\n'
+                + 'Conf libc6-dev (2.1 example [amd64])\n'
+                + f'Conf {name} ({version} example [amd64])\n')
+        return response([], text, code)
+
+    manager = Mock(name='native-manager')
+    manager.name, manager.path = 'apt-get', '/usr/bin/apt-get'
+    manager.apt.side_effect = lambda *args, **kwargs: response(args, 'Package files:\n 500 repository\n') if args == ('policy',) else simulation()
+    with tempfile.TemporaryDirectory() as directory, \
+            patch.object(install, 'inspect_system_dependency_context', return_value=(inspection, manager)), \
+            patch.object(install, 'executable_identity', return_value=(1, 2, 3, 4, 5)), \
+            patch.object(install, 'current_root_identity', return_value=(1, 2, 3, 4)):
+        manager.root = Path(directory)
+        manager.query.deadline = time.monotonic() + 30
+        metadata = write(manager.root, 'var/lib/apt/lists/fixture_InRelease', 'first revision')
+        review = install.review_installation({}, {}, choices[:1], tool=tools('apt-get'))
+        assert review.command[-2:] == ('install', 'gcc=12.1')
+        assert len(review.changes) == 4 and 'libc6-dev' in review.transcript
+        calls = manager.apt.call_args_list
+        assert calls[1].args[-2:] == ('install', 'gcc') and '--simulate' in calls[1].args
+        assert calls[2].args[-2:] == ('install', 'gcc=12.1') and '--simulate' in calls[2].args
+        assert install.same_transaction(review, replace(review, transcript='different prose'))
+        metadata.write_text('second revision')
+        changed_policy = install.review_installation({}, {}, choices[:1], tool=tools('apt-get'))
+        assert not install.same_transaction(review, changed_policy)
+        runner = Mock(return_value=0)
+        for candidate, approved in ((review, False), (replace(review, changes=('changed',)), True),
+                                    (replace(review, repository_identity='changed'), True)):
+            try:
+                install.install_reviewed(review, candidate, approved=approved, tool=tools('apt-get'), run=runner)
+            except install.InstallationUnavailable:
+                pass
+            else:
+                raise AssertionError('Unreviewed transaction accepted')
+        runner.assert_not_called()
+        with patch.object(install.os, 'geteuid', return_value=1000):
+            assert install.install_reviewed(review, review, approved=True,
+                                            tool=tools('apt-get', 'sudo'), run=runner) == 0
+        assert runner.call_args.args[0][:3] == ['/usr/bin/sudo', '--', '/usr/bin/apt-get']
+        assert '--simulate' not in runner.call_args.args[0]
+        assert '--no-remove' in runner.call_args.args[0] and '-y' not in runner.call_args.args[0]
+        assert runner.call_args.kwargs['cwd'] == '/'
+        for result in (simulation(removal=True), simulation(name='wrong'), simulation(code=100),
+                       response([], '0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.')):
+            manager.apt.side_effect = lambda *args, **kwargs: response(args, 'Package files:\n 500 repository\n') if args == ('policy',) else result
+            try:
+                install.review_installation({}, {}, choices[:1], tool=tools('apt-get'))
+            except install.InstallationUnavailable:
+                pass
+            else:
+                raise AssertionError('Invalid solver result accepted')
+
+
+def run_system_package_setup_checks():
+    from dataclasses import replace
+    from Modules.lvs_environment_ui import EnvironmentScreens
+    from Modules.lvs_system_package_installation import InstallationReview, package_choices
+    from types import SimpleNamespace
+
+    rows = [dict(id='compiler', label='Native C compiler', status='missing'),
+            dict(id='fio', label='Optional fio', status='missing')]
+    plan = dict(authority='selected', scope='mutable_native', target='current_root', manager='apt-get',
+                manager_path='/usr/bin/apt-get', metadata='cached', items=[dict(capability='compiler', priority='recommended',
+                observed='missing', status='provider_available', providers=['gcc'], installed_providers=[]),
+                dict(capability='fio', priority='optional', observed='missing', status='provider_available',
+                     providers=['fio'], installed_providers=[])])
+    inspection = dict(context={'kind': 'mutable_native'}, proposed_plan=plan, capabilities=rows)
+    choices = package_choices(inspection)
+    review = InstallationReview('mutable_native', 'apt-get', '/usr/bin/apt-get', (1,), (2,), 'repositories',
+                                choices[:1], ('Inst gcc',), ('/usr/bin/apt-get', 'install', 'gcc=1'), 'Native solver result')
+    verified = dict(inspection, capabilities=[dict(rows[0], status='satisfied'), rows[1]])
+    for answers, current, exit_status, expected_call in (
+            (['', '2'], review, 0, False), (['', '1'], replace(review, changes=('changed',)), 0, False),
+            (['', '1'], review, 1, True), (['', '1'], review, 0, True)):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = prepared(directory)
+            prompts = iter(answers)
+            fixture.manager.ask = lambda _: next(prompts)
+            tty = SimpleNamespace(isatty=lambda: True)
+            fixture.manager.screens = EnvironmentScreens(ask=fixture.manager.ask, output=fixture.output.append,
+                                                          stdin=tty, stdout=tty)
+            with patch.object(fixture.manager, 'thermal_readiness_details', return_value=({}, [])), \
+                    patch.object(fixture.manager, 'guided_maintenance', return_value=['Python ready']) as local, \
+                    patch('Modules.lvs_system_dependencies.inspect_system_dependencies', side_effect=[inspection, verified]), \
+                    patch('Modules.lvs_system_package_installation.review_installation', side_effect=[review, current]) as preview, \
+                    patch('Modules.lvs_system_package_installation.install_reviewed', return_value=exit_status) as native:
+                result = fixture.manager.guided_setup()
+                assert native.called == expected_call
+                assert preview.call_args_list[0].args[2] == choices[:1]
+                if expected_call:
+                    assert native.call_args.kwargs['approved'] is True
+                    assert any('Native C compiler: satisfied' in line for line in result)
+                assert local.called == (expected_call and exit_status == 0)
+                assert 'Native solver result' in '\n'.join(fixture.output)
+
+
+def run_native_system_solver_checks():
+    """Solver transcripts observed in network-disabled disposable distro containers."""
+    from datetime import datetime, timedelta, timezone
+    from unittest.mock import Mock
+    from Modules import lvs_system_package_installation as install
+
+    manager = Mock()
+    manager.dnf_repository_policy.side_effect = lambda: PackageManager.dnf_repository_policy(manager)
+    dnf_output = '''Package       Arch   Version        Repository      Size
+Installing:
+ stress-ng    x86_64 0.19.06-1.fc41 updates     16.6 MiB
+Installing dependencies:
+ Judy         x86_64 1.0.5-37.fc41  fedora     368.6 KiB
+
+Transaction Summary:
+ Installing:         2 packages
+'''
+    dnf_result = response([], dnf_output, 1, 'Updating and loading repositories:\nRepositories loaded.\nOperation aborted by the user.\n')
+    manager.path = '/usr/bin/dnf5'
+    manager.name = 'dnf5'
+    manager.dnf.return_value = dnf_result
+    changes, text, command = install.dnf5_preview(manager, ('stress-ng',))
+    assert len(changes) == 2 and 'Installing dependencies: Judy' in changes[1]
+    assert command[-1] == 'stress-ng-0.19.06-1.fc41.x86_64' and '--setopt=cacheonly=metadata' in command
+    assert '--assumeno' in manager.dnf.call_args.args and '--assumeno' not in command
+    for bad in (dnf_output.replace('Installing:         2 packages', 'Installing:         3 packages'),
+                dnf_output.replace('Installing dependencies:', 'Removing:'),
+                dnf_output.replace('Judy', 'stress-ng')):
+        manager.dnf.return_value = response([], bad, 1, dnf_result.stderr)
+        try:
+            install.dnf5_preview(manager, ('stress-ng',))
+        except install.InstallationUnavailable:
+            pass
+        else:
+            raise AssertionError('Incomplete or broader DNF5 plan accepted')
+    now = datetime.now(timezone.utc)
+    for age in (1, 61):
+        last = (now - timedelta(seconds=age)).strftime('%Y-%m-%d %H:%M:%S')
+        manager.dnf.return_value = response([], f'Repo ID : fedora\nMetadata expire : 60 seconds (last: {last})\n')
+        if age < 60:
+            assert 'fedora' in install.repository_policy(manager, 'dnf5')
+        else:
+            try:
+                install.repository_policy(manager, 'dnf5')
+            except install.InstallationUnavailable:
+                pass
+            else:
+                raise AssertionError('Expired DNF5 metadata accepted')
+
+    with tempfile.TemporaryDirectory() as directory:
+        manager.root = Path(directory)
+        manager.path = str(write(manager.root, 'usr/bin/dnf4', '#!/usr/bin/python3\n'))
+        manager.name = 'dnf4'
+        manager.tool.side_effect = lambda name: name
+        manager.query.scratch = manager.root / 'scratch'
+        manager.copy_cache.return_value = manager.query.scratch / 'dnf4'
+        native_archive = 'baseos-cache/packages/lsof-4.94.0-4.el9.x86_64.rpm'
+        archive = write(manager.root, 'var/cache/dnf/' + native_archive, 'cached')
+        transaction = dict(rows=[dict(install=True, name='lsof', arch='x86_64', version='4.94.0-4.el9',
+                                      repository='baseos', archive=str(manager.copy_cache.return_value / native_archive),
+                                      size=archive.stat().st_size)], installs=1, removes=0)
+        manager.query.run.return_value = response([], json.dumps(transaction))
+        changes, text, command = install.dnf4_preview(manager, ('lsof',))
+        assert command[-1] == 'lsof-4.94.0-4.el9.x86_64' and '--cacheonly' in command
+        assert install.DNF4_SOLVER in manager.query.run.call_args.args[0]
+        archive.unlink()
+        try:
+            install.dnf4_preview(manager, ('lsof',))
+        except install.InstallationUnavailable:
+            pass
+        else:
+            raise AssertionError('Uncached DNF4 archive accepted')
+        last = (datetime.now(timezone.utc) - timedelta(seconds=1)).strftime('%a %b %d %H:%M:%S %Y')
+        manager.dnf.return_value = response([], f'cachedir: /tmp/private\nRepo-id : baseos\nRepo-expire : 60 second(s) (last: {last})\n',
+                                           stderr='Last metadata expiration check: 0:00:01 ago.\n')
+        assert 'cachedir:' not in install.repository_policy(manager, 'dnf4')
+
+    xml = '''<stream><install-summary download-size="4465399" space-usage-diff="22569315" space-usage-removed="0" packages-to-change="2" need-restart="0" need-reboot="0">
+<to-install><solvable type="package" name="libbsd0" edition="0.11.7-2.8" arch="x86_64" repository="repo-oss"/>
+<solvable type="package" name="stress-ng" edition="0.19.06-1.1" arch="x86_64" repository="repo-oss"/></to-install>
+</install-summary><fileconflict-summary><message type="warning">2 packages had to be excluded from file conflicts check because they are not yet downloaded.</message></fileconflict-summary></stream>'''
+    manager.path = '/usr/bin/zypper'
+    manager.zypp.return_value = response([], xml)
+    changes, text, command = install.zypper_preview(manager, ('stress-ng',))
+    assert len(changes) == 2 and 'not yet downloaded' in text
+    assert command[-1] == 'stress-ng=0.19.06-1.1' and '--no-refresh' in command
+    assert '--dry-run' in manager.zypp.call_args.args and '--dry-run' not in command
+    for bad in (xml.replace('packages-to-change="2"', 'packages-to-change="3"'),
+                xml.replace('<to-install>', '<to-remove><solvable name="old"/></to-remove><to-install>'),
+                xml.replace('not yet downloaded', 'repository expired')):
+        manager.zypp.return_value = response([], bad)
+        try:
+            install.zypper_preview(manager, ('stress-ng',))
+        except install.InstallationUnavailable:
+            pass
+        else:
+            raise AssertionError('Incomplete or broader Zypper plan accepted')
+
+    manager.path = '/usr/bin/pacman'
+    def pacman(*args, **kwargs):
+        if args == ('-Qu',):
+            return response([], code=1)
+        if args == ('-Qq',):
+            return response([], 'pacman\n')
+        return response([], 'lksctp-tools 1.0.21-1 extra\nstress-ng 0.19.02-1 extra\n')
+    manager.pacman.side_effect = pacman
+    changes, text, command = install.pacman_preview(manager, ('stress-ng',))
+    assert len(changes) == 2 and command[-1] == 'stress-ng=0.19.02-1'
+    assert '--print' in manager.pacman.call_args.args and '--print' not in command
+    assert '--confirm' in command and '--refresh' not in command
+    manager.pacman.side_effect = lambda *args, **kwargs: response([], 'libfoo 1 -> 2\n') if args == ('-Qu',) else pacman(*args, **kwargs)
+    try:
+        install.pacman_preview(manager, ('stress-ng',))
+    except install.InstallationUnavailable:
+        pass
+    else:
+        raise AssertionError('Pacman partial-upgrade risk accepted')
+
+    with tempfile.TemporaryDirectory() as directory:
+        manager.root = Path(directory)
+        manager.path = '/sbin/apk'
+        archives = [write(manager.root, 'var/cache/apk/judy-1.0.5-r1.7efd88c4.apk', 'cached'),
+                    write(manager.root, 'var/cache/apk/stress-ng-0.22.02-r0.1eba1d8e.apk', 'cached')]
+        manager.apk.return_value = response([], 'The following NEW packages will be installed:\n judy stress-ng\n'
+                                            '(1/2) Installing judy (1.0.5-r1)\n(2/2) Installing stress-ng (0.22.02-r0)\n'
+                                            'OK: 242.9 MiB in 50 packages\n')
+        changes, text, command = install.apk_preview(manager, ('stress-ng',))
+        assert command[-1] == 'stress-ng=0.22.02-r0' and '--no-network' in command
+        assert '--interactive' in command and '--simulate' not in command
+        archives[0].unlink()
+        try:
+            install.apk_preview(manager, ('stress-ng',))
+        except install.InstallationUnavailable:
+            pass
+        else:
+            raise AssertionError('Uncached APK archive accepted')
 
 
 def run_system_query_budget_checks():

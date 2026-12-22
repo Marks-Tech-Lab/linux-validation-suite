@@ -2,8 +2,9 @@
 """Numbered-menu LVS bootstrap/maintenance utility. Standard library only.
 
 No LVS runtime import or native build occurs at startup. Runtime integrations run
-only on request, in a validated target .venv subprocess. No shell/elevation/global
-pip is used. This file intentionally avoids modern typing syntax so an older
+only on request, in a validated target .venv subprocess. System package changes
+require a separate reviewed native transaction; global pip is never used. This
+file intentionally avoids modern typing syntax so an older
 Python can explain the project's newer minimum and select another interpreter.
 """
 import argparse
@@ -1066,6 +1067,124 @@ class EnvironmentManager:
             groups.append('google')
         return action, groups, selected
 
+    def guided_setup(self):
+        """Review relevant system packages before the existing local Python setup."""
+        if (sys.version_info < (3, 10) or not self.screens.stdin.isatty()
+                or not self.screens.stdout.isatty()):
+            return self.guided_maintenance()
+        from Modules.lvs_system_dependencies import inspect_system_dependencies, readiness_lines
+        from Modules.lvs_system_package_installation import (
+            InstallationUnavailable, installation_frontend, install_reviewed, package_choices, review_installation,
+            same_transaction, unavailable_reason,
+        )
+        from Modules.lvs_system_package_managers import QueryUnavailable
+
+        report = self.diagnostics()
+        if report['recommendation']['action'] == 'wait':
+            return self.guided_maintenance()
+        thermal, _ = self.thermal_readiness_details(report)
+        try:
+            inspection = inspect_system_dependencies(report, thermal)
+            self._technical_output.append(json.dumps(inspection, indent=2))
+        except (OSError, ValueError, QueryUnavailable) as error:
+            self._technical_output.append(str(error))
+            self.screens.write('System package inspection unavailable. Continuing with local Python setup.')
+            return self.guided_maintenance()
+        choices = package_choices(inspection)
+        proposed = inspection['proposed_plan']
+        if not choices or not installation_frontend(proposed['manager'], proposed['manager_path']):
+            self.screens.write(unavailable_reason(inspection))
+            for line in readiness_lines(inspection):
+                self.screens.write(line)
+            return self.guided_maintenance()
+        scope = inspection['proposed_plan']['scope']
+        self.screens.write('System packages for ' + ('this container root' if scope == 'container' else 'this Linux host'))
+        defaults = [str(index) for index, choice in enumerate(choices, 1) if choice.default]
+        for index, choice in enumerate(choices, 1):
+            self.screens.write('{}. {} ({}) — {}'.format(index, choice.package,
+                               'default' if choice.default else 'optional', ', '.join(choice.labels)))
+        while True:
+            raw = self.ask('Package numbers separated by commas [Enter defaults, 0 skip]: ').strip()
+            if raw == '0':
+                return self.guided_maintenance()
+            numbers = list(dict.fromkeys(part.strip() for part in raw.split(','))) if raw else defaults
+            if all(part.isascii() and part.isdecimal() and 1 <= int(part) <= len(choices) for part in numbers):
+                break
+            self.screens.write('Choose numbers from the listed packages, or 0 to skip.')
+        selected = tuple(choices[int(part) - 1] for part in numbers)
+        if not selected:
+            return self.guided_maintenance()
+        try:
+            current_report = self.diagnostics()
+            current_thermal, _ = self.thermal_readiness_details(current_report)
+            review = review_installation(current_report, current_thermal, selected)
+        except (InstallationUnavailable, QueryUnavailable, OSError, ValueError) as error:
+            self._technical_output.append(str(error))
+            return ['System package installation remains pending. ' + str(error).partition('\n')[0],
+                    'No system package changes were made.']
+        self.screens.write('Native solver preview (including automatic dependencies):')
+        self.screens.write(review.transcript)
+        if installation_frontend(review.manager, review.manager_path) in ('apk', 'dnf4'):
+            self.screens.write('This package manager will install from the existing package cache with networking disabled.')
+        self.screens.write('Native package manager protections remain active. Confirm its final transaction only if it matches this review. No repository refresh or package rollback is included.')
+        environment_identity = self.path_identity(self.venv)
+        interpreter = current_report['selected_interpreter_details']
+        maintenance = current_report['environment'].get('maintenance')
+        if not self.confirm('Install the reviewed system packages? System privilege may be requested. Stop LVS and external installers first.',
+                            'Install reviewed system packages'):
+            return False
+        try:
+            with self.maintenance_lock():
+                current_report = self.diagnostics()
+                if (self.path_identity(self.venv) != environment_identity
+                        or current_report['selected_interpreter_details'] != interpreter
+                        or current_report['environment'].get('maintenance') != maintenance):
+                    return ['The LVS environment changed during review. Reopen setup to review the new plan.',
+                            'No system package changes were made.']
+                current_thermal, _ = self.thermal_readiness_details(current_report)
+                current = review_installation(current_report, current_thermal, selected)
+                if not same_transaction(review, current):
+                    return ['System package transaction changed during review. Reopen setup to review the new plan.',
+                            'No system package changes were made.']
+                status = install_reviewed(review, current, approved=True)
+        except KeyboardInterrupt:
+            return ['System package operation interrupted; installer completion is unconfirmed.',
+                    'Confirm the package manager has finished, then check system readiness before retrying.']
+        except (InstallationUnavailable, QueryUnavailable, OSError, ValueError) as error:
+            self._technical_output.append(str(error))
+            return ['System package operation unavailable. ' + str(error).partition('\n')[0]]
+        # Recheck the observed capabilities, even after a native failure or
+        # cancellation. An exit code alone does not establish readiness.
+        lines = ['System package manager exit status: {}'.format(status)]
+        try:
+            updated_report = self.diagnostics()
+            updated_thermal, _ = self.thermal_readiness_details(updated_report)
+            updated = inspect_system_dependencies(updated_report, updated_thermal)
+            self._technical_output.append(json.dumps(updated, indent=2))
+            observed = {row['id']: row for row in updated['capabilities']}
+            unresolved = []
+            for choice in selected:
+                for capability in choice.capabilities:
+                    row = observed.get(capability, {})
+                    line = '{}: {}'.format(row.get('label', capability), row.get('status', 'unverified'))
+                    if row.get('detail'):
+                        line += ' — ' + row['detail']
+                    lines.append(line)
+                    if row.get('status') not in ('present', 'satisfied'):
+                        unresolved.append(capability)
+            if unresolved:
+                lines.append('Some requested capabilities remain unresolved. Check system readiness for details.')
+        except (OSError, ValueError, QueryUnavailable) as error:
+            self._technical_output.append(str(error))
+            return lines + ['Post-install readiness could not be established. Check system readiness before retrying.']
+        if status:
+            return lines + ['System package changes may be partial. Check readiness before retrying.']
+        for line in lines:
+            self.screens.write(line)
+        result = self.guided_maintenance()
+        return lines + (result if isinstance(result, list) else
+                        ['Local Python maintenance cancelled.'] if result is False else ['Local Python maintenance completed.'])
+
     def guided_maintenance(self, requested=None):
         report = self.diagnostics()
         if self._ui_mode:
@@ -1217,13 +1336,7 @@ class EnvironmentManager:
             self.screens.write('{}. {}'.format(number, label))
         return self.ask('Choose [{}]: '.format(default)).strip() or str(default)
 
-    def system_readiness(self):
-        report = self.diagnostics()
-        self._technical_output.append(json.dumps(report, indent=2))
-        self.show_inspection(report)
-        for path in report['environment']['retained_environments'][:3]:
-            self.screens.write('Saved environment: ' + path)
-
+    def thermal_readiness_details(self, report):
         selected = report['selected_interpreter']
         lines = []
         value = {}
@@ -1242,6 +1355,15 @@ class EnvironmentManager:
             except (EnvironmentError, ValueError, KeyError) as error:
                 self._technical_output.append(str(error))
                 lines.append('Thermal Assist prerequisites: Check could not complete. See technical details.')
+        return value, lines
+
+    def system_readiness(self):
+        report = self.diagnostics()
+        self._technical_output.append(json.dumps(report, indent=2))
+        self.show_inspection(report)
+        for path in report['environment']['retained_environments'][:3]:
+            self.screens.write('Saved environment: ' + path)
+        value, lines = self.thermal_readiness_details(report)
         if sys.version_info >= (3, 10):
             from Modules.lvs_system_dependencies import inspect_system_dependencies, readiness_lines
             try:
@@ -1328,7 +1450,7 @@ class EnvironmentManager:
                 if choice == '6':
                     return
                 if choice == '1':
-                    reply = self.run_screen('Set up or repair LVS', self.guided_maintenance)
+                    reply = self.run_screen('Set up or repair LVS', self.guided_setup)
                 elif choice == '2':
                     reply = self.run_screen('Update LVS dependencies', lambda: self.guided_maintenance('sync'))
                 elif choice == '3':
